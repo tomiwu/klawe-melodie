@@ -9,9 +9,13 @@ import {
   solfegeOf,
   textColourOf,
 } from "./notes/colours";
-import { drawFrame, drawGame, type CanvasLike } from "./render/blocks";
+import {
+  drawFrame,
+  drawGame,
+  type CanvasLike,
+  type GameScene,
+} from "./render/blocks";
 import { createLoop, type Loop, type Surface } from "./render/loop";
-import type { GameScene } from "./render/blocks";
 import { createComputerKeys } from "./ui/computer-keys";
 import {
   connectKeyboard,

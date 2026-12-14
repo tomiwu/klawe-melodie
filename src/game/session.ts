@@ -6,6 +6,7 @@ import type { Song } from "../songs/types";
 import {
   advance,
   currentNote,
+  isDone,
   press,
   songSeconds,
   startWait,
@@ -49,7 +50,7 @@ export function createWaitSession(
     if (result.outcome === "wrong") {
       shake = { index: state.index, startMs: nowMs };
     }
-    const wasOver = currentNote(state) === null;
+    const wasOver = isDone(state);
     state = result.state;
     if (result.outcome === "done" && !wasOver) onDone();
   };
