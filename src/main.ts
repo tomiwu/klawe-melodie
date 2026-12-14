@@ -181,7 +181,7 @@ function makeSlider(
   const text = document.createElement("span");
   text.textContent = item.text;
   input.addEventListener("input", () => {
-    text.textContent = `${input.value} %`;
+    text.textContent = pl.home.tempoValue(Number(input.value));
   });
   input.addEventListener("change", () => {
     onChange(Number(input.value));
