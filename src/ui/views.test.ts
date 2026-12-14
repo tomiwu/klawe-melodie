@@ -8,6 +8,7 @@ const home: AppModel = {
   supported: true,
   inputName: null,
   outputName: null,
+  keyboardVisible: true,
   probe: { kind: "idle" },
 };
 
@@ -113,5 +114,37 @@ describe("probe view", () => {
       expect(view.message).toBeNull();
       expect(view.buttons.map((b) => b.label)).toEqual(["Wróć"]);
     }
+  });
+});
+
+describe("keyboard switch", () => {
+  it("shows the switch on the home screen, on when the keyboard is shown", () => {
+    const view = buildView(home);
+    expect(view.keyboardVisible).toBe(true);
+    expect(view.keyboardSwitch).toEqual({
+      label: "Pokaż klawiaturę na ekranie",
+      checked: true,
+    });
+  });
+
+  it("shows the switch off when the keyboard is hidden", () => {
+    const view = buildView({ ...home, keyboardVisible: false });
+    expect(view.keyboardVisible).toBe(false);
+    expect(view.keyboardSwitch?.checked).toBe(false);
+  });
+
+  it("shows the switch when Web MIDI is missing", () => {
+    const view = buildView({ ...home, supported: false });
+    expect(view.keyboardSwitch?.checked).toBe(true);
+  });
+
+  it("has no switch on the probe screen, but keeps the keyboard state", () => {
+    const view = buildView({
+      ...home,
+      screen: "probe",
+      keyboardVisible: false,
+    });
+    expect(view.keyboardSwitch).toBeNull();
+    expect(view.keyboardVisible).toBe(false);
   });
 });
