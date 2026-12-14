@@ -1,0 +1,14 @@
+{
+  "name": "klawe-melodie-sandcastle",
+  "private": true,
+  "type": "module",
+  "description": "Host-side Sandcastle loop for klawe-melodie (GATE=github).",
+  "scripts": {
+    "loop": "tsx main.mts",
+    "test:loop": "tsx loop-policy-test.mts && tsx redact-test.mts"
+  },
+  "devDependencies": {
+    "@ai-hero/sandcastle": "0.12.0",
+    "tsx": "4.23.15"
+  }
+}

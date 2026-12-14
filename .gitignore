@@ -1,0 +1,16 @@
+node_modules/
+dist/
+coverage/
+playwright-report/
+test-results/
+blob-report/
+*.log
+.env
+.env.*
+!.env.example
+.sandcastle/.env
+.sandcastle/logs/
+.sandcastle/worktrees
+.sandcastle/context/
+.sandcastle/node_modules/
+.DS_Store
