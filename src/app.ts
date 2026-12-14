@@ -67,9 +67,8 @@ export function createApp(deps: AppDeps): App {
   };
 
   const back = (): void => {
-    runner.stop();
     screen = "home";
-    draw();
+    runner.stop();
   };
 
   const handlers: Record<Action, () => void> = {

@@ -159,10 +159,12 @@ describe("app probe", () => {
 
   it("goes back home and stops the note", async () => {
     const { access, output } = connected();
-    const { app, last } = setup(access);
+    const { app, views, last } = setup(access);
     await app.start();
     app.dispatch("openProbe");
+    const before = views.length;
     app.dispatch("back");
+    expect(views.slice(before).map((view) => view.screen)).toEqual(["home"]);
     expect(last().screen).toBe("home");
     expect(output.sent).toEqual([
       [0x90, 60, 90],
