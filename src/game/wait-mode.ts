@@ -3,6 +3,7 @@
 // stops. A Note On with the exact pitch accepts the note and time runs again.
 import type { FallingNote } from "../render/layout";
 import type { Song, SongNote } from "../songs/types";
+import { matches, type MatchRule } from "./match";
 import { msToBeats } from "./timeline";
 
 // The song time starts this many beats before the first note,
@@ -61,13 +62,18 @@ export function advance(
   return { ...state, beat: Math.min(beat, note.start) };
 }
 
-// Only the exact pitch counts: another octave is wrong. A press a little
+// The rule decides what is right. With "exact" another octave is wrong; with
+// "colour" the same key colour in any octave is right. A press a little
 // before the block reaches the hit line also counts, so a child who is early
 // is not told "wrong".
-export function press(state: WaitState, pitch: number): PressResult {
+export function press(
+  state: WaitState,
+  pitch: number,
+  rule: MatchRule = "exact",
+): PressResult {
   const note = currentNote(state);
   if (note === null) return { state, outcome: "done" };
-  if (note.pitch !== pitch) return { state, outcome: "wrong" };
+  if (!matches(rule, note.pitch, pitch)) return { state, outcome: "wrong" };
   const next = { ...state, index: state.index + 1 };
   return { state: next, outcome: isDone(next) ? "done" : "accepted" };
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { NoteEvent } from "../input/bus";
 import type { Song } from "../songs/types";
+import type { MatchRule } from "./match";
 import { createWaitSession, MAX_FRAME_MS } from "./session";
 
 // 120 bpm: one beat is 500 ms at 100 % speed.
@@ -26,9 +27,13 @@ const off = (note: number): NoteEvent => ({
   velocity: 0,
 });
 
-function setup(speed = 100, hints = true) {
+function setup(speed = 100, hints = true, rule: MatchRule = "exact") {
   let done = 0;
-  const session = createWaitSession(song, { speed, hints }, () => (done += 1));
+  const session = createWaitSession(
+    song,
+    { speed, hints, rule },
+    () => (done += 1),
+  );
   // Run the frames of 50 ms until the time has passed.
   const run = (fromMs: number, toMs: number): number => {
     let now = fromMs;
@@ -64,7 +69,7 @@ describe("frame", () => {
     session.frame(0);
     run(0, 10_000);
     expect(session.frame(10_100).songSec).toBe(0);
-    expect(session.target()).toBe(60);
+    expect(session.targets()).toEqual([60]);
   });
 
   it("limits one step, so a paused tab does not jump", () => {
@@ -87,7 +92,7 @@ describe("notes", () => {
     const now = run(0, 2000);
     session.onNote(on(60), now);
     expect(session.index()).toBe(1);
-    expect(session.target()).toBe(62);
+    expect(session.targets()).toEqual([62]);
   });
 
   it("shakes the current block for a wrong key and does not advance", () => {
@@ -125,8 +130,37 @@ describe("notes", () => {
     now = run(now, now + 3000);
     session.onNote(on(62), now);
     expect(done()).toBe(1);
-    expect(session.target()).toBeNull();
+    expect(session.targets()).toEqual([]);
     session.onNote(on(62), now);
     expect(done()).toBe(1);
+  });
+});
+
+describe("colour rule", () => {
+  it("accepts the same colour in another octave", () => {
+    const { session, run } = setup(100, true, "colour");
+    session.frame(0);
+    const now = run(0, 2000);
+    session.onNote(on(48), now);
+    expect(session.index()).toBe(1);
+  });
+
+  it("shakes for another colour", () => {
+    const { session, run } = setup(100, true, "colour");
+    session.frame(0);
+    const now = run(0, 2000);
+    session.onNote(on(62), now);
+    expect(session.index()).toBe(0);
+    expect(session.frame(now).shake).toEqual({ index: 0, startMs: now });
+  });
+
+  it("targets every key of the colour and asks for large blocks", () => {
+    const { session } = setup(100, true, "colour");
+    expect(session.targets()).toEqual([60, 72, 84]);
+    expect(session.frame(0).large).toBe(true);
+  });
+
+  it("asks for normal blocks with the exact rule", () => {
+    expect(setup().session.frame(0).large).toBe(false);
   });
 });

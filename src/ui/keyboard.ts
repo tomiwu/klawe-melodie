@@ -80,8 +80,8 @@ export function createKeyboardInput(emit: NoteListener): KeyboardInput {
 }
 
 export interface KeyboardLink {
-  // Highlight one key as the next note to play. Null clears it.
-  setTarget: (pitch: number | null) => void;
+  // Highlight the keys that are right for the next note. Empty clears them.
+  setTargets: (pitches: readonly number[]) => void;
   disconnect: () => void;
 }
 
@@ -90,16 +90,19 @@ export function connectKeyboard(
   bus: NoteBus,
   view: KeyboardView,
 ): KeyboardLink {
-  let target: number | null = null;
+  let targets: readonly number[] = [];
   const stop = bus.subscribe((event) => {
     view.mark(event.note, "pressed", event.type === "noteOn");
   });
   return {
-    setTarget: (pitch) => {
-      if (pitch === target) return;
-      if (target !== null) view.mark(target, "target", false);
-      target = pitch;
-      if (pitch !== null) view.mark(pitch, "target", true);
+    setTargets: (pitches) => {
+      for (const pitch of targets) {
+        if (!pitches.includes(pitch)) view.mark(pitch, "target", false);
+      }
+      for (const pitch of pitches) {
+        if (!targets.includes(pitch)) view.mark(pitch, "target", true);
+      }
+      targets = pitches;
     },
     disconnect: stop,
   };

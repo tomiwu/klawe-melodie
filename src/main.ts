@@ -459,7 +459,7 @@ function start(
     onMidiIn: (count) => {
       root.dataset["midiIn"] = String(count);
     },
-    onTarget: link.setTarget,
+    onTarget: link.setTargets,
     // Test hook (hidden attribute): the index of the current note.
     onNoteIndex: (index) => {
       root.dataset["noteIndex"] = String(index);
