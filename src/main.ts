@@ -1,6 +1,12 @@
 import { createApp, type AppAction } from "./app";
 import { createBus, type NoteBus, type NoteEvent } from "./input/bus";
 import { pl } from "./i18n/pl";
+import {
+  createLazySynth,
+  createWebAudioSynth,
+  type AudioContextLike,
+  type Synth,
+} from "./audio/synth";
 import { DEMO_NOTES, DEMO_SPEED } from "./demo";
 import type { MidiAccessLike } from "./midi/types";
 import {
@@ -182,6 +188,7 @@ interface HomeHandlers {
   onMode: (mode: Mode) => void;
   onSpeed: (percent: number) => void;
   onHints: (on: boolean) => void;
+  onSound: (program: number) => void;
   onAction: (action: AppAction) => void;
 }
 
@@ -244,6 +251,10 @@ function makeHomeForm(form: HomeForm, on: HomeHandlers): HTMLElement[] {
     }),
     makeSlider(form.speed, on.onSpeed),
     makeSwitch("hints", form.hints, on.onHints),
+    makeText("span", "sound-label", form.soundLabel),
+    makeChoices("sound", form.sounds, (id) => {
+      on.onSound(Number(id));
+    }),
     play,
   ];
 }
@@ -346,6 +357,15 @@ function wireComputerKeys(bus: NoteBus): void {
     keys.up(event);
   });
   window.addEventListener("blur", keys.releaseAll);
+}
+
+// The synth for "Posłuchaj" without a MIDI output. The audio context starts
+// at the first note, after the click on "Graj". The real context fits the
+// small interface; one cast keeps the app free of DOM types.
+function browserSynth(): Synth {
+  return createLazySynth(() =>
+    createWebAudioSynth(new AudioContext() as unknown as AudioContextLike),
+  );
 }
 
 // Null when the browser has no Web MIDI. The real MIDIAccess fits the small
@@ -453,6 +473,7 @@ function start(
     requestMidi: midiRequester(),
     storage: localStorage,
     songs: SONGS,
+    synth: browserSynth(),
     clock: { now: () => performance.now() },
     bus,
     // Test hook (hidden attribute): the count of MIDI messages received.
@@ -488,6 +509,9 @@ function start(
           },
           onHints: (on) => {
             app.setHints(on);
+          },
+          onSound: (program) => {
+            app.setProgram(program);
           },
           onAction: (action) => {
             app.dispatch(action);

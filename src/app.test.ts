@@ -7,6 +7,7 @@ import {
 } from "../test/support/fake-midi";
 import { readFileSync } from "node:fs";
 import { createApp } from "./app";
+import type { Synth } from "./audio/synth";
 import { createBus, type NoteEvent } from "./input/bus";
 import { validateRecording } from "./midi/recording";
 import {
@@ -34,6 +35,14 @@ function setup(
   const targets: (readonly number[])[] = [];
   const indexes: number[] = [];
   const data: Record<string, string> = { ...stored };
+  const synthCalls: string[] = [];
+  const synth: Synth = {
+    noteOn: (pitch, delay) =>
+      synthCalls.push(`on ${String(pitch)} ${String(delay)}`),
+    noteOff: (pitch, delay) =>
+      synthCalls.push(`off ${String(pitch)} ${String(delay)}`),
+    stopAll: () => synthCalls.push("stopAll"),
+  };
   const bus = createBus();
   const notes: NoteEvent[] = [];
   bus.subscribe((event) => notes.push(event));
@@ -54,6 +63,7 @@ function setup(
     requestMidi,
     storage,
     songs: SONGS,
+    synth,
     clock: { now: () => time },
     bus,
     render: (view) => views.push(view),
@@ -78,6 +88,7 @@ function setup(
     indexes,
     notes,
     data,
+    synthCalls,
     last: () => views.at(-1) as View,
     advance: (ms: number) => {
       for (let spent = 0; spent < ms; spent += 50) {
@@ -550,7 +561,17 @@ describe("app home form (PRD 4.3)", () => {
       mode: "findColour",
       speed: 50,
       hints: false,
+      program: 0,
     });
+  });
+
+  it("saves the sound and shows it", async () => {
+    const { app, last, data } = setup();
+    await app.start();
+    app.setProgram(73);
+    app.setProgram(5);
+    expect(last().home?.sounds.find((m) => m.selected)?.id).toBe("73");
+    expect(savedOptions(data)).toMatchObject({ program: 73 });
   });
 
   it("does not save the options before the first change", async () => {
@@ -689,12 +710,15 @@ describe("app mode Poczekaj na mnie", () => {
     expect(app.frame(0)).toBeNull();
   });
 
-  it("has no game in the other modes", async () => {
+  it("has a game in the mode Posłuchaj", async () => {
     const { app } = setup();
     await app.start();
     app.setMode("listen");
     app.dispatch("play");
-    expect(app.frame(0)).toBeNull();
+    const song = SONGS[0];
+    const first = song?.notes[0]?.start ?? 0;
+    const lead = ((first - 3) * 60) / (song?.bpm ?? 1);
+    expect(app.frame(0)?.songSec).toBeCloseTo(lead);
   });
 
   it("has a game in the mode Znajdź kolor", async () => {
@@ -813,5 +837,124 @@ describe("app mode Poczekaj na mnie", () => {
     input.emit([0x90, 67, 90]);
     expect(indexes.at(-1)).toBe(0);
     expect(indexes).toHaveLength(count);
+  });
+});
+
+describe("app mode Posłuchaj", () => {
+  const SONG = SONGS.find((song) => song.id === "cicha-noc");
+  const NOTES = SONG?.notes ?? [];
+
+  async function listening(
+    options: { output?: boolean; channel?: number; program?: number } = {},
+  ) {
+    const output = fakeOutput();
+    const input = fakeInput();
+    const access =
+      options.output === false
+        ? fakeAccess([input], [])
+        : fakeAccess([input], [output]);
+    const stored: Record<string, string> =
+      options.channel === undefined
+        ? {}
+        : { [OUT_CHANNEL_KEY]: String(options.channel) };
+    const harness = setup(access, stored);
+    await harness.app.start();
+    harness.app.selectSong("cicha-noc");
+    harness.app.setMode("listen");
+    harness.app.setSpeed(100);
+    if (options.program !== undefined) harness.app.setProgram(options.program);
+    harness.app.dispatch("play");
+    return { ...harness, output, input };
+  }
+
+  // The messages of the song on the channel: On and Off of every note.
+  const pairs = (channel: number) =>
+    NOTES.flatMap((note) => [
+      [0x90 + channel - 1, note.pitch, 90],
+      [0x80 + channel - 1, note.pitch, 0],
+    ]);
+
+  it("plays the song on the output: Program Change, then every note in order", async () => {
+    const { output, advance, last } = await listening({ channel: 5 });
+    advance(150_000);
+    expect(output.sent).toEqual([[0xc4, 0], ...pairs(5), [0xb4, 123, 0]]);
+    expect(last().screen).toBe("done");
+  });
+
+  it("uses channel 1 until the probe saved a channel", async () => {
+    const { output, advance } = await listening();
+    advance(100);
+    expect(output.sent[0]).toEqual([0xc0, 0]);
+  });
+
+  it("sends the chosen program", async () => {
+    const { output, advance } = await listening({ program: 10 });
+    advance(100);
+    expect(output.sent[0]).toEqual([0xc0, 10]);
+  });
+
+  it("shows the blocks in sync with the clock", async () => {
+    const { app, advance } = await listening();
+    advance(1000);
+    // Cicha noc: 80 bpm, 750 ms per beat. The first tick was at 50 ms.
+    const first = NOTES[0]?.start ?? 0;
+    expect(app.frame(1000)?.songSec).toBeCloseTo((first - 3) * 0.75 + 0.95);
+  });
+
+  it("sends the first note ahead with a timestamp", async () => {
+    const stamps: (number | undefined)[] = [];
+    const output = fakeOutput();
+    output.send = (_data, timestamp) => stamps.push(timestamp);
+    const harness = setup(fakeAccess([fakeInput()], [output]));
+    await harness.app.start();
+    harness.app.setMode("listen");
+    harness.app.setSpeed(100);
+    harness.app.dispatch("play");
+    harness.advance(100);
+    expect(stamps[0]).toBe(50);
+  });
+
+  it("ends the sound when the user goes back", async () => {
+    const { app, output, advance, last } = await listening();
+    advance(2500);
+    app.dispatch("back");
+    expect(last().screen).toBe("home");
+    expect(output.sent.slice(-2)).toEqual([
+      [0x80, NOTES[0]?.pitch ?? 0, 0],
+      [0xb0, 123, 0],
+    ]);
+    const count = output.sent.length;
+    advance(10_000);
+    expect(output.sent).toHaveLength(count);
+  });
+
+  it("ignores the keys of the keyboard", async () => {
+    const { app, input, advance, last } = await listening();
+    advance(100);
+    input.emit([0x90, NOTES[0]?.pitch ?? 0, 90]);
+    expect(app.frame(100)).not.toBeNull();
+    expect(last().screen).toBe("play");
+  });
+
+  it("plays on the synth when no output is connected", async () => {
+    const { synthCalls, advance } = await listening({ output: false });
+    advance(2300);
+    expect(synthCalls).toEqual([`on ${String(NOTES[0]?.pitch)} 50`]);
+  });
+
+  it("stops the synth when the user goes back", async () => {
+    const { app, synthCalls, advance } = await listening({ output: false });
+    advance(2300);
+    app.dispatch("back");
+    expect(synthCalls.at(-1)).toBe("stopAll");
+  });
+
+  it("plays again from the start", async () => {
+    const { app, output, advance } = await listening();
+    advance(150_000);
+    output.sent.length = 0;
+    app.dispatch("again");
+    advance(100);
+    expect(output.sent[0]).toEqual([0xc0, 0]);
   });
 });

@@ -219,6 +219,23 @@ describe("home form (PRD 4.3, D6, D11, D12)", () => {
     expect(off.home?.hints.checked).toBe(false);
   });
 
+  it("lists the four sounds and selects the program of the options", () => {
+    expect(form()?.sounds).toEqual([
+      { id: "0", label: "Fortepian", selected: true },
+      { id: "8", label: "Czelesta", selected: false },
+      { id: "10", label: "Pozytywka", selected: false },
+      { id: "73", label: "Flet", selected: false },
+    ]);
+    const flute = buildView({
+      ...home,
+      options: { ...DEFAULT_OPTIONS, program: 73 },
+    });
+    expect(flute.home?.sounds.find((item) => item.selected)?.label).toBe(
+      "Flet",
+    );
+    expect(form()?.soundLabel).toBe("Brzmienie");
+  });
+
   it("has the Graj button", () => {
     expect(form()?.play).toEqual({ action: "play", label: "Graj" });
   });

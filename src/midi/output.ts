@@ -20,17 +20,37 @@ function status(base: number, channel: number): number {
   return base + channel - 1;
 }
 
+export function noteOnBytes(
+  channel: number,
+  note: number,
+  velocity: number = DEFAULT_VELOCITY,
+): number[] {
+  return [status(NOTE_ON, channel), note & DATA_MASK, velocity & DATA_MASK];
+}
+
+export function noteOffBytes(channel: number, note: number): number[] {
+  return [status(NOTE_OFF, channel), note & DATA_MASK, 0];
+}
+
+export function programChangeBytes(channel: number, program: number): number[] {
+  return [status(PROGRAM_CHANGE, channel), program & DATA_MASK];
+}
+
+export function allNotesOffBytes(channel: number): number[] {
+  return [status(CONTROL_CHANGE, channel), ALL_NOTES_OFF_CC, 0];
+}
+
 export function noteOn(
   out: MidiSink,
   channel: number,
   note: number,
   velocity: number = DEFAULT_VELOCITY,
 ): void {
-  out.send([status(NOTE_ON, channel), note & DATA_MASK, velocity & DATA_MASK]);
+  out.send(noteOnBytes(channel, note, velocity));
 }
 
 export function noteOff(out: MidiSink, channel: number, note: number): void {
-  out.send([status(NOTE_OFF, channel), note & DATA_MASK, 0]);
+  out.send(noteOffBytes(channel, note));
 }
 
 export function programChange(
@@ -38,9 +58,9 @@ export function programChange(
   channel: number,
   program: number,
 ): void {
-  out.send([status(PROGRAM_CHANGE, channel), program & DATA_MASK]);
+  out.send(programChangeBytes(channel, program));
 }
 
 export function allNotesOff(out: MidiSink, channel: number): void {
-  out.send([status(CONTROL_CHANGE, channel), ALL_NOTES_OFF_CC, 0]);
+  out.send(allNotesOffBytes(channel));
 }

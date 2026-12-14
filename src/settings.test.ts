@@ -3,6 +3,7 @@ import {
   DEFAULT_OPTIONS,
   DEFAULT_OUT_CHANNEL,
   OPTIONS_KEY,
+  PROGRAMS,
   OUT_CHANNEL_KEY,
   SHOW_KEYBOARD_KEY,
   isKeyboardVisible,
@@ -110,13 +111,19 @@ describe("game options (PRD D6, D11, D12)", () => {
       mode: "waitForMe",
       speed: 60,
       hints: true,
+      program: 0,
     });
     expect(loadOptions(fakeStorage())).toEqual(DEFAULT_OPTIONS);
   });
 
   it("round-trips the options", () => {
     const storage = fakeStorage();
-    const options = { mode: "findColour", speed: 50, hints: false } as const;
+    const options = {
+      mode: "findColour",
+      speed: 50,
+      hints: false,
+      program: 73,
+    } as const;
     saveOptions(storage, options);
     expect(JSON.parse(storage.data[OPTIONS_KEY] ?? "")).toEqual(options);
     expect(loadOptions(storage)).toEqual(options);
@@ -144,8 +151,28 @@ describe("game options (PRD D6, D11, D12)", () => {
       mode: "listen",
       speed: 60,
       hints: false,
+      program: 0,
     });
   });
+
+  it("lists the four sounds of the setting Brzmienie (PRD D17)", () => {
+    expect(PROGRAMS).toEqual([0, 8, 10, 73]);
+  });
+
+  it.each([8, 10, 73])("keeps the stored program %i", (program) => {
+    const text = JSON.stringify({ program });
+    expect(loadOptions(fakeStorage({ [OPTIONS_KEY]: text })).program).toBe(
+      program,
+    );
+  });
+
+  it.each([1, -1, 128, "8", null, 8.5])(
+    "replaces the stored program %j with 0",
+    (program) => {
+      const text = JSON.stringify({ program });
+      expect(loadOptions(fakeStorage({ [OPTIONS_KEY]: text })).program).toBe(0);
+    },
+  );
 
   it("rounds the speed to the step and keeps it in range", () => {
     expect(normaliseSpeed(25)).toBe(25);

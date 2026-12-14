@@ -3,9 +3,13 @@ import { fakeOutput } from "../../test/support/fake-midi";
 import {
   DEFAULT_VELOCITY,
   allNotesOff,
+  allNotesOffBytes,
   noteOff,
+  noteOffBytes,
   noteOn,
+  noteOnBytes,
   programChange,
+  programChangeBytes,
 } from "./output";
 
 const CHANNELS = Array.from({ length: 16 }, (_, index) => index + 1);
@@ -52,5 +56,19 @@ describe("output encoding", () => {
     expect(() => {
       noteOn(fakeOutput(), channel, 60);
     }).toThrow(RangeError);
+  });
+});
+
+describe("output bytes", () => {
+  it("gives the same bytes as the sink functions", () => {
+    expect(noteOnBytes(5, 60)).toEqual([0x94, 60, DEFAULT_VELOCITY]);
+    expect(noteOffBytes(5, 60)).toEqual([0x84, 60, 0]);
+    expect(programChangeBytes(5, 73)).toEqual([0xc4, 73]);
+    expect(allNotesOffBytes(5)).toEqual([0xb4, 123, 0]);
+  });
+
+  it("rejects a channel that is out of range", () => {
+    expect(() => noteOnBytes(0, 60)).toThrow(RangeError);
+    expect(() => allNotesOffBytes(17)).toThrow(RangeError);
   });
 });

@@ -54,17 +54,25 @@ export const SPEED_MIN = 25;
 export const SPEED_MAX = 100;
 export const SPEED_STEP = 5;
 
+// The sounds of the setting "Brzmienie" (PRD D17), as Program Change
+// numbers: fortepian, czelesta, pozytywka, flet.
+export const PROGRAMS = [0, 8, 10, 73] as const;
+export type Program = (typeof PROGRAMS)[number];
+
 export interface Options {
   mode: Mode;
   // Percent of the song tempo.
   speed: number;
   hints: boolean;
+  // Program Change that "Posłuchaj" sends before the song.
+  program: Program;
 }
 
 export const DEFAULT_OPTIONS: Options = {
   mode: "waitForMe",
   speed: 60,
   hints: true,
+  program: 0,
 };
 
 // Round to the step and keep in range. Not a number: the default speed.
@@ -74,6 +82,10 @@ export function normaliseSpeed(value: unknown): number {
   }
   const stepped = Math.round(value / SPEED_STEP) * SPEED_STEP;
   return Math.min(SPEED_MAX, Math.max(SPEED_MIN, stepped));
+}
+
+export function isProgram(value: unknown): value is Program {
+  return PROGRAMS.some((program) => program === value);
 }
 
 function isMode(value: unknown): value is Mode {
@@ -102,6 +114,9 @@ export function loadOptions(storage: StorageLike): Options {
       typeof stored["hints"] === "boolean"
         ? stored["hints"]
         : DEFAULT_OPTIONS.hints,
+    program: isProgram(stored["program"])
+      ? stored["program"]
+      : DEFAULT_OPTIONS.program,
   };
 }
 
