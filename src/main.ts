@@ -1,4 +1,5 @@
 import { createApp } from "./app";
+import { createBus, type NoteBus, type NoteEvent } from "./input/bus";
 import { pl } from "./i18n/pl";
 import { DEMO_NOTES, DEMO_SPEED } from "./demo";
 import type { MidiAccessLike } from "./midi/types";
@@ -10,7 +11,17 @@ import {
 } from "./notes/colours";
 import { drawFrame, type CanvasLike } from "./render/blocks";
 import { createLoop, type Loop, type Surface } from "./render/loop";
-import type { Action, View } from "./ui/views";
+import { createComputerKeys } from "./ui/computer-keys";
+import {
+  connectKeyboard,
+  createKeyboardInput,
+  keyModels,
+  type KeyboardInput,
+  type KeyboardView,
+  type KeyModel,
+  type Mark,
+} from "./ui/keyboard";
+import type { Action, KeyboardSwitch, View } from "./ui/views";
 
 // Thin browser entry: build the DOM from the pure modules.
 const TICK_MS = 50;
@@ -95,6 +106,18 @@ function makeDemoButton(onClick: () => void): HTMLElement {
   return button;
 }
 
+function makeSwitch(item: KeyboardSwitch, onChange: () => void): HTMLElement {
+  const label = document.createElement("label");
+  const input = document.createElement("input");
+  input.type = "checkbox";
+  input.setAttribute("role", "switch");
+  input.dataset["id"] = "keyboard-switch";
+  input.checked = item.checked;
+  input.addEventListener("change", onChange);
+  label.append(input, ` ${item.label}`);
+  return label;
+}
+
 function drawView(
   root: HTMLElement,
   view: View,
@@ -117,7 +140,79 @@ function drawView(
     parts.push(button);
   }
   if (view.screen === "home") parts.push(makeDemoButton(onDemo));
+  if (view.keyboardSwitch) {
+    parts.push(
+      makeSwitch(view.keyboardSwitch, () => {
+        onAction("toggleKeyboard");
+      }),
+    );
+  }
   root.replaceChildren(...parts);
+}
+
+function makeKey(model: KeyModel, input: KeyboardInput): HTMLElement {
+  const key = document.createElement("div");
+  key.className = model.black ? "key black" : "key white";
+  key.dataset["midi"] = String(model.pitch);
+  key.setAttribute("aria-label", pl.pianoKey(model.label));
+  key.style.left = `${String(model.left)}%`;
+  key.style.width = `${String(model.width)}%`;
+  if (model.strip !== null) {
+    const strip = document.createElement("div");
+    strip.className = "strip";
+    strip.style.background = model.strip;
+    key.append(strip);
+  }
+  key.addEventListener("pointerdown", () => {
+    input.down(model.pitch);
+  });
+  for (const type of ["pointerup", "pointercancel", "pointerleave"]) {
+    key.addEventListener(type, () => {
+      input.up(model.pitch);
+    });
+  }
+  return key;
+}
+
+// The on-screen keyboard: the keys are children of `#keyboard`.
+function buildKeyboard(
+  container: HTMLElement,
+  input: KeyboardInput,
+): KeyboardView {
+  container.setAttribute("aria-label", pl.keyboardLabel);
+  const keys = new Map<number, HTMLElement>();
+  for (const model of keyModels()) {
+    keys.set(model.pitch, makeKey(model, input));
+  }
+  container.replaceChildren(...keys.values());
+  return {
+    mark: (pitch, mark: Mark, on) => {
+      const key = keys.get(pitch);
+      if (key) key.toggleAttribute(`data-${mark}`, on);
+    },
+  };
+}
+
+// Test hook: the notes that the bus carried, newest last.
+const MAX_LOGGED_NOTES = 200;
+function logNotes(bus: NoteBus): void {
+  const log: NoteEvent[] = [];
+  Object.defineProperty(window, "__noteEvents", { value: log });
+  bus.subscribe((event) => {
+    log.push(event);
+    if (log.length > MAX_LOGGED_NOTES) log.shift();
+  });
+}
+
+function wireComputerKeys(bus: NoteBus): void {
+  const keys = createComputerKeys(bus.emit);
+  window.addEventListener("keydown", (event) => {
+    keys.down(event);
+  });
+  window.addEventListener("keyup", (event) => {
+    keys.up(event);
+  });
+  window.addEventListener("blur", keys.releaseAll);
 }
 
 // Null when the browser has no Web MIDI. The real MIDIAccess fits the small
@@ -131,16 +226,28 @@ function midiRequester(): (() => Promise<MidiAccessLike>) | null {
     })) as unknown as MidiAccessLike;
 }
 
-function start(root: HTMLElement, canvas: HTMLCanvasElement): void {
+function start(
+  root: HTMLElement,
+  canvas: HTMLCanvasElement,
+  keyboard: HTMLElement,
+): void {
+  const bus = createBus();
+  logNotes(bus);
+  const input = createKeyboardInput(bus.emit);
+  connectKeyboard(bus, buildKeyboard(keyboard, input));
+  wireComputerKeys(bus);
+  window.addEventListener("blur", input.releaseAll);
   const app = createApp({
     requestMidi: midiRequester(),
     storage: localStorage,
     clock: { now: () => performance.now() },
+    bus,
     // Test hook (hidden attribute): the count of MIDI messages received.
     onMidiIn: (count) => {
       root.dataset["midiIn"] = String(count);
     },
     render: (view) => {
+      keyboard.hidden = !view.keyboardVisible;
       drawView(
         root,
         view,
@@ -161,4 +268,7 @@ function start(root: HTMLElement, canvas: HTMLCanvasElement): void {
 
 const root = document.getElementById("app");
 const stage = document.getElementById("stage");
-if (root && stage instanceof HTMLCanvasElement) start(root, stage);
+const keyboard = document.getElementById("keyboard");
+if (root && keyboard && stage instanceof HTMLCanvasElement) {
+  start(root, stage, keyboard);
+}

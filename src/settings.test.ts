@@ -2,8 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_OUT_CHANNEL,
   OUT_CHANNEL_KEY,
+  SHOW_KEYBOARD_KEY,
+  isKeyboardVisible,
   loadOutChannel,
+  loadShowKeyboard,
   saveOutChannel,
+  saveShowKeyboard,
   type StorageLike,
 } from "./settings";
 
@@ -50,5 +54,43 @@ describe("settings", () => {
     const storage = fakeStorage();
     saveOutChannel(storage, 17);
     expect(storage.data).toEqual({});
+  });
+});
+
+describe("on-screen keyboard setting (PRD D22)", () => {
+  it("uses its own key", () => {
+    expect(SHOW_KEYBOARD_KEY).toBe("klawe-melodie.ui.showKeyboard");
+  });
+
+  it("has no choice at first", () => {
+    expect(loadShowKeyboard(fakeStorage())).toBeNull();
+  });
+
+  it("round-trips both choices", () => {
+    const storage = fakeStorage();
+    saveShowKeyboard(storage, true);
+    expect(loadShowKeyboard(storage)).toBe(true);
+    saveShowKeyboard(storage, false);
+    expect(storage.data[SHOW_KEYBOARD_KEY]).toBe("false");
+    expect(loadShowKeyboard(storage)).toBe(false);
+  });
+
+  it.each(["yes", "1", "", "TRUE"])(
+    "has no choice for the stored value %j",
+    (value) => {
+      expect(
+        loadShowKeyboard(fakeStorage({ [SHOW_KEYBOARD_KEY]: value })),
+      ).toBeNull();
+    },
+  );
+
+  it("is shown with no MIDI input and hidden with one", () => {
+    expect(isKeyboardVisible(null, false)).toBe(true);
+    expect(isKeyboardVisible(null, true)).toBe(false);
+  });
+
+  it("follows the choice of the user over the default", () => {
+    expect(isKeyboardVisible(true, true)).toBe(true);
+    expect(isKeyboardVisible(false, false)).toBe(false);
   });
 });
