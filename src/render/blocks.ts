@@ -65,21 +65,37 @@ const HIT_LINE = "#FFFFFF";
 const HIT_LINE_THICKNESS = 3;
 const OUTLINE = "white";
 const OUTLINE_WIDTH = 1;
-// Gap between a block and the edges of its lane.
-const LANE_INSET = 4;
-const CORNER_RADIUS = 8;
-const FONT_SIZE = 20;
+// Gap between a block and the edges of its lane, and the text size.
+// The large style is for "Znajdź kolor" (PRD 4.3): the 4-year-old sees more.
+interface BlockStyle {
+  inset: number;
+  radius: number;
+  fontSize: number;
+}
+
+const NORMAL_STYLE: BlockStyle = { inset: 4, radius: 8, fontSize: 20 };
+const LARGE_STYLE: BlockStyle = { inset: 1, radius: 12, fontSize: 30 };
+
+function styleOf(large: boolean): BlockStyle {
+  return large ? LARGE_STYLE : NORMAL_STYLE;
+}
+
 const DOT_RADIUS = 6;
 const FULL_CIRCLE = Math.PI * 2;
 
-function pathBlock(canvas: CanvasLike, lane: Lane, rect: Rect): void {
+function pathBlock(
+  canvas: CanvasLike,
+  lane: Lane,
+  rect: Rect,
+  style: BlockStyle,
+): void {
   canvas.beginPath();
   canvas.roundRect(
-    lane.x + LANE_INSET,
+    lane.x + style.inset,
     rect.y,
-    lane.width - 2 * LANE_INSET,
+    lane.width - 2 * style.inset,
     rect.height,
-    CORNER_RADIUS,
+    style.radius,
   );
 }
 
@@ -88,11 +104,12 @@ function drawLabel(
   lane: Lane,
   rect: Rect,
   pitch: number,
+  fontSize: number,
 ): void {
   const label = solfegeOf(pitch);
-  if (label === null || rect.height < FONT_SIZE * 1.2) return;
+  if (label === null || rect.height < fontSize * 1.2) return;
   canvas.fillStyle = textColourOf(pitch);
-  canvas.font = `${String(FONT_SIZE)}px sans-serif`;
+  canvas.font = `${String(fontSize)}px sans-serif`;
   canvas.textAlign = "center";
   canvas.textBaseline = "middle";
   canvas.fillText(label, lane.x + lane.width / 2, rect.y + rect.height / 2);
@@ -118,16 +135,18 @@ export function drawBlock(
   rect: Rect,
   pitch: number,
   hints: boolean,
+  large = false,
 ): void {
+  const style = styleOf(large);
   canvas.fillStyle = colourOf(pitch);
-  pathBlock(canvas, lane, rect);
+  pathBlock(canvas, lane, rect, style);
   canvas.fill();
   if (isBlackKey(pitch)) {
     canvas.strokeStyle = OUTLINE;
     canvas.lineWidth = OUTLINE_WIDTH;
     canvas.stroke();
   }
-  if (hints) drawLabel(canvas, lane, rect, pitch);
+  if (hints) drawLabel(canvas, lane, rect, pitch, style.fontSize);
   if (isMiddleC(pitch)) drawDot(canvas, lane, rect);
 }
 
@@ -164,12 +183,14 @@ function drawNote(
   songSec: number,
   hints: boolean,
   offset: number,
+  large: boolean,
 ): void {
   const lane = laneOf(layout, note.pitch);
   if (lane === undefined) return;
   const rect = blockRect(layout, note, songSec);
   if (!isVisible(layout, rect)) return;
-  drawBlock(canvas, { ...lane, x: lane.x + offset }, rect, note.pitch, hints);
+  const moved = { ...lane, x: lane.x + offset };
+  drawBlock(canvas, moved, rect, note.pitch, hints, large);
 }
 
 // The hit line is drawn first, so a block that crosses it covers it.
@@ -180,12 +201,13 @@ export function drawScene(
   songSec: number,
   hints: boolean,
   sway: Sway | null = null,
+  large = false,
 ): void {
   drawBackground(canvas, layout);
   drawHitLine(canvas, layout);
   for (const [index, note] of notes.entries()) {
     const offset = sway?.index === index ? sway.offset : 0;
-    drawNote(canvas, layout, note, songSec, hints, offset);
+    drawNote(canvas, layout, note, songSec, hints, offset, large);
   }
 }
 
@@ -225,6 +247,8 @@ export interface GameScene {
   // Song time in seconds at speed 100 %.
   songSec: number;
   hints: boolean;
+  // Larger blocks (the mode "Znajdź kolor").
+  large: boolean;
   shake: Shake | null;
 }
 
@@ -241,5 +265,6 @@ export function drawGame(
     index: shake.index,
     offset: shakeOffset(frame.nowMs - shake.startMs),
   };
-  drawScene(canvas, layout, scene.notes, scene.songSec, scene.hints, sway);
+  const { notes, songSec, hints, large } = scene;
+  drawScene(canvas, layout, notes, songSec, hints, sway, large);
 }

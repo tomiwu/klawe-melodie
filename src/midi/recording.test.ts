@@ -6,6 +6,7 @@ import {
   type Recording,
 } from "./recording";
 import { cichaNoc } from "../songs/cicha-noc";
+import { lulajzeJezuniu } from "../songs/lulajze-jezuniu";
 import { songRecording } from "../../test/support/song-recording";
 
 const valid = (): Recording => ({
@@ -196,6 +197,7 @@ describe("fixtures", () => {
     "scale-c-major",
     "wrong-notes",
     "cicha-noc-correct",
+    "lulajze-jezuniu-octave-lower",
   ])("%s is a valid recording", (file) => {
     const result = validateRecording(load(file));
     expect(result.ok).toBe(true);
@@ -204,6 +206,12 @@ describe("fixtures", () => {
   it("cicha-noc-correct is made from the song data", () => {
     expect(load("cicha-noc-correct")).toEqual(
       songRecording("cicha-noc-correct", cichaNoc),
+    );
+  });
+
+  it("lulajze-jezuniu-octave-lower is the song one octave lower", () => {
+    expect(load("lulajze-jezuniu-octave-lower")).toEqual(
+      songRecording("lulajze-jezuniu-octave-lower", lulajzeJezuniu, -12),
     );
   });
 

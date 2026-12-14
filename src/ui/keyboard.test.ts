@@ -122,15 +122,28 @@ describe("connectKeyboard", () => {
   it("highlights one target key and clears the old one", () => {
     const { view, calls } = fakeView();
     const keyboard = connectKeyboard(createBus(), view);
-    keyboard.setTarget(64);
-    keyboard.setTarget(64);
-    keyboard.setTarget(65);
-    keyboard.setTarget(null);
+    keyboard.setTargets([64]);
+    keyboard.setTargets([64]);
+    keyboard.setTargets([65]);
+    keyboard.setTargets([]);
     expect(calls).toEqual([
       "target:64:on",
       "target:64:off",
       "target:65:on",
       "target:65:off",
+    ]);
+  });
+
+  it("highlights several target keys and changes only the difference", () => {
+    const { view, calls } = fakeView();
+    const keyboard = connectKeyboard(createBus(), view);
+    keyboard.setTargets([60, 72]);
+    keyboard.setTargets([62, 72]);
+    expect(calls).toEqual([
+      "target:60:on",
+      "target:72:on",
+      "target:60:off",
+      "target:62:on",
     ]);
   });
 

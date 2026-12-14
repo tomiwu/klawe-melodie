@@ -14,6 +14,7 @@ import {
   OPTIONS_KEY,
   OUT_CHANNEL_KEY,
   SHOW_KEYBOARD_KEY,
+  type Mode,
   type StorageLike,
 } from "./settings";
 import { SONGS } from "./songs";
@@ -30,7 +31,7 @@ function setup(
   const panels: (MonitorView | null)[] = [];
   const downloads: { filename: string; text: string }[] = [];
   const counts: number[] = [];
-  const targets: (number | null)[] = [];
+  const targets: (readonly number[])[] = [];
   const indexes: number[] = [];
   const data: Record<string, string> = { ...stored };
   const bus = createBus();
@@ -57,7 +58,7 @@ function setup(
     bus,
     render: (view) => views.push(view),
     onMidiIn: (count) => counts.push(count),
-    onTarget: (pitch) => targets.push(pitch),
+    onTarget: (pitches) => targets.push(pitches),
     onNoteIndex: (index) => indexes.push(index),
     debug,
     renderMonitor: (view) => panels.push(view),
@@ -655,11 +656,19 @@ describe("app screens: home -> play -> done -> home", () => {
 describe("app mode Poczekaj na mnie", () => {
   const cicha = (id: string) => SONGS.find((song) => song.id === id);
 
-  async function playing(options: { hints?: boolean; speed?: number } = {}) {
+  async function playing(
+    options: {
+      hints?: boolean;
+      speed?: number;
+      mode?: Mode;
+      song?: string;
+    } = {},
+  ) {
     const input = fakeInput();
     const harness = setup(fakeAccess([input], []));
     await harness.app.start();
-    harness.app.selectSong("cicha-noc");
+    harness.app.selectSong(options.song ?? "cicha-noc");
+    if (options.mode !== undefined) harness.app.setMode(options.mode);
     if (options.hints === false) harness.app.setHints(false);
     if (options.speed !== undefined) harness.app.setSpeed(options.speed);
     harness.app.dispatch("play");
@@ -688,14 +697,44 @@ describe("app mode Poczekaj na mnie", () => {
     expect(app.frame(0)).toBeNull();
   });
 
+  it("has a game in the mode Znajdź kolor", async () => {
+    const { app } = await playing({ mode: "findColour" });
+    expect(app.frame(0)?.large).toBe(true);
+  });
+
+  it("shows every key of the target colour in Znajdź kolor", async () => {
+    const { targets } = await playing({ mode: "findColour" });
+    // Cicha noc starts with sol (67).
+    expect(targets.at(-1)).toEqual([67, 79]);
+  });
+
+  it("accepts Lulajże Jezuniu one octave lower in Znajdź kolor", async () => {
+    const { input, last } = await playing({
+      mode: "findColour",
+      song: "lulajze-jezuniu",
+    });
+    for (const event of recordedEvents("lulajze-jezuniu-octave-lower")) {
+      input.emit(event.data);
+    }
+    expect(last().message).toBe("Brawo!");
+  });
+
+  it("does not accept the song one octave lower in Poczekaj na mnie", async () => {
+    const { input, last } = await playing({ song: "lulajze-jezuniu" });
+    for (const event of recordedEvents("lulajze-jezuniu-octave-lower")) {
+      input.emit(event.data);
+    }
+    expect(last().message).not.toBe("Brawo!");
+  });
+
   it("shows the target key when the hints are on", async () => {
     const { targets } = await playing();
-    expect(targets.at(-1)).toBe(67);
+    expect(targets.at(-1)).toEqual([67]);
   });
 
   it("shows no target key when the hints are off", async () => {
     const { targets } = await playing({ hints: false });
-    expect(targets.at(-1)).toBeNull();
+    expect(targets.at(-1)).toEqual([]);
   });
 
   it("clears the target key when the song ends", async () => {
@@ -703,9 +742,9 @@ describe("app mode Poczekaj na mnie", () => {
     for (const event of recordedEvents("cicha-noc-correct")) {
       input.emit(event.data);
     }
-    expect(targets.at(-1)).toBeNull();
+    expect(targets.at(-1)).toEqual([]);
     app.dispatch("back");
-    expect(targets.at(-1)).toBeNull();
+    expect(targets.at(-1)).toEqual([]);
   });
 
   it("plays Cicha noc from the recording and shows Brawo!", async () => {

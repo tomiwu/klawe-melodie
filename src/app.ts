@@ -1,5 +1,6 @@
 // App controller: joins Web MIDI, the probe, the settings and the views.
 // It knows no DOM. The browser entry gives `render` and calls `tick`.
+import type { MatchRule } from "./game/match";
 import { createWaitSession, type WaitSession } from "./game/session";
 import { midiToNoteEvent, type NoteBus } from "./input/bus";
 import type { GameScene } from "./render/blocks";
@@ -56,8 +57,8 @@ export interface AppDeps {
   render: (view: View) => void;
   // Called with the running count of MIDI messages from the input.
   onMidiIn: (count: number) => void;
-  // The key to play next, or null for no highlight (hints off, no game).
-  onTarget: (pitch: number | null) => void;
+  // The keys to highlight, or none (hints off, no game).
+  onTarget: (pitches: readonly number[]) => void;
   // Index of the current note of the game (0 when there is no game).
   onNoteIndex: (index: number) => void;
   // True when the URL has `?debug=1`: the MIDI monitor starts open.
@@ -83,6 +84,12 @@ export interface App {
   setSpeed: (percent: number) => void;
   setHints: (on: boolean) => void;
 }
+
+// The match rule of each waiting mode. "Posłuchaj" has no game yet.
+const RULES: Partial<Record<Mode, MatchRule>> = {
+  waitForMe: "exact",
+  findColour: "colour",
+};
 
 const NO_PORTS: PortSelection = { input: null, output: null };
 
@@ -181,16 +188,16 @@ export function createApp(deps: AppDeps): App {
   };
 
   const publishGame = (): void => {
-    const target = ui.options.hints ? (game?.target() ?? null) : null;
-    deps.onTarget(target);
+    deps.onTarget(ui.options.hints ? (game?.targets() ?? []) : []);
     deps.onNoteIndex(game?.index() ?? 0);
   };
 
-  // Only the mode "Poczekaj na mnie" has a game so far.
+  // The waiting modes have a game: "Poczekaj na mnie" and "Znajdź kolor".
   const newGame = (): WaitSession | null => {
     const song = deps.songs.find((item) => item.id === ui.songId);
-    if (!song || ui.options.mode !== "waitForMe") return null;
-    return createWaitSession(song, ui.options, () => {
+    const rule = RULES[ui.options.mode];
+    if (!song || rule === undefined) return null;
+    return createWaitSession(song, { ...ui.options, rule }, () => {
       go("finish");
     });
   };

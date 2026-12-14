@@ -55,3 +55,28 @@ test("hints off: no key is highlighted", async ({ page }) => {
   await expect(page.locator(INDEX)).toHaveAttribute("data-note-index", "0");
   await expect(page.locator("#keyboard .key[data-target]")).toHaveCount(0);
 });
+
+test("Znajdź kolor: Lulajże Jezuniu one octave lower ends with Brawo!", async ({
+  page,
+}) => {
+  await installFakeMidi(page);
+  await page.goto("./");
+  await expect(page.getByText("Klawiatura podłączona: GO:KEYS")).toBeVisible();
+  await page
+    .getByRole("button", { name: "Lulajże Jezuniu", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Znajdź kolor" }).click();
+  await page.getByRole("button", { name: "Graj" }).click();
+  await expect(page.locator(INDEX)).toHaveAttribute("data-note-index", "0");
+  // The song starts with mi (64). Every mi of the keyboard is a target.
+  await expect(page.locator('#keyboard .key[data-midi="64"]')).toHaveAttribute(
+    "data-target",
+    "",
+  );
+  await expect(page.locator('#keyboard .key[data-midi="76"]')).toHaveAttribute(
+    "data-target",
+    "",
+  );
+  await replay(page, "lulajze-jezuniu-octave-lower", 0.1);
+  await expect(page.getByText("Brawo!")).toBeVisible();
+});

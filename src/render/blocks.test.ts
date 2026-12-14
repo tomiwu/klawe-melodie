@@ -108,6 +108,37 @@ describe("drawBlock", () => {
   });
 });
 
+describe("drawBlock large", () => {
+  it("fills more of the lane than a normal block", () => {
+    const normal = createFakeCanvas();
+    drawBlock(normal, lane(72), rect, 72, false);
+    const large = createFakeCanvas();
+    drawBlock(large, lane(72), rect, 72, false, true);
+    const before = normal.of("roundRect")[0]?.args ?? [];
+    const after = large.of("roundRect")[0]?.args ?? [];
+    expect(Number(after[2])).toBeGreaterThan(Number(before[2]));
+    expect(Number(after[0])).toBeLessThan(Number(before[0]));
+    expect(after[2]).toBeLessThan(100);
+  });
+
+  it("writes a bigger solfege name with hints on", () => {
+    const normal = createFakeCanvas();
+    drawBlock(normal, lane(72), rect, 72, true);
+    const large = createFakeCanvas();
+    drawBlock(large, lane(72), rect, 72, true, true);
+    const size = (font: string | undefined): number => parseInt(font ?? "0");
+    expect(size(large.of("fillText")[0]?.font)).toBeGreaterThan(
+      size(normal.of("fillText")[0]?.font),
+    );
+  });
+
+  it("writes no solfege name with hints off", () => {
+    const canvas = createFakeCanvas();
+    drawBlock(canvas, lane(72), rect, 72, false, true);
+    expect(canvas.of("fillText")).toHaveLength(0);
+  });
+});
+
 describe("drawScene", () => {
   const notes: FallingNote[] = [
     { pitch: 60, startSec: 2, durationSec: 1 },
@@ -228,18 +259,36 @@ describe("drawGame", () => {
 
   it("draws the scene at the song time of the game", () => {
     const canvas = createFakeCanvas();
-    drawGame(canvas, frame, { notes, songSec: 1, hints: false, shake: null });
+    drawGame(canvas, frame, {
+      notes,
+      songSec: 1,
+      hints: false,
+      large: false,
+      shake: null,
+    });
     const [block] = canvas.of("roundRect");
     expect(Number(block?.args[1]) + Number(block?.args[3])).toBe(680);
   });
 
   it("shifts the block of the shake sideways", () => {
     const still = createFakeCanvas();
-    drawGame(still, frame, { notes, songSec: 1, hints: false, shake: null });
+    drawGame(still, frame, {
+      notes,
+      songSec: 1,
+      hints: false,
+      large: false,
+      shake: null,
+    });
     const shaken = createFakeCanvas();
     // 20 ms into the shake the offset is not zero.
     const shake = { index: 0, startMs: 4980 };
-    drawGame(shaken, frame, { notes, songSec: 1, hints: false, shake });
+    drawGame(shaken, frame, {
+      notes,
+      songSec: 1,
+      hints: false,
+      large: false,
+      shake,
+    });
     const [before] = still.of("roundRect");
     const [after] = shaken.of("roundRect");
     expect(after?.args[0]).not.toBe(before?.args[0]);
@@ -248,10 +297,22 @@ describe("drawGame", () => {
 
   it("shakes only the block of the index", () => {
     const still = createFakeCanvas();
-    drawGame(still, frame, { notes, songSec: 1.5, hints: false, shake: null });
+    drawGame(still, frame, {
+      notes,
+      songSec: 1.5,
+      hints: false,
+      large: false,
+      shake: null,
+    });
     const shaken = createFakeCanvas();
     const shake = { index: 0, startMs: 4980 };
-    drawGame(shaken, frame, { notes, songSec: 1.5, hints: false, shake });
+    drawGame(shaken, frame, {
+      notes,
+      songSec: 1.5,
+      hints: false,
+      large: false,
+      shake,
+    });
     expect(shaken.of("roundRect")[1]?.args[0]).toBe(
       still.of("roundRect")[1]?.args[0],
     );
@@ -259,12 +320,46 @@ describe("drawGame", () => {
 
   it("stops the shake after 200 ms", () => {
     const still = createFakeCanvas();
-    drawGame(still, frame, { notes, songSec: 1, hints: false, shake: null });
+    drawGame(still, frame, {
+      notes,
+      songSec: 1,
+      hints: false,
+      large: false,
+      shake: null,
+    });
     const late = createFakeCanvas();
     const shake = { index: 0, startMs: 4800 };
-    drawGame(late, frame, { notes, songSec: 1, hints: false, shake });
+    drawGame(late, frame, {
+      notes,
+      songSec: 1,
+      hints: false,
+      large: false,
+      shake,
+    });
     expect(late.of("roundRect")[0]?.args[0]).toBe(
       still.of("roundRect")[0]?.args[0],
+    );
+  });
+
+  it("draws large blocks when the scene asks for them", () => {
+    const still = createFakeCanvas();
+    drawGame(still, frame, {
+      notes,
+      songSec: 1,
+      hints: false,
+      large: false,
+      shake: null,
+    });
+    const large = createFakeCanvas();
+    drawGame(large, frame, {
+      notes,
+      songSec: 1,
+      hints: false,
+      large: true,
+      shake: null,
+    });
+    expect(Number(large.of("roundRect")[0]?.args[2])).toBeGreaterThan(
+      Number(still.of("roundRect")[0]?.args[2]),
     );
   });
 });

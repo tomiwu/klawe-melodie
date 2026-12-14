@@ -7,12 +7,13 @@ const HELD = 0.9;
 
 // The recording of a child who plays every note of the song right,
 // at the tempo of the song. The fixtures are made with this function.
-export function songRecording(name: string, song: Song): Recording {
+// `shift` moves every pitch by that many semitones (-12: one octave lower).
+export function songRecording(name: string, song: Song, shift = 0): Recording {
   const msPerBeat = MS_PER_MINUTE / song.bpm;
   return recordingFromNotes(
     name,
     song.notes.map((note) => ({
-      note: note.pitch,
+      note: note.pitch + shift,
       start: Math.round(note.start * msPerBeat),
       duration: Math.round(note.length * msPerBeat * HELD),
     })),

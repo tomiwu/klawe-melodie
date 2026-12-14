@@ -98,6 +98,13 @@ describe("press", () => {
     expect(press(waiting, 48).outcome).toBe("wrong");
   });
 
+  it("accepts another octave with the colour rule", () => {
+    const waiting = toHitLine(startWait(song));
+    expect(press(waiting, 72, "colour").outcome).toBe("accepted");
+    expect(press(waiting, 48, "colour").state.index).toBe(1);
+    expect(press(waiting, 62, "colour").outcome).toBe("wrong");
+  });
+
   it("accepts the exact pitch a little before the hit line", () => {
     const early = advance(startWait(song), 1000, 100);
     expect(isWaiting(early)).toBe(false);

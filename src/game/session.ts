@@ -3,6 +3,7 @@
 import type { NoteEvent } from "../input/bus";
 import type { GameScene, Shake } from "../render/blocks";
 import type { Song } from "../songs/types";
+import { targetPitches, type MatchRule } from "./match";
 import {
   advance,
   currentNote,
@@ -22,6 +23,8 @@ export interface SessionOptions {
   // Percent of the song tempo.
   speed: number;
   hints: boolean;
+  // What counts as a right key.
+  rule: MatchRule;
 }
 
 export interface WaitSession {
@@ -29,8 +32,8 @@ export interface WaitSession {
   onNote: (event: NoteEvent, nowMs: number) => void;
   // Move the song time to `nowMs` and give the scene to draw.
   frame: (nowMs: number) => GameScene;
-  // The pitch of the key to play next. Null when the song is over.
-  target: () => number | null;
+  // The keys that are right for the next note. Empty when the song is over.
+  targets: () => number[];
   // Index of the current note. A test hook.
   index: () => number;
 }
@@ -46,7 +49,7 @@ export function createWaitSession(
   let lastMs: number | null = null;
 
   const handleNoteOn = (pitch: number, nowMs: number): void => {
-    const result = press(state, pitch);
+    const result = press(state, pitch, options.rule);
     if (result.outcome === "wrong") {
       shake = { index: state.index, startMs: nowMs };
     }
@@ -68,10 +71,14 @@ export function createWaitSession(
         notes,
         songSec: songSeconds(song, state.beat),
         hints: options.hints,
+        large: options.rule === "colour",
         shake,
       };
     },
-    target: () => currentNote(state)?.pitch ?? null,
+    targets: () => {
+      const note = currentNote(state);
+      return note === null ? [] : targetPitches(options.rule, note.pitch);
+    },
     index: () => state.index,
   };
 }
