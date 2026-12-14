@@ -16,6 +16,60 @@
       #stage[hidden] {
         display: none;
       }
+      /* Child-friendly home screen: touch targets of at least 64 px. */
+      #app {
+        font-family: system-ui, sans-serif;
+        padding: 16px;
+        box-sizing: border-box;
+      }
+      /* The fixed on-screen keyboard must not hide the end of the page. */
+      body:has(#keyboard:not([hidden])) #app {
+        padding-bottom: 136px;
+      }
+      #app button {
+        min-width: 64px;
+        min-height: 64px;
+        padding: 8px 20px;
+        margin: 4px;
+        font-size: 22px;
+        border: 3px solid #37474f;
+        border-radius: 12px;
+        background: #fff;
+        cursor: pointer;
+      }
+      #app button[aria-pressed="true"] {
+        background: #fdd835;
+        border-color: #212121;
+        font-weight: 700;
+      }
+      #app button[data-id="play"] {
+        background: #43a047;
+        color: #fff;
+        font-weight: 700;
+        min-width: 160px;
+      }
+      #app .choices {
+        display: flex;
+        flex-wrap: wrap;
+        margin: 8px 0;
+      }
+      #app .slider,
+      #app .switch {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        min-height: 64px;
+        font-size: 22px;
+      }
+      #app .slider input[type="range"] {
+        flex: 1;
+        min-height: 64px;
+        max-width: 420px;
+      }
+      #app .switch input {
+        width: 40px;
+        height: 40px;
+      }
       /* The on-screen keyboard (PRD D22). Hidden: display none, no space. */
       #keyboard {
         position: fixed;

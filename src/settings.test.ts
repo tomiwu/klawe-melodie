@@ -1,11 +1,16 @@
 import { describe, expect, it } from "vitest";
 import {
+  DEFAULT_OPTIONS,
   DEFAULT_OUT_CHANNEL,
+  OPTIONS_KEY,
   OUT_CHANNEL_KEY,
   SHOW_KEYBOARD_KEY,
   isKeyboardVisible,
+  loadOptions,
   loadOutChannel,
+  normaliseSpeed,
   loadShowKeyboard,
+  saveOptions,
   saveOutChannel,
   saveShowKeyboard,
   type StorageLike,
@@ -92,5 +97,75 @@ describe("on-screen keyboard setting (PRD D22)", () => {
   it("follows the choice of the user over the default", () => {
     expect(isKeyboardVisible(true, true)).toBe(true);
     expect(isKeyboardVisible(false, false)).toBe(false);
+  });
+});
+
+describe("game options (PRD D6, D11, D12)", () => {
+  it("uses the documented key", () => {
+    expect(OPTIONS_KEY).toBe("klawe-melodie.options");
+  });
+
+  it("defaults to Poczekaj na mnie, 60 % and hints on", () => {
+    expect(DEFAULT_OPTIONS).toEqual({
+      mode: "waitForMe",
+      speed: 60,
+      hints: true,
+    });
+    expect(loadOptions(fakeStorage())).toEqual(DEFAULT_OPTIONS);
+  });
+
+  it("round-trips the options", () => {
+    const storage = fakeStorage();
+    const options = { mode: "findColour", speed: 50, hints: false } as const;
+    saveOptions(storage, options);
+    expect(JSON.parse(storage.data[OPTIONS_KEY] ?? "")).toEqual(options);
+    expect(loadOptions(storage)).toEqual(options);
+  });
+
+  it.each(["", "not json", "null", "42", '"text"', "[]"])(
+    "uses the defaults for the stored text %j",
+    (text) => {
+      expect(loadOptions(fakeStorage({ [OPTIONS_KEY]: text }))).toEqual(
+        DEFAULT_OPTIONS,
+      );
+    },
+  );
+
+  it("replaces each bad field with its default", () => {
+    const text = JSON.stringify({ mode: "other", speed: "fast", hints: 1 });
+    expect(loadOptions(fakeStorage({ [OPTIONS_KEY]: text }))).toEqual(
+      DEFAULT_OPTIONS,
+    );
+  });
+
+  it("keeps the good fields next to a bad one", () => {
+    const text = JSON.stringify({ mode: "listen", speed: "x", hints: false });
+    expect(loadOptions(fakeStorage({ [OPTIONS_KEY]: text }))).toEqual({
+      mode: "listen",
+      speed: 60,
+      hints: false,
+    });
+  });
+
+  it("rounds the speed to the step and keeps it in range", () => {
+    expect(normaliseSpeed(25)).toBe(25);
+    expect(normaliseSpeed(100)).toBe(100);
+    expect(normaliseSpeed(52)).toBe(50);
+    expect(normaliseSpeed(53)).toBe(55);
+    expect(normaliseSpeed(5)).toBe(25);
+    expect(normaliseSpeed(400)).toBe(100);
+    expect(normaliseSpeed(Number.NaN)).toBe(60);
+    expect(normaliseSpeed("70")).toBe(60);
+  });
+
+  it("fixes a stored speed that is out of range", () => {
+    const text = JSON.stringify({ speed: 7 });
+    expect(loadOptions(fakeStorage({ [OPTIONS_KEY]: text })).speed).toBe(25);
+  });
+
+  it("saves a speed that is out of range as a valid speed", () => {
+    const storage = fakeStorage();
+    saveOptions(storage, { ...DEFAULT_OPTIONS, speed: 1000 });
+    expect(loadOptions(storage).speed).toBe(100);
   });
 });

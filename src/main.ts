@@ -22,7 +22,15 @@ import {
   type Mark,
 } from "./ui/keyboard";
 import { isMonitorShortcut, type MonitorView } from "./ui/monitor-panel";
-import type { KeyboardSwitch, View } from "./ui/views";
+import { SONGS } from "./songs";
+import type { Mode } from "./settings";
+import type {
+  Choice,
+  HomeForm,
+  KeyboardSwitch,
+  SpeedSlider,
+  View,
+} from "./ui/views";
 
 // Thin browser entry: build the DOM from the pure modules.
 const TICK_MS = 50;
@@ -107,16 +115,95 @@ function makeDemoButton(onClick: () => void): HTMLElement {
   return button;
 }
 
-function makeSwitch(item: KeyboardSwitch, onChange: () => void): HTMLElement {
+function makeSwitch(
+  id: string,
+  item: KeyboardSwitch,
+  onChange: (checked: boolean) => void,
+): HTMLElement {
   const label = document.createElement("label");
+  label.className = "switch";
   const input = document.createElement("input");
   input.type = "checkbox";
   input.setAttribute("role", "switch");
-  input.dataset["id"] = "keyboard-switch";
+  input.dataset["id"] = id;
   input.checked = item.checked;
-  input.addEventListener("change", onChange);
+  input.addEventListener("change", () => {
+    onChange(input.checked);
+  });
   label.append(input, ` ${item.label}`);
   return label;
+}
+
+// The choices of the home screen. `data-id` names the group.
+interface HomeHandlers {
+  onSong: (id: string) => void;
+  onMode: (mode: Mode) => void;
+  onSpeed: (percent: number) => void;
+  onHints: (on: boolean) => void;
+  onAction: (action: AppAction) => void;
+}
+
+function makeChoices(
+  group: string,
+  items: Choice[],
+  onPick: (id: string) => void,
+): HTMLElement {
+  const box = document.createElement("div");
+  box.className = "choices";
+  box.dataset["id"] = group;
+  for (const item of items) {
+    const button = makeText("button", `${group}-${item.id}`, item.label);
+    button.setAttribute("aria-pressed", String(item.selected));
+    button.addEventListener("click", () => {
+      onPick(item.id);
+    });
+    box.append(button);
+  }
+  return box;
+}
+
+// The value text follows the thumb while it moves. The app is told when the
+// user lets go, so a redraw never cuts the drag.
+function makeSlider(
+  item: SpeedSlider,
+  onChange: (percent: number) => void,
+): HTMLElement {
+  const label = document.createElement("label");
+  label.className = "slider";
+  const input = document.createElement("input");
+  input.type = "range";
+  input.dataset["id"] = "speed";
+  input.setAttribute("aria-label", item.label);
+  input.min = String(item.min);
+  input.max = String(item.max);
+  input.step = String(item.step);
+  input.value = String(item.value);
+  const text = document.createElement("span");
+  text.textContent = item.text;
+  input.addEventListener("input", () => {
+    text.textContent = `${input.value} %`;
+  });
+  input.addEventListener("change", () => {
+    onChange(Number(input.value));
+  });
+  label.append(`${item.label} `, input, " ", text);
+  return label;
+}
+
+function makeHomeForm(form: HomeForm, on: HomeHandlers): HTMLElement[] {
+  const play = makeText("button", "play", form.play.label);
+  play.addEventListener("click", () => {
+    on.onAction(form.play.action);
+  });
+  return [
+    makeChoices("song", form.songs, on.onSong),
+    makeChoices("mode", form.modes, (id) => {
+      on.onMode(id as Mode);
+    }),
+    makeSlider(form.speed, on.onSpeed),
+    makeSwitch("hints", form.hints, on.onHints),
+    play,
+  ];
 }
 
 function drawView(
@@ -124,11 +211,14 @@ function drawView(
   view: View,
   onAction: (action: AppAction) => void,
   onDemo: () => void,
+  home: HomeHandlers,
 ): void {
   const heading = document.createElement("h1");
   heading.textContent = pl.appTitle;
   const parts: HTMLElement[] = [heading];
   if (view.screen === "home") parts.push(makeSquares());
+  if (view.title) parts.push(makeText("h2", "title", view.title));
+  if (view.home) parts.push(...makeHomeForm(view.home, home));
   if (view.chip) parts.push(makeText("p", "chip", view.chip));
   if (view.big) parts.push(makeText("div", "channel", view.big));
   if (view.message) parts.push(makeText("p", "message", view.message));
@@ -143,7 +233,7 @@ function drawView(
   if (view.screen === "home") parts.push(makeDemoButton(onDemo));
   if (view.keyboardSwitch) {
     parts.push(
-      makeSwitch(view.keyboardSwitch, () => {
+      makeSwitch("keyboard-switch", view.keyboardSwitch, () => {
         onAction("toggleKeyboard");
       }),
     );
@@ -319,6 +409,7 @@ function start(
     download: downloadText,
     requestMidi: midiRequester(),
     storage: localStorage,
+    songs: SONGS,
     clock: { now: () => performance.now() },
     bus,
     // Test hook (hidden attribute): the count of MIDI messages received.
@@ -335,6 +426,23 @@ function start(
         },
         () => {
           startDemo(canvas, root);
+        },
+        {
+          onSong: (id) => {
+            app.selectSong(id);
+          },
+          onMode: (mode) => {
+            app.setMode(mode);
+          },
+          onSpeed: (percent) => {
+            app.setSpeed(percent);
+          },
+          onHints: (on) => {
+            app.setHints(on);
+          },
+          onAction: (action) => {
+            app.dispatch(action);
+          },
         },
       );
     },

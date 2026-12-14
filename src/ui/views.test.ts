@@ -1,10 +1,19 @@
 import { describe, expect, it } from "vitest";
 import { pl } from "../i18n/pl";
 import type { ProbeState } from "../midi/probe";
+import { DEFAULT_OPTIONS } from "../settings";
 import { buildView, type AppModel } from "./views";
+
+const SONG_LIST = [
+  { id: "wsrod-nocnej-ciszy", title: "Wśród nocnej ciszy" },
+  { id: "cicha-noc", title: "Cicha noc" },
+];
 
 const home: AppModel = {
   screen: "home",
+  songs: SONG_LIST,
+  songId: "cicha-noc",
+  options: DEFAULT_OPTIONS,
   supported: true,
   inputName: null,
   outputName: null,
@@ -146,5 +155,118 @@ describe("keyboard switch", () => {
     });
     expect(view.keyboardSwitch).toBeNull();
     expect(view.keyboardVisible).toBe(false);
+  });
+});
+
+describe("home form (PRD 4.3, D6, D11, D12)", () => {
+  const form = () => buildView(home).home;
+
+  it("lists the songs with the chosen one marked", () => {
+    expect(form()?.songs).toEqual([
+      {
+        id: "wsrod-nocnej-ciszy",
+        label: "Wśród nocnej ciszy",
+        selected: false,
+      },
+      { id: "cicha-noc", label: "Cicha noc", selected: true },
+    ]);
+  });
+
+  it("lists the three modes, Poczekaj na mnie chosen by default", () => {
+    expect(form()?.modes).toEqual([
+      { id: "listen", label: "Posłuchaj", selected: false },
+      { id: "findColour", label: "Znajdź kolor", selected: false },
+      { id: "waitForMe", label: "Poczekaj na mnie", selected: true },
+    ]);
+  });
+
+  it("marks the mode of the options", () => {
+    const view = buildView({
+      ...home,
+      options: { ...DEFAULT_OPTIONS, mode: "findColour" },
+    });
+    expect(view.home?.modes.filter((m) => m.selected).map((m) => m.id)).toEqual(
+      ["findColour"],
+    );
+  });
+
+  it("describes the tempo slider: 25 to 100, step 5, default 60 %", () => {
+    expect(form()?.speed).toEqual({
+      label: "Tempo",
+      value: 60,
+      min: 25,
+      max: 100,
+      step: 5,
+      text: "60 %",
+    });
+  });
+
+  it("shows the tempo of the options", () => {
+    const view = buildView({
+      ...home,
+      options: { ...DEFAULT_OPTIONS, speed: 50 },
+    });
+    expect(view.home?.speed.value).toBe(50);
+    expect(view.home?.speed.text).toBe("50 %");
+  });
+
+  it("shows the hints switch on by default and off on request", () => {
+    expect(form()?.hints).toEqual({ label: "Podpowiedzi", checked: true });
+    const off = buildView({
+      ...home,
+      options: { ...DEFAULT_OPTIONS, hints: false },
+    });
+    expect(off.home?.hints.checked).toBe(false);
+  });
+
+  it("has the Graj button", () => {
+    expect(form()?.play).toEqual({ action: "play", label: "Graj" });
+  });
+
+  it("shows the form when Web MIDI is missing", () => {
+    expect(buildView({ ...home, supported: false }).home).not.toBeNull();
+  });
+
+  it("has no title on the home screen", () => {
+    expect(buildView(home).title).toBeNull();
+  });
+});
+
+describe("play and done views", () => {
+  const play: AppModel = { ...home, screen: "play" };
+
+  it("shows the song title and the back button on the play screen", () => {
+    const view = buildView(play);
+    expect(view.screen).toBe("play");
+    expect(view.title).toBe("Cicha noc");
+    expect(view.home).toBeNull();
+    expect(view.keyboardSwitch).toBeNull();
+    expect(view.chip).toBeNull();
+    expect(view.buttons).toEqual([{ action: "back", label: "Wróć" }]);
+  });
+
+  it("shows no title when the song is unknown", () => {
+    expect(buildView({ ...play, songId: "none" }).title).toBeNull();
+  });
+
+  it("shows Brawo! with the two buttons on the done screen", () => {
+    const view = buildView({ ...home, screen: "done" });
+    expect(view.screen).toBe("done");
+    expect(view.message).toBe("Brawo!");
+    expect(view.home).toBeNull();
+    expect(view.buttons).toEqual([
+      { action: "again", label: "Jeszcze raz" },
+      { action: "otherSong", label: "Inna piosenka" },
+    ]);
+  });
+
+  it("keeps the keyboard state on both screens", () => {
+    expect(buildView({ ...play, keyboardVisible: false }).keyboardVisible).toBe(
+      false,
+    );
+    expect(
+      buildView({ ...home, screen: "done", keyboardVisible: true })
+        .keyboardVisible,
+    ).toBe(true);
   });
 });
