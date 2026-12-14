@@ -33,7 +33,7 @@ checks every fixture of this folder.
 
 1. Get the events. Choose one way:
    - Build them in a test with `recordingFromNotes(name, notes)` from `src/midi/recording.ts`. Print the result with `JSON.stringify`.
-   - Export a recording from the MIDI monitor (when it exists). Remove any personal data.
+   - Export a recording from the MIDI monitor: open the app with `?debug=1` (or press Ctrl+Shift+M), click "Nagrywaj", play, click "Stop", then "Pobierz JSON". Rename the `name` field to the file name. Remove any personal data.
 2. Save the JSON as `test/fixtures/midi/<name>.json`. The `name` field must equal the file name.
 3. Run `npx prettier --write test/fixtures/midi/<name>.json`.
 4. Add the file name to the list in the `fixtures` test in `src/midi/recording.test.ts`. The test fails when the file is not valid.

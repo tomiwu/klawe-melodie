@@ -29,4 +29,19 @@ export const pl = {
   probeChecking: "Sprawdzam kanał…",
   probeQuestion: "Czy słyszysz trzy dźwięki?",
   probeSaved: (channel: number) => `Zapisano kanał ${String(channel)}.`,
+  // MIDI monitor (PRD D21).
+  monitor: {
+    title: "Monitor MIDI",
+    ports: (input: string, output: string) =>
+      `Wejście: ${input} | Wyjście: ${output}`,
+    noPort: "brak",
+    channel: (channel: number) => `Kanał wyjściowy: ${String(channel)}`,
+    empty: "Brak wiadomości",
+    recording: "Nagrywanie…",
+    actions: {
+      record: "Nagrywaj",
+      stop: "Stop",
+      download: "Pobierz JSON",
+    },
+  },
 } as const;

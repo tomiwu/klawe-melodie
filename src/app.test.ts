@@ -14,14 +14,18 @@ import {
   SHOW_KEYBOARD_KEY,
   type StorageLike,
 } from "./settings";
+import type { MonitorView } from "./ui/monitor-panel";
 import type { View } from "./ui/views";
 
 function setup(
   access: FakeAccess | null | "reject" = fakeAccess([], []),
   stored: Record<string, string> = {},
+  debug = false,
 ) {
   let time = 0;
   const views: View[] = [];
+  const panels: (MonitorView | null)[] = [];
+  const downloads: { filename: string; text: string }[] = [];
   const counts: number[] = [];
   const data: Record<string, string> = { ...stored };
   const bus = createBus();
@@ -47,10 +51,19 @@ function setup(
     bus,
     render: (view) => views.push(view),
     onMidiIn: (count) => counts.push(count),
+    debug,
+    renderMonitor: (view) => panels.push(view),
+    download: (filename, text) => downloads.push({ filename, text }),
   });
   return {
     app,
     views,
+    panels,
+    downloads,
+    panel: () => panels.at(-1) ?? null,
+    at: (ms: number) => {
+      time = ms;
+    },
     counts,
     notes,
     data,
@@ -360,5 +373,122 @@ describe("app on-screen keyboard (PRD D22)", () => {
     });
     await app.start();
     expect(last().keyboardVisible).toBe(true);
+  });
+});
+
+describe("app MIDI monitor (PRD D21)", () => {
+  it("is hidden by default", async () => {
+    const { app, panel } = setup(connected().access);
+    await app.start();
+    expect(panel()).toBeNull();
+  });
+
+  it("is shown at start with the debug parameter", async () => {
+    const { app, panel } = setup(connected().access, {}, true);
+    await app.start();
+    expect(panel()?.title).toBe("Monitor MIDI");
+  });
+
+  it("opens and closes with the toggle", async () => {
+    const { app, panel } = setup(connected().access);
+    await app.start();
+    app.dispatch("toggleMonitor");
+    expect(panel()).not.toBeNull();
+    app.dispatch("toggleMonitor");
+    expect(panel()).toBeNull();
+  });
+
+  it("shows the ports and the saved output channel", async () => {
+    const { app, panel } = setup(connected().access, {
+      [OUT_CHANNEL_KEY]: "4",
+    });
+    await app.start();
+    app.dispatch("toggleMonitor");
+    expect(panel()?.ports).toBe("Wejście: GO:KEYS | Wyjście: GO:KEYS");
+    expect(panel()?.channel).toBe("Kanał wyjściowy: 4");
+  });
+
+  it("shows the default channel and no ports without a device", async () => {
+    const { app, panel } = setup(fakeAccess([], []), {}, true);
+    await app.start();
+    expect(panel()?.ports).toBe("Wejście: brak | Wyjście: brak");
+    expect(panel()?.channel).toBe("Kanał wyjściowy: 1");
+  });
+
+  it("lists the replayed scale, also while hidden", async () => {
+    const input = fakeInput();
+    const { app, panel } = setup(fakeAccess([input], []));
+    await app.start();
+    for (const event of recordedEvents("scale-c-major")) input.emit(event.data);
+    app.dispatch("toggleMonitor");
+    const lines = panel()?.lines ?? [];
+    expect(lines).toHaveLength(16);
+    expect(lines.at(-1)).toBe("0.00 IN Note On ch1 C4 v90");
+    expect(lines[0]).toBe("0.00 IN Note Off ch1 C5 v0");
+  });
+
+  it("updates the panel when a message arrives", async () => {
+    const input = fakeInput();
+    const { app, panels } = setup(fakeAccess([input], []), {}, true);
+    await app.start();
+    const before = panels.length;
+    input.emit([0x90, 60, 90]);
+    expect(panels).toHaveLength(before + 1);
+    expect(panels.at(-1)?.lines).toEqual(["0.00 IN Note On ch1 C4 v90"]);
+  });
+
+  it("lists the messages that the probe sends as OUT", async () => {
+    const { app, panel } = setup(connected().access, {}, true);
+    await app.start();
+    app.dispatch("openProbe");
+    expect(panel()?.lines).toEqual(["0.00 OUT Note On ch1 C4 v90"]);
+  });
+
+  it("draws the same panel only once", async () => {
+    const { app, panels } = setup(connected().access, {}, true);
+    await app.start();
+    const count = panels.length;
+    app.tick();
+    expect(panels).toHaveLength(count);
+  });
+
+  it("records the input and downloads a valid recording", async () => {
+    const input = fakeInput();
+    const { app, panel, downloads, at } = setup(
+      fakeAccess([input], []),
+      {},
+      true,
+    );
+    await app.start();
+    expect(panel()?.buttons.map((b) => b.enabled)).toEqual([
+      true,
+      false,
+      false,
+    ]);
+    at(5000);
+    app.dispatch("record");
+    expect(panel()?.status).toBe("Nagrywanie…");
+    for (const event of recordedEvents("scale-c-major")) {
+      at(5000 + event.t);
+      input.emit(event.data);
+    }
+    app.dispatch("stop");
+    expect(panel()?.status).toBeNull();
+    expect(panel()?.buttons.map((b) => b.enabled)).toEqual([true, false, true]);
+    app.dispatch("download");
+    expect(downloads).toHaveLength(1);
+    expect(downloads[0]?.filename).toBe("monitor-recording.json");
+    const result = validateRecording(JSON.parse(downloads[0]?.text ?? ""));
+    expect(result.ok).toBe(true);
+    expect(result.ok && result.recording.events).toEqual(
+      recordedEvents("scale-c-major"),
+    );
+  });
+
+  it("downloads nothing before a recording", async () => {
+    const { app, downloads } = setup(connected().access, {}, true);
+    await app.start();
+    app.dispatch("download");
+    expect(downloads).toEqual([]);
   });
 });

@@ -1,4 +1,4 @@
-import { createApp } from "./app";
+import { createApp, type AppAction } from "./app";
 import { createBus, type NoteBus, type NoteEvent } from "./input/bus";
 import { pl } from "./i18n/pl";
 import { DEMO_NOTES, DEMO_SPEED } from "./demo";
@@ -21,7 +21,8 @@ import {
   type KeyModel,
   type Mark,
 } from "./ui/keyboard";
-import type { Action, KeyboardSwitch, View } from "./ui/views";
+import { isMonitorShortcut, type MonitorView } from "./ui/monitor-panel";
+import type { KeyboardSwitch, View } from "./ui/views";
 
 // Thin browser entry: build the DOM from the pure modules.
 const TICK_MS = 50;
@@ -121,7 +122,7 @@ function makeSwitch(item: KeyboardSwitch, onChange: () => void): HTMLElement {
 function drawView(
   root: HTMLElement,
   view: View,
-  onAction: (action: Action) => void,
+  onAction: (action: AppAction) => void,
   onDemo: () => void,
 ): void {
   const heading = document.createElement("h1");
@@ -226,10 +227,82 @@ function midiRequester(): (() => Promise<MidiAccessLike>) | null {
     })) as unknown as MidiAccessLike;
 }
 
+// The MIDI monitor panel. The structure is built once; each update changes
+// only the texts and the buttons, so a click is never lost to a redraw.
+interface Panel {
+  show: (view: MonitorView | null) => void;
+}
+
+function buildPanel(
+  container: HTMLElement,
+  onAction: (action: AppAction) => void,
+): Panel {
+  const title = document.createElement("h2");
+  const ports = document.createElement("p");
+  const channel = document.createElement("p");
+  const status = document.createElement("p");
+  const list = document.createElement("pre");
+  const buttons = new Map<string, HTMLButtonElement>();
+  for (const action of ["record", "stop", "download"] as const) {
+    const button = document.createElement("button");
+    button.dataset["id"] = action;
+    button.addEventListener("click", () => {
+      onAction(action);
+    });
+    buttons.set(action, button);
+  }
+  container.replaceChildren(
+    title,
+    ports,
+    channel,
+    status,
+    ...buttons.values(),
+    list,
+  );
+  return {
+    show: (view) => {
+      container.hidden = view === null;
+      if (view === null) return;
+      title.textContent = view.title;
+      ports.textContent = view.ports;
+      channel.textContent = view.channel;
+      status.textContent = view.status ?? "";
+      list.textContent = view.lines.join("\n");
+      for (const item of view.buttons) {
+        const button = buttons.get(item.action);
+        if (!button) continue;
+        button.textContent = item.label;
+        button.disabled = !item.enabled;
+      }
+    },
+  };
+}
+
+// Save a text file with a temporary link.
+function downloadText(filename: string, text: string): void {
+  const url = URL.createObjectURL(
+    new Blob([text], { type: "application/json" }),
+  );
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+function wireMonitorShortcut(app: { dispatch: (a: AppAction) => void }): void {
+  window.addEventListener("keydown", (event) => {
+    if (!isMonitorShortcut(event)) return;
+    event.preventDefault();
+    app.dispatch("toggleMonitor");
+  });
+}
+
 function start(
   root: HTMLElement,
   canvas: HTMLCanvasElement,
   keyboard: HTMLElement,
+  monitorBox: HTMLElement,
 ): void {
   const bus = createBus();
   logNotes(bus);
@@ -237,7 +310,13 @@ function start(
   connectKeyboard(bus, buildKeyboard(keyboard, input));
   wireComputerKeys(bus);
   window.addEventListener("blur", input.releaseAll);
+  const panel = buildPanel(monitorBox, (action) => {
+    app.dispatch(action);
+  });
   const app = createApp({
+    debug: new URLSearchParams(location.search).get("debug") === "1",
+    renderMonitor: panel.show,
+    download: downloadText,
     requestMidi: midiRequester(),
     storage: localStorage,
     clock: { now: () => performance.now() },
@@ -260,6 +339,7 @@ function start(
       );
     },
   });
+  wireMonitorShortcut(app);
   setInterval(() => {
     app.tick();
   }, TICK_MS);
@@ -269,6 +349,7 @@ function start(
 const root = document.getElementById("app");
 const stage = document.getElementById("stage");
 const keyboard = document.getElementById("keyboard");
-if (root && keyboard && stage instanceof HTMLCanvasElement) {
-  start(root, stage, keyboard);
+const monitorBox = document.getElementById("monitor");
+if (root && keyboard && monitorBox && stage instanceof HTMLCanvasElement) {
+  start(root, stage, keyboard, monitorBox);
 }
