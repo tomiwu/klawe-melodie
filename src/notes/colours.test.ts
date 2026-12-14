@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   WHITE_KEYS_FROM_MIDDLE_C,
   colourOf,
+  isBlackKey,
   isMiddleC,
   noteNameOf,
   solfegeOf,
@@ -64,5 +65,16 @@ describe("note colours", () => {
       "A",
       "H",
     ]);
+  });
+});
+
+describe("isBlackKey", () => {
+  it("is true for the five black pitch classes in any octave", () => {
+    const blackClasses = [1, 3, 6, 8, 10];
+    for (const base of [36, 60, 72]) {
+      for (let pc = 0; pc < 12; pc += 1) {
+        expect(isBlackKey(base + pc)).toBe(blackClasses.includes(pc));
+      }
+    }
   });
 });

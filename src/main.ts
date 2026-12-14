@@ -1,5 +1,6 @@
 import { createApp } from "./app";
 import { pl } from "./i18n/pl";
+import { DEMO_NOTES, DEMO_SPEED } from "./demo";
 import type { MidiAccessLike } from "./midi/types";
 import {
   WHITE_KEYS_FROM_MIDDLE_C,
@@ -7,6 +8,8 @@ import {
   solfegeOf,
   textColourOf,
 } from "./notes/colours";
+import { drawFrame, type CanvasLike } from "./render/blocks";
+import { createLoop, type Loop, type Surface } from "./render/loop";
 import type { Action, View } from "./ui/views";
 
 // Thin browser entry: build the DOM from the pure modules.
@@ -36,10 +39,67 @@ function makeSquares(): HTMLElement {
   return row;
 }
 
+function canvasSurface(canvas: HTMLCanvasElement): Surface {
+  return {
+    cssSize: () => ({
+      width: canvas.clientWidth,
+      height: canvas.clientHeight,
+    }),
+    pixelRatio: () => window.devicePixelRatio,
+    resize: (pixels) => {
+      canvas.width = pixels.width;
+      canvas.height = pixels.height;
+    },
+  };
+}
+
+// Temporary demo: the C major scale falls on the full-page canvas.
+// A click on the canvas ends the demo.
+function startDemo(canvas: HTMLCanvasElement, root: HTMLElement): void {
+  const real = canvas.getContext("2d");
+  if (real === null) return;
+  // The real context fits the small interface. Its style properties also
+  // accept gradients, which the renderer never sets. One cast keeps
+  // the renderer free of DOM types.
+  const context = real as unknown as CanvasLike;
+  const startMs = performance.now();
+  const scene = { notes: DEMO_NOTES, startMs, speed: DEMO_SPEED, hints: true };
+  const loop: Loop = createLoop({
+    surface: canvasSurface(canvas),
+    clock: { now: () => performance.now() },
+    requestFrame: (callback) => requestAnimationFrame(callback),
+    cancelFrame: (id) => {
+      cancelAnimationFrame(id);
+    },
+    draw: (frame) => {
+      drawFrame(context, frame, scene);
+    },
+  });
+  canvas.addEventListener(
+    "click",
+    () => {
+      loop.stop();
+      canvas.hidden = true;
+      root.hidden = false;
+    },
+    { once: true },
+  );
+  root.hidden = true;
+  canvas.hidden = false;
+  loop.start();
+}
+
+function makeDemoButton(onClick: () => void): HTMLElement {
+  const button = makeText("button", "demo", pl.demo);
+  button.addEventListener("click", onClick);
+  return button;
+}
+
 function drawView(
   root: HTMLElement,
   view: View,
   onAction: (action: Action) => void,
+  onDemo: () => void,
 ): void {
   const heading = document.createElement("h1");
   heading.textContent = pl.appTitle;
@@ -56,6 +116,7 @@ function drawView(
     });
     parts.push(button);
   }
+  if (view.screen === "home") parts.push(makeDemoButton(onDemo));
   root.replaceChildren(...parts);
 }
 
@@ -70,15 +131,22 @@ function midiRequester(): (() => Promise<MidiAccessLike>) | null {
     })) as unknown as MidiAccessLike;
 }
 
-function start(root: HTMLElement): void {
+function start(root: HTMLElement, canvas: HTMLCanvasElement): void {
   const app = createApp({
     requestMidi: midiRequester(),
     storage: localStorage,
     clock: { now: () => performance.now() },
     render: (view) => {
-      drawView(root, view, (action) => {
-        app.dispatch(action);
-      });
+      drawView(
+        root,
+        view,
+        (action) => {
+          app.dispatch(action);
+        },
+        () => {
+          startDemo(canvas, root);
+        },
+      );
     },
   });
   setInterval(() => {
@@ -88,4 +156,5 @@ function start(root: HTMLElement): void {
 }
 
 const root = document.getElementById("app");
-if (root) start(root);
+const stage = document.getElementById("stage");
+if (root && stage instanceof HTMLCanvasElement) start(root, stage);

@@ -73,6 +73,10 @@ export function textColourOf(midi: number): string {
   return WHITE_KEY_TEXT[whiteIndexOf(midi)] ?? "white";
 }
 
+export function isBlackKey(midi: number): boolean {
+  return whiteIndexOf(midi) === -1;
+}
+
 export function isMiddleC(midi: number): boolean {
   return midi === MIDDLE_C;
 }
