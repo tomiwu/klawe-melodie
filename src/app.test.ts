@@ -30,6 +30,8 @@ function setup(
   const panels: (MonitorView | null)[] = [];
   const downloads: { filename: string; text: string }[] = [];
   const counts: number[] = [];
+  const targets: (number | null)[] = [];
+  const indexes: number[] = [];
   const data: Record<string, string> = { ...stored };
   const bus = createBus();
   const notes: NoteEvent[] = [];
@@ -55,6 +57,8 @@ function setup(
     bus,
     render: (view) => views.push(view),
     onMidiIn: (count) => counts.push(count),
+    onTarget: (pitch) => targets.push(pitch),
+    onNoteIndex: (index) => indexes.push(index),
     debug,
     renderMonitor: (view) => panels.push(view),
     download: (filename, text) => downloads.push({ filename, text }),
@@ -69,6 +73,8 @@ function setup(
       time = ms;
     },
     counts,
+    targets,
+    indexes,
     notes,
     data,
     last: () => views.at(-1) as View,
@@ -643,5 +649,130 @@ describe("app screens: home -> play -> done -> home", () => {
     for (const event of recordedEvents("scale-c-major")) input.emit(event.data);
     expect(notes).toHaveLength(16);
     expect(last().screen).toBe("play");
+  });
+});
+
+describe("app mode Poczekaj na mnie", () => {
+  const cicha = (id: string) => SONGS.find((song) => song.id === id);
+
+  async function playing(options: { hints?: boolean; speed?: number } = {}) {
+    const input = fakeInput();
+    const harness = setup(fakeAccess([input], []));
+    await harness.app.start();
+    harness.app.selectSong("cicha-noc");
+    if (options.hints === false) harness.app.setHints(false);
+    if (options.speed !== undefined) harness.app.setSpeed(options.speed);
+    harness.app.dispatch("play");
+    return { ...harness, input };
+  }
+
+  it("has a game of the song on the play screen only", async () => {
+    const { app } = await playing();
+    const scene = app.frame(0);
+    expect(scene?.notes).toHaveLength(cicha("cicha-noc")?.notes.length ?? -1);
+    app.dispatch("back");
+    expect(app.frame(50)).toBeNull();
+  });
+
+  it("has no game on the home screen", async () => {
+    const { app } = setup();
+    await app.start();
+    expect(app.frame(0)).toBeNull();
+  });
+
+  it("has no game in the other modes", async () => {
+    const { app } = setup();
+    await app.start();
+    app.setMode("listen");
+    app.dispatch("play");
+    expect(app.frame(0)).toBeNull();
+  });
+
+  it("shows the target key when the hints are on", async () => {
+    const { targets } = await playing();
+    expect(targets.at(-1)).toBe(67);
+  });
+
+  it("shows no target key when the hints are off", async () => {
+    const { targets } = await playing({ hints: false });
+    expect(targets.at(-1)).toBeNull();
+  });
+
+  it("clears the target key when the song ends", async () => {
+    const { app, input, targets } = await playing();
+    for (const event of recordedEvents("cicha-noc-correct")) {
+      input.emit(event.data);
+    }
+    expect(targets.at(-1)).toBeNull();
+    app.dispatch("back");
+    expect(targets.at(-1)).toBeNull();
+  });
+
+  it("plays Cicha noc from the recording and shows Brawo!", async () => {
+    const { input, last, indexes } = await playing();
+    for (const event of recordedEvents("cicha-noc-correct")) {
+      input.emit(event.data);
+    }
+    expect(last().screen).toBe("done");
+    expect(last().message).toBe("Brawo!");
+    expect(indexes.at(-1)).toBe(0);
+  });
+
+  it("counts the accepted notes", async () => {
+    const { input, indexes } = await playing();
+    const ons = recordedEvents("cicha-noc-correct").filter(
+      (event) => event.data[0] === 0x90,
+    );
+    for (const event of ons.slice(0, 3)) input.emit(event.data);
+    expect(indexes.at(-1)).toBe(3);
+  });
+
+  it("keeps the note index for the wrong notes and shakes the block", async () => {
+    const { app, input, last, indexes, at } = await playing();
+    app.frame(0);
+    at(1234);
+    for (const event of recordedEvents("wrong-notes")) input.emit(event.data);
+    expect(last().screen).toBe("play");
+    expect(new Set(indexes.slice(-6))).toEqual(new Set([0]));
+    expect(app.frame(1300)?.shake).toEqual({ index: 0, startMs: 1234 });
+  });
+
+  it("rejects the right colour in another octave", async () => {
+    const { app, input, indexes } = await playing();
+    // Cicha noc starts with sol (67). 79 is sol one octave higher.
+    input.emit([0x90, 79, 90]);
+    expect(indexes.at(-1)).toBe(0);
+    expect(app.frame(0)?.shake?.index).toBe(0);
+  });
+
+  it("starts again from the first note", async () => {
+    const { app, input, last, indexes } = await playing();
+    for (const event of recordedEvents("cicha-noc-correct")) {
+      input.emit(event.data);
+    }
+    app.dispatch("again");
+    expect(last().screen).toBe("play");
+    expect(indexes.at(-1)).toBe(0);
+    input.emit([0x90, 67, 90]);
+    expect(indexes.at(-1)).toBe(1);
+  });
+
+  it("uses the speed of the slider for the fall", async () => {
+    const slow = await playing({ speed: 25 });
+    slow.app.frame(0);
+    const fast = await playing({ speed: 100 });
+    fast.app.frame(0);
+    const slowSec = slow.app.frame(100)?.songSec ?? 0;
+    const fastSec = fast.app.frame(100)?.songSec ?? 0;
+    expect(fastSec - slowSec).toBeGreaterThan(0.05);
+  });
+
+  it("stops listening to the notes after the game", async () => {
+    const { app, input, indexes } = await playing();
+    app.dispatch("back");
+    const count = indexes.length;
+    input.emit([0x90, 67, 90]);
+    expect(indexes.at(-1)).toBe(0);
+    expect(indexes).toHaveLength(count);
   });
 });

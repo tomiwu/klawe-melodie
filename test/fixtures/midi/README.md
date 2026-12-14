@@ -9,6 +9,7 @@ network are used.
 | `c-major-scale.json` | Mixed messages on several channels. Used by the parse test. |
 | `scale-c-major.json` | C4 to C5 up, one note each 300 ms: 8 Note On and 8 Note Off. |
 | `wrong-notes.json` | Five black keys (C#4, D#4, F#4, G#4, A#4). No PoC song uses them. |
+| `cicha-noc-correct.json` | Every note of "Cicha noc" at the song tempo. Made with `songRecording` (`test/support/song-recording.ts`). A test checks that it matches the song data. |
 
 ## Format
 

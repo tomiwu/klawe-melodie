@@ -9,7 +9,12 @@ import {
   solfegeOf,
   textColourOf,
 } from "./notes/colours";
-import { drawFrame, type CanvasLike } from "./render/blocks";
+import {
+  drawFrame,
+  drawGame,
+  type CanvasLike,
+  type GameScene,
+} from "./render/blocks";
 import { createLoop, type Loop, type Surface } from "./render/loop";
 import { createComputerKeys } from "./ui/computer-keys";
 import {
@@ -107,6 +112,43 @@ function startDemo(canvas: HTMLCanvasElement, root: HTMLElement): void {
   root.hidden = true;
   canvas.hidden = false;
   loop.start();
+}
+
+// The canvas of the game. The loop runs while the play screen is open.
+interface GameStage {
+  show: (on: boolean) => void;
+}
+
+function buildGameStage(
+  canvas: HTMLCanvasElement,
+  sceneAt: (nowMs: number) => GameScene | null,
+): GameStage {
+  const real = canvas.getContext("2d");
+  if (real === null) return { show: () => undefined };
+  // One cast, as in the demo: the real context fits `CanvasLike`.
+  const context = real as unknown as CanvasLike;
+  const loop: Loop = createLoop({
+    surface: canvasSurface(canvas),
+    clock: { now: () => performance.now() },
+    requestFrame: (callback) => requestAnimationFrame(callback),
+    cancelFrame: (id) => {
+      cancelAnimationFrame(id);
+    },
+    draw: (frame) => {
+      const scene = sceneAt(frame.nowMs);
+      if (scene !== null) drawGame(context, frame, scene);
+    },
+  });
+  let shown = false;
+  return {
+    show: (on) => {
+      if (on === shown) return;
+      shown = on;
+      canvas.hidden = !on;
+      if (on) loop.start();
+      else loop.stop();
+    },
+  };
 }
 
 function makeDemoButton(onClick: () => void): HTMLElement {
@@ -397,7 +439,8 @@ function start(
   const bus = createBus();
   logNotes(bus);
   const input = createKeyboardInput(bus.emit);
-  connectKeyboard(bus, buildKeyboard(keyboard, input));
+  const link = connectKeyboard(bus, buildKeyboard(keyboard, input));
+  const stage = buildGameStage(canvas, (nowMs) => app.frame(nowMs));
   wireComputerKeys(bus);
   window.addEventListener("blur", input.releaseAll);
   const panel = buildPanel(monitorBox, (action) => {
@@ -416,7 +459,13 @@ function start(
     onMidiIn: (count) => {
       root.dataset["midiIn"] = String(count);
     },
+    onTarget: link.setTarget,
+    // Test hook (hidden attribute): the index of the current note.
+    onNoteIndex: (index) => {
+      root.dataset["noteIndex"] = String(index);
+    },
     render: (view) => {
+      stage.show(view.screen === "play");
       keyboard.hidden = !view.keyboardVisible;
       drawView(
         root,

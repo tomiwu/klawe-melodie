@@ -20,6 +20,7 @@ import {
   type Rect,
 } from "./layout";
 import type { Frame } from "./loop";
+import { shakeOffset } from "./shake";
 
 export interface CanvasLike {
   fillStyle: string;
@@ -150,18 +151,25 @@ function drawHitLine(canvas: CanvasLike, layout: Layout): void {
   );
 }
 
+// A block that moves sideways: its index in the note list and the offset.
+interface Sway {
+  index: number;
+  offset: number;
+}
+
 function drawNote(
   canvas: CanvasLike,
   layout: Layout,
   note: FallingNote,
   songSec: number,
   hints: boolean,
+  offset: number,
 ): void {
   const lane = laneOf(layout, note.pitch);
   if (lane === undefined) return;
   const rect = blockRect(layout, note, songSec);
   if (!isVisible(layout, rect)) return;
-  drawBlock(canvas, lane, rect, note.pitch, hints);
+  drawBlock(canvas, { ...lane, x: lane.x + offset }, rect, note.pitch, hints);
 }
 
 // The hit line is drawn first, so a block that crosses it covers it.
@@ -171,10 +179,14 @@ export function drawScene(
   notes: readonly FallingNote[],
   songSec: number,
   hints: boolean,
+  sway: Sway | null = null,
 ): void {
   drawBackground(canvas, layout);
   drawHitLine(canvas, layout);
-  for (const note of notes) drawNote(canvas, layout, note, songSec, hints);
+  for (const [index, note] of notes.entries()) {
+    const offset = sway?.index === index ? sway.offset : 0;
+    drawNote(canvas, layout, note, songSec, hints, offset);
+  }
 }
 
 export interface Scene {
@@ -197,4 +209,37 @@ export function drawFrame(
   const layout = createLayout(frame.size.width, frame.size.height);
   const songSec = songTime(frame.nowMs - scene.startMs, scene.speed);
   drawScene(canvas, layout, scene.notes, songSec, scene.hints);
+}
+
+// A shake of one block after a wrong key (PRD D13).
+export interface Shake {
+  // Index of the block in the note list.
+  index: number;
+  // Wall clock time of the wrong key, in ms.
+  startMs: number;
+}
+
+// A scene whose song time the game decides.
+export interface GameScene {
+  notes: readonly FallingNote[];
+  // Song time in seconds at speed 100 %.
+  songSec: number;
+  hints: boolean;
+  shake: Shake | null;
+}
+
+export function drawGame(
+  canvas: CanvasLike,
+  frame: Frame,
+  scene: GameScene,
+): void {
+  const ratio = frame.pixelRatio;
+  canvas.setTransform(ratio, 0, 0, ratio, 0, 0);
+  const layout = createLayout(frame.size.width, frame.size.height);
+  const { shake } = scene;
+  const sway = shake && {
+    index: shake.index,
+    offset: shakeOffset(frame.nowMs - shake.startMs),
+  };
+  drawScene(canvas, layout, scene.notes, scene.songSec, scene.hints, sway);
 }

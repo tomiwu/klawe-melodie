@@ -18,6 +18,8 @@
       }
       /* Child-friendly home screen: touch targets of at least 64 px. */
       #app {
+        position: relative;
+        z-index: 1;
         font-family: system-ui, sans-serif;
         padding: 16px;
         box-sizing: border-box;
@@ -77,6 +79,7 @@
         right: 0;
         bottom: 0;
         height: 120px;
+        z-index: 2;
         display: block;
         background: #121212;
       }

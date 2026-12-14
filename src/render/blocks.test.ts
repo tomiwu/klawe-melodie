@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createFakeCanvas } from "../../test/support/fake-canvas";
-import { drawBlock, drawFrame, drawScene } from "./blocks";
+import { drawBlock, drawFrame, drawGame, drawScene } from "./blocks";
 import { createLayout, type FallingNote } from "./layout";
 import type { Frame } from "./loop";
 
@@ -212,5 +212,59 @@ describe("draw time", () => {
     const perFrame = (performance.now() - started) / frames;
     console.log(`draw time per frame, 40 blocks: ${perFrame.toFixed(3)} ms`);
     expect(perFrame).toBeLessThan(4);
+  });
+});
+
+describe("drawGame", () => {
+  const frame: Frame = {
+    nowMs: 5000,
+    size: { width: 1500, height: 800 },
+    pixelRatio: 1,
+  };
+  const notes: FallingNote[] = [
+    { pitch: 60, startSec: 1, durationSec: 1 },
+    { pitch: 64, startSec: 2, durationSec: 1 },
+  ];
+
+  it("draws the scene at the song time of the game", () => {
+    const canvas = createFakeCanvas();
+    drawGame(canvas, frame, { notes, songSec: 1, hints: false, shake: null });
+    const [block] = canvas.of("roundRect");
+    expect(Number(block?.args[1]) + Number(block?.args[3])).toBe(680);
+  });
+
+  it("shifts the block of the shake sideways", () => {
+    const still = createFakeCanvas();
+    drawGame(still, frame, { notes, songSec: 1, hints: false, shake: null });
+    const shaken = createFakeCanvas();
+    // 20 ms into the shake the offset is not zero.
+    const shake = { index: 0, startMs: 4980 };
+    drawGame(shaken, frame, { notes, songSec: 1, hints: false, shake });
+    const [before] = still.of("roundRect");
+    const [after] = shaken.of("roundRect");
+    expect(after?.args[0]).not.toBe(before?.args[0]);
+    expect(after?.args[1]).toBe(before?.args[1]);
+  });
+
+  it("shakes only the block of the index", () => {
+    const still = createFakeCanvas();
+    drawGame(still, frame, { notes, songSec: 1.5, hints: false, shake: null });
+    const shaken = createFakeCanvas();
+    const shake = { index: 0, startMs: 4980 };
+    drawGame(shaken, frame, { notes, songSec: 1.5, hints: false, shake });
+    expect(shaken.of("roundRect")[1]?.args[0]).toBe(
+      still.of("roundRect")[1]?.args[0],
+    );
+  });
+
+  it("stops the shake after 200 ms", () => {
+    const still = createFakeCanvas();
+    drawGame(still, frame, { notes, songSec: 1, hints: false, shake: null });
+    const late = createFakeCanvas();
+    const shake = { index: 0, startMs: 4800 };
+    drawGame(late, frame, { notes, songSec: 1, hints: false, shake });
+    expect(late.of("roundRect")[0]?.args[0]).toBe(
+      still.of("roundRect")[0]?.args[0],
+    );
   });
 });
