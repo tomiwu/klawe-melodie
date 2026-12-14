@@ -1,6 +1,8 @@
 // App controller: joins Web MIDI, the probe, the settings and the views.
 // It knows no DOM. The browser entry gives `render` and calls `tick`.
+import { createWaitSession, type WaitSession } from "./game/session";
 import { midiToNoteEvent, type NoteBus } from "./input/bus";
+import type { GameScene } from "./render/blocks";
 import { MIDDLE_C } from "./notes/colours";
 import { noteOff, noteOn } from "./midi/output";
 import { createInputBinder } from "./midi/input";
@@ -29,6 +31,7 @@ import {
   setSpeed,
   transition,
   type Nav,
+  type Screen,
   type UiState,
 } from "./ui/state";
 import {
@@ -53,6 +56,10 @@ export interface AppDeps {
   render: (view: View) => void;
   // Called with the running count of MIDI messages from the input.
   onMidiIn: (count: number) => void;
+  // The key to play next, or null for no highlight (hints off, no game).
+  onTarget: (pitch: number | null) => void;
+  // Index of the current note of the game (0 when there is no game).
+  onNoteIndex: (index: number) => void;
   // True when the URL has `?debug=1`: the MIDI monitor starts open.
   debug: boolean;
   // Null hides the MIDI monitor panel.
@@ -68,6 +75,8 @@ export interface App {
   start: () => Promise<void>;
   dispatch: (action: AppAction) => void;
   tick: () => void;
+  // The scene to draw at the wall clock time `nowMs`. Null when no game runs.
+  frame: (nowMs: number) => GameScene | null;
   // The choices of the home screen.
   selectSong: (songId: string) => void;
   setMode: (mode: Mode) => void;
@@ -84,6 +93,7 @@ export function createApp(deps: AppDeps): App {
     loadOptions(deps.storage),
     deps.songs[0]?.id ?? "",
   );
+  let game: WaitSession | null = null;
   let lastKey = "";
   let received = 0;
   let lastPanel = "";
@@ -170,10 +180,40 @@ export function createApp(deps: AppDeps): App {
     runner.start();
   };
 
+  const publishGame = (): void => {
+    const target = ui.options.hints ? (game?.target() ?? null) : null;
+    deps.onTarget(target);
+    deps.onNoteIndex(game?.index() ?? 0);
+  };
+
+  // Only the mode "Poczekaj na mnie" has a game so far.
+  const newGame = (): WaitSession | null => {
+    const song = deps.songs.find((item) => item.id === ui.songId);
+    if (!song || ui.options.mode !== "waitForMe") return null;
+    return createWaitSession(song, ui.options, () => {
+      go("finish");
+    });
+  };
+
+  // A game lives while the play screen is open.
+  const syncGame = (before: Screen): void => {
+    if (ui.screen === before) return;
+    game = ui.screen === "play" ? newGame() : null;
+    publishGame();
+  };
+
   const go = (nav: Nav): void => {
+    const before = ui.screen;
     ui = transition(ui, nav);
+    syncGame(before);
     draw();
   };
+
+  deps.bus.subscribe((event) => {
+    if (game === null) return;
+    game.onNote(event, deps.clock.now());
+    publishGame();
+  });
 
   const back = (): void => {
     if (probeOpen) {
@@ -273,6 +313,7 @@ export function createApp(deps: AppDeps): App {
     tick: () => {
       if (probeOpen) runner.tick();
     },
+    frame: (nowMs) => game?.frame(nowMs) ?? null,
     selectSong: (songId) => {
       if (deps.songs.some((song) => song.id === songId)) {
         change(setSong(ui, songId));

@@ -1,0 +1,76 @@
+// One game of the mode "Poczekaj na mnie". It joins the pure rules of
+// `wait-mode` to a clock and to the notes of the input bus. No DOM.
+import type { NoteEvent } from "../input/bus";
+import type { GameScene, Shake } from "../render/blocks";
+import type { Song } from "../songs/types";
+import {
+  advance,
+  currentNote,
+  press,
+  songSeconds,
+  startWait,
+  toFallingNotes,
+  type WaitState,
+} from "./wait-mode";
+
+// One frame moves the song time by this much at most. A tab in the
+// background can pause the frames, and the blocks must not jump afterwards.
+export const MAX_FRAME_MS = 100;
+
+export interface SessionOptions {
+  // Percent of the song tempo.
+  speed: number;
+  hints: boolean;
+}
+
+export interface WaitSession {
+  // A note from the input bus at the wall clock time `nowMs`.
+  onNote: (event: NoteEvent, nowMs: number) => void;
+  // Move the song time to `nowMs` and give the scene to draw.
+  frame: (nowMs: number) => GameScene;
+  // The pitch of the key to play next. Null when the song is over.
+  target: () => number | null;
+  // Index of the current note. A test hook.
+  index: () => number;
+}
+
+export function createWaitSession(
+  song: Song,
+  options: SessionOptions,
+  onDone: () => void,
+): WaitSession {
+  const notes = toFallingNotes(song);
+  let state: WaitState = startWait(song);
+  let shake: Shake | null = null;
+  let lastMs: number | null = null;
+
+  const handleNoteOn = (pitch: number, nowMs: number): void => {
+    const result = press(state, pitch);
+    if (result.outcome === "wrong") {
+      shake = { index: state.index, startMs: nowMs };
+    }
+    const wasOver = currentNote(state) === null;
+    state = result.state;
+    if (result.outcome === "done" && !wasOver) onDone();
+  };
+
+  return {
+    onNote: (event, nowMs) => {
+      if (event.type === "noteOn") handleNoteOn(event.note, nowMs);
+    },
+    frame: (nowMs) => {
+      const delta = lastMs === null ? 0 : nowMs - lastMs;
+      lastMs = nowMs;
+      const step = Math.min(Math.max(delta, 0), MAX_FRAME_MS);
+      state = advance(state, step, options.speed);
+      return {
+        notes,
+        songSec: songSeconds(song, state.beat),
+        hints: options.hints,
+        shake,
+      };
+    },
+    target: () => currentNote(state)?.pitch ?? null,
+    index: () => state.index,
+  };
+}

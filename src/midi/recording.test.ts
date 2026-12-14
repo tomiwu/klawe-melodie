@@ -5,6 +5,8 @@ import {
   validateRecording,
   type Recording,
 } from "./recording";
+import { cichaNoc } from "../songs/cicha-noc";
+import { songRecording } from "../../test/support/song-recording";
 
 const valid = (): Recording => ({
   name: "demo",
@@ -189,13 +191,21 @@ describe("fixtures", () => {
   const load = (file: string): unknown =>
     JSON.parse(readFileSync(`test/fixtures/midi/${file}.json`, "utf8"));
 
-  it.each(["c-major-scale", "scale-c-major", "wrong-notes"])(
-    "%s is a valid recording",
-    (file) => {
-      const result = validateRecording(load(file));
-      expect(result.ok).toBe(true);
-    },
-  );
+  it.each([
+    "c-major-scale",
+    "scale-c-major",
+    "wrong-notes",
+    "cicha-noc-correct",
+  ])("%s is a valid recording", (file) => {
+    const result = validateRecording(load(file));
+    expect(result.ok).toBe(true);
+  });
+
+  it("cicha-noc-correct is made from the song data", () => {
+    expect(load("cicha-noc-correct")).toEqual(
+      songRecording("cicha-noc-correct", cichaNoc),
+    );
+  });
 
   it("scale-c-major is C4 to C5 with 300 ms per note", () => {
     const result = validateRecording(load("scale-c-major"));
