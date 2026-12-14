@@ -45,6 +45,12 @@ describe("checkReport", () => {
     expect(result.lines.join("\n")).toContain("0 units");
   });
 
+  it("fails when the limit is not a number", () => {
+    const result = checkReport(report([BAD]), Number.NaN);
+    expect(result.ok).toBe(false);
+    expect(result.lines.join("\n")).toContain("limit");
+  });
+
   it("fails when the report is not valid JSON", () => {
     const result = checkReport("", 6);
     expect(result.ok).toBe(false);

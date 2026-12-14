@@ -36,6 +36,9 @@ function parseEntries(json: string): Entry[] | undefined {
 }
 
 export function checkReport(text: string, limit: number): Verdict {
+  if (!Number.isFinite(limit)) {
+    return { ok: false, lines: ["crap: the limit is not a number"] };
+  }
   const entries = parseEntries(extractJson(text));
   if (entries === undefined) {
     return { ok: false, lines: ["crap: no valid JSON report from crap4ts"] };
