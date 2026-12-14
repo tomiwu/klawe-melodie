@@ -43,8 +43,6 @@ export interface Game {
   stop: () => void;
 }
 
-export type WaitSession = Game;
-
 export function createWaitSession(
   song: Song,
   options: SessionOptions,

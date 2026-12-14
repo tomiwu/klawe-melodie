@@ -6,6 +6,7 @@ import {
   endMs,
   songBeatAt,
   soundingNotes,
+  startsNote,
   stopMessages,
   takeDue,
 } from "./listen-mode";
@@ -143,5 +144,13 @@ describe("stop", () => {
     expect(stopMessages(schedule, schedule.length, 3)).toEqual([
       [0xb2, 123, 0],
     ]);
+  });
+});
+
+describe("startsNote", () => {
+  it("is true for Note On only", () => {
+    expect(startsNote({ atMs: 0, data: [0x90, 60, 90] })).toBe(true);
+    expect(startsNote({ atMs: 0, data: [0x80, 60, 0] })).toBe(false);
+    expect(startsNote({ atMs: 0, data: [0xc0, 0] })).toBe(false);
   });
 });

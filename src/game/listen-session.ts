@@ -9,6 +9,7 @@ import {
   buildSchedule,
   endMs,
   songBeatAt,
+  startsNote,
   stopMessages,
   takeDue,
   type ListenOptions,
@@ -17,15 +18,8 @@ import {
 import { MAX_FRAME_MS, type Game } from "./session";
 import { songSeconds, toFallingNotes } from "./wait-mode";
 
-const NOTE_ON_STATUS = 0x90;
-const STATUS_MASK = 0xf0;
-
 export interface ListenSessionOptions extends ListenOptions {
   hints?: boolean;
-}
-
-function startsNote(message: TimedMessage): boolean {
-  return ((message.data[0] ?? 0) & STATUS_MASK) === NOTE_ON_STATUS;
 }
 
 export function createListenSession(

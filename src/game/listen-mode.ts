@@ -53,6 +53,10 @@ function statusOf(message: TimedMessage): number {
   return (message.data[0] ?? 0) & STATUS_MASK;
 }
 
+export function startsNote(message: TimedMessage): boolean {
+  return statusOf(message) === NOTE_ON;
+}
+
 // At the same time: Program Change, then Note Off, then Note On. A note that
 // ends where the next one starts must not cut the next one.
 const ORDER: Readonly<Record<number, number>> = {
