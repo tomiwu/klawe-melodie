@@ -2,6 +2,7 @@
 // It knows no DOM. The browser entry gives `render` and calls `tick`.
 import { MIDDLE_C } from "./notes/colours";
 import { noteOff, noteOn } from "./midi/output";
+import { createInputBinder } from "./midi/input";
 import { watchPorts, type PortSelection } from "./midi/ports";
 import { createProbeRunner, type Clock } from "./midi/probe-runner";
 import type { ProbeEffect } from "./midi/probe";
@@ -15,6 +16,8 @@ export interface AppDeps {
   storage: StorageLike;
   clock: Clock;
   render: (view: View) => void;
+  // Called with the running count of MIDI messages from the input.
+  onMidiIn: (count: number) => void;
 }
 
 export interface App {
@@ -29,6 +32,11 @@ export function createApp(deps: AppDeps): App {
   let selection: PortSelection = NO_PORTS;
   let screen: "home" | "probe" = "home";
   let lastKey = "";
+  let received = 0;
+  const bindInput = createInputBinder(() => {
+    received += 1;
+    deps.onMidiIn(received);
+  });
 
   const draw = (): void => {
     const view = buildView({
@@ -90,6 +98,7 @@ export function createApp(deps: AppDeps): App {
       const access = await request();
       watchPorts(access, (next) => {
         selection = next;
+        bindInput(next.input);
         draw();
       });
     } catch {

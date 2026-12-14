@@ -136,6 +136,10 @@ function start(root: HTMLElement, canvas: HTMLCanvasElement): void {
     requestMidi: midiRequester(),
     storage: localStorage,
     clock: { now: () => performance.now() },
+    // Test hook (hidden attribute): the count of MIDI messages received.
+    onMidiIn: (count) => {
+      root.dataset["midiIn"] = String(count);
+    },
     render: (view) => {
       drawView(
         root,
