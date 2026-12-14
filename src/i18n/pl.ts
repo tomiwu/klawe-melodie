@@ -10,6 +10,8 @@ export const pl = {
   keyboardConnected: (name: string) => `Klawiatura podłączona: ${name}`,
   noKeyboard: "Brak klawiatury MIDI",
   unnamedPort: "bez nazwy",
+  // Temporary demo button (issue 3).
+  demo: "Demo",
   noMidiSupport: "Ta przeglądarka nie obsługuje MIDI. Użyj Chrome lub Edge.",
   // Channel probe screen (ADR 0002 point 5).
   actions: {
