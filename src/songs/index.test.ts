@@ -3,11 +3,14 @@ import { SONGS, validateSongList } from "./index";
 import type { Song } from "./types";
 
 describe("song list", () => {
-  it("lists the first three songs in menu order", () => {
+  it("lists all six songs in menu order", () => {
     expect(SONGS.map((s) => s.id)).toEqual([
       "wsrod-nocnej-ciszy",
       "cicha-noc",
       "lulajze-jezuniu",
+      "dzisiaj-w-betlejem",
+      "przybiezeli-do-betlejem",
+      "gdy-sliczna-panna",
     ]);
   });
 

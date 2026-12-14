@@ -29,10 +29,32 @@ describe("song melodies", () => {
     ["wsrod-nocnej-ciszy", 24],
     ["cicha-noc", 12],
     ["lulajze-jezuniu", 16],
+    ["dzisiaj-w-betlejem", 8],
+    ["przybiezeli-do-betlejem", 8],
+    ["gdy-sliczna-panna", 8],
   ] as const)("song %s has %i bars", (id, bars) => {
     const song = find(id);
     const last = song.notes[song.notes.length - 1];
     if (last === undefined) throw new Error("no notes");
     expect(Math.ceil((last.start + last.length) / song.beatsPerBar)).toBe(bars);
+  });
+
+  it.each([
+    ["dzisiaj-w-betlejem", "Dzisiaj w Betlejem"],
+    ["przybiezeli-do-betlejem", "Przybieżeli do Betlejem"],
+    ["gdy-sliczna-panna", "Gdy śliczna Panna"],
+  ] as const)("song %s has the title %s", (id, title) => {
+    expect(find(id).title).toBe(title);
+  });
+
+  it.each([
+    "dzisiaj-w-betlejem",
+    "przybiezeli-do-betlejem",
+    "gdy-sliczna-panna",
+  ])("song %s uses white keys only and ends on do", (id) => {
+    const notes = find(id).notes;
+    const white = new Set([0, 2, 4, 5, 7, 9, 11]);
+    expect(notes.every((n) => white.has(n.pitch % 12))).toBe(true);
+    expect((notes[notes.length - 1]?.pitch ?? 0) % 12).toBe(0);
   });
 });
