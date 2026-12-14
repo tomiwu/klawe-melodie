@@ -7,6 +7,8 @@ import type { Recording } from "../src/midi/recording";
 declare global {
   interface Window {
     __midiOut: number[][];
+    // The timestamp argument of each `send`, or null when there was none.
+    __midiOutStamps: (number | null)[];
     // Resolves after the last event. `factor` scales the event times
     // (0.1 is ten times faster). The default is 1.
     __midiReplay: (recording: Recording, factor?: number) => Promise<void>;
@@ -21,6 +23,7 @@ export async function installFakeMidi(
 ): Promise<void> {
   await page.addInitScript((portName: string) => {
     window.__midiOut = [];
+    window.__midiOutStamps = [];
     const input = {
       id: "in-1",
       name: portName,
@@ -31,8 +34,9 @@ export async function installFakeMidi(
       id: "out-1",
       name: portName,
       state: "connected",
-      send: (data: number[]) => {
+      send: (data: number[], timestamp?: number) => {
         window.__midiOut.push([...data]);
+        window.__midiOutStamps.push(timestamp ?? null);
       },
     };
     const access = {

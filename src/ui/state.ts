@@ -1,6 +1,11 @@
 // App state of the game screens. Pure code: state in, state out.
 // Flow: home -> play -> done -> home (PRD 4.3).
-import { normaliseSpeed, type Mode, type Options } from "../settings";
+import {
+  isProgram,
+  normaliseSpeed,
+  type Mode,
+  type Options,
+} from "../settings";
 
 export type Screen = "home" | "play" | "done";
 
@@ -52,4 +57,9 @@ export function setSpeed(state: UiState, speed: number): UiState {
 
 export function setHints(state: UiState, hints: boolean): UiState {
   return withOptions(state, { hints });
+}
+
+// A number that is not one of the four sounds changes nothing.
+export function setProgram(state: UiState, program: number): UiState {
+  return isProgram(program) ? withOptions(state, { program }) : state;
 }

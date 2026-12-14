@@ -4,6 +4,7 @@ import { pl } from "../i18n/pl";
 import type { ProbeState } from "../midi/probe";
 import {
   MODES,
+  PROGRAMS,
   SPEED_MAX,
   SPEED_MIN,
   SPEED_STEP,
@@ -53,6 +54,9 @@ export interface HomeForm {
   modes: Choice[];
   speed: SpeedSlider;
   hints: KeyboardSwitch;
+  // The setting "Brzmienie": the sound of the Roland in "Posłuchaj".
+  soundLabel: string;
+  sounds: Choice[];
   play: ViewButton;
 }
 
@@ -129,6 +133,12 @@ function homeForm(model: AppModel): HomeForm {
       text: pl.home.tempoValue(options.speed),
     },
     hints: { label: pl.home.hints, checked: options.hints },
+    soundLabel: pl.home.sound,
+    sounds: PROGRAMS.map((program) => ({
+      id: String(program),
+      label: pl.home.soundNames[program],
+      selected: program === options.program,
+    })),
     play: button("play"),
   };
 }

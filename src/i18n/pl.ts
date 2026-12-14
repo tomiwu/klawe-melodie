@@ -36,6 +36,14 @@ export const pl = {
     tempo: "Tempo",
     tempoValue: (percent: number) => `${String(percent)} %`,
     hints: "Podpowiedzi",
+    // Setting "Brzmienie": the sound of the Roland, by Program Change number.
+    sound: "Brzmienie",
+    soundNames: {
+      0: "Fortepian",
+      8: "Czelesta",
+      10: "Pozytywka",
+      73: "Flet",
+    },
   },
   // Done screen.
   done: "Brawo!",

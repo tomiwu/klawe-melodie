@@ -27,7 +27,8 @@ export interface SessionOptions {
   rule: MatchRule;
 }
 
-export interface WaitSession {
+// What the app needs from the game of any mode.
+export interface Game {
   // A note from the input bus at the wall clock time `nowMs`.
   onNote: (event: NoteEvent, nowMs: number) => void;
   // Move the song time to `nowMs` and give the scene to draw.
@@ -36,13 +37,19 @@ export interface WaitSession {
   targets: () => number[];
   // Index of the current note. A test hook.
   index: () => number;
+  // The app calls this on a timer, also when no frame is drawn.
+  tick: (nowMs: number) => void;
+  // The screen is left: end every sound that the game started.
+  stop: () => void;
 }
+
+export type WaitSession = Game;
 
 export function createWaitSession(
   song: Song,
   options: SessionOptions,
   onDone: () => void,
-): WaitSession {
+): Game {
   const notes = toFallingNotes(song);
   let state: WaitState = startWait(song);
   let shake: Shake | null = null;
@@ -80,5 +87,7 @@ export function createWaitSession(
       return note === null ? [] : targetPitches(options.rule, note.pitch);
     },
     index: () => state.index,
+    tick: () => undefined,
+    stop: () => undefined,
   };
 }

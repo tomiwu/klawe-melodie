@@ -16,7 +16,9 @@ export interface MidiInputLike extends MidiPortLike {
 }
 
 export interface MidiOutputLike extends MidiPortLike {
-  send: (data: readonly number[]) => void;
+  // `timestamp` is in the `performance.now()` time base. A time in the past
+  // (or none) means: send now.
+  send: (data: readonly number[], timestamp?: number) => void;
 }
 
 export interface MidiPortMapLike<T> {

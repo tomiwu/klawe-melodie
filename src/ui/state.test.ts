@@ -3,6 +3,7 @@ import { DEFAULT_OPTIONS } from "../settings";
 import {
   initialState,
   setHints,
+  setProgram,
   setMode,
   setSong,
   setSpeed,
@@ -87,6 +88,14 @@ describe("option changes on the home screen", () => {
     expect(setHints(home, false).options.hints).toBe(false);
   });
 
+  it("sets the program", () => {
+    expect(setProgram(home, 73).options.program).toBe(73);
+  });
+
+  it("ignores a program that is not in the list", () => {
+    expect(setProgram(home, 5)).toBe(home);
+  });
+
   it("keeps the other options", () => {
     expect(setSpeed(home, 50).options).toEqual({
       ...DEFAULT_OPTIONS,
@@ -98,6 +107,7 @@ describe("option changes on the home screen", () => {
     const state = on(screen);
     expect(setSong(state, "x")).toBe(state);
     expect(setMode(state, "listen")).toBe(state);
+    expect(setProgram(state, 8)).toBe(state);
     expect(setSpeed(state, 30)).toBe(state);
     expect(setHints(state, false)).toBe(state);
   });
