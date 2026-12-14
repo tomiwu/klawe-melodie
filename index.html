@@ -16,11 +16,63 @@
       #stage[hidden] {
         display: none;
       }
+      /* The on-screen keyboard (PRD D22). Hidden: display none, no space. */
+      #keyboard {
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        height: 120px;
+        display: block;
+        background: #121212;
+      }
+      #keyboard[hidden] {
+        display: none;
+      }
+      /* The canvas gives the keyboard its space when the keyboard is shown. */
+      body:has(#keyboard:not([hidden])) #stage {
+        bottom: 120px;
+        height: auto;
+      }
+      #keyboard .key {
+        position: absolute;
+        top: 0;
+        box-sizing: border-box;
+        touch-action: none;
+        user-select: none;
+        border: 1px solid #555;
+        border-radius: 0 0 6px 6px;
+      }
+      #keyboard .white {
+        height: 100%;
+        background: #fafafa;
+      }
+      #keyboard .black {
+        height: 60%;
+        background: #000;
+        z-index: 1;
+      }
+      #keyboard .strip {
+        position: absolute;
+        left: 15%;
+        right: 15%;
+        bottom: 8px;
+        height: 12px;
+        border-radius: 3px;
+      }
+      #keyboard .key[data-target] {
+        outline: 4px solid #ffd600;
+        outline-offset: -4px;
+      }
+      #keyboard .key[data-pressed] {
+        filter: invert(0.25) brightness(0.8);
+      }
     </style>
   </head>
   <body>
     <div id="app"></div>
     <canvas id="stage" hidden></canvas>
+    <div id="keyboard" hidden></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

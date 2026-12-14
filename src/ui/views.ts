@@ -3,11 +3,17 @@
 import { pl } from "../i18n/pl";
 import type { ProbeState } from "../midi/probe";
 
-export type Action = "openProbe" | "heard" | "yes" | "no" | "back";
+export type ButtonAction = "openProbe" | "heard" | "yes" | "no" | "back";
+export type Action = ButtonAction | "toggleKeyboard";
 
 export interface ViewButton {
-  action: Action;
+  action: ButtonAction;
   label: string;
+}
+
+export interface KeyboardSwitch {
+  label: string;
+  checked: boolean;
 }
 
 export interface View {
@@ -18,6 +24,10 @@ export interface View {
   big: string | null;
   question: string | null;
   buttons: ViewButton[];
+  // Whether the on-screen keyboard is shown (PRD D22).
+  keyboardVisible: boolean;
+  // The settings switch. Null on screens that have none.
+  keyboardSwitch: KeyboardSwitch | null;
 }
 
 export interface AppModel {
@@ -25,14 +35,15 @@ export interface AppModel {
   supported: boolean;
   inputName: string | null;
   outputName: string | null;
+  keyboardVisible: boolean;
   probe: ProbeState;
 }
 
-function button(action: Action): ViewButton {
+function button(action: ButtonAction): ViewButton {
   return { action, label: pl.actions[action] };
 }
 
-function buttons(actions: Action[]): ViewButton[] {
+function buttons(actions: ButtonAction[]): ViewButton[] {
   return actions.map(button);
 }
 
@@ -50,6 +61,11 @@ function homeView(model: AppModel): View {
     big: null,
     question: null,
     buttons: [],
+    keyboardVisible: model.keyboardVisible,
+    keyboardSwitch: {
+      label: pl.showKeyboard,
+      checked: model.keyboardVisible,
+    },
   };
   if (!model.supported) return { ...view, message: pl.noMidiSupport };
   const canProbe = model.outputName !== null;
@@ -63,7 +79,7 @@ function homeView(model: AppModel): View {
 interface ProbeDetails {
   message: string | null;
   question: string | null;
-  actions: Action[];
+  actions: ButtonAction[];
 }
 
 function probeDetails(state: ProbeState): ProbeDetails {
@@ -93,7 +109,8 @@ function probeDetails(state: ProbeState): ProbeDetails {
   }
 }
 
-function probeView(state: ProbeState): View {
+function probeView(model: AppModel): View {
+  const state = model.probe;
   const details = probeDetails(state);
   return {
     screen: "probe",
@@ -102,9 +119,11 @@ function probeView(state: ProbeState): View {
     big: "channel" in state ? String(state.channel) : null,
     question: details.question,
     buttons: buttons(details.actions),
+    keyboardVisible: model.keyboardVisible,
+    keyboardSwitch: null,
   };
 }
 
 export function buildView(model: AppModel): View {
-  return model.screen === "probe" ? probeView(model.probe) : homeView(model);
+  return model.screen === "probe" ? probeView(model) : homeView(model);
 }

@@ -21,6 +21,10 @@ export const pl = {
     no: "Nie",
     back: "Wróć",
   },
+  // On-screen keyboard (PRD D22).
+  showKeyboard: "Pokaż klawiaturę na ekranie",
+  keyboardLabel: "Klawiatura na ekranie",
+  pianoKey: (name: string) => `Klawisz ${name}`,
   probeListen: "Kliknij, gdy usłyszysz dźwięk z klawiatury.",
   probeChecking: "Sprawdzam kanał…",
   probeQuestion: "Czy słyszysz trzy dźwięki?",

@@ -1,5 +1,6 @@
 // App controller: joins Web MIDI, the probe, the settings and the views.
 // It knows no DOM. The browser entry gives `render` and calls `tick`.
+import { midiToNoteEvent, type NoteBus } from "./input/bus";
 import { MIDDLE_C } from "./notes/colours";
 import { noteOff, noteOn } from "./midi/output";
 import { createInputBinder } from "./midi/input";
@@ -7,7 +8,13 @@ import { watchPorts, type PortSelection } from "./midi/ports";
 import { createProbeRunner, type Clock } from "./midi/probe-runner";
 import type { ProbeEffect } from "./midi/probe";
 import type { MidiAccessLike } from "./midi/types";
-import { saveOutChannel, type StorageLike } from "./settings";
+import {
+  isKeyboardVisible,
+  loadShowKeyboard,
+  saveOutChannel,
+  saveShowKeyboard,
+  type StorageLike,
+} from "./settings";
 import { buildView, type Action, type View } from "./ui/views";
 
 export interface AppDeps {
@@ -15,6 +22,8 @@ export interface AppDeps {
   requestMidi: (() => Promise<MidiAccessLike>) | null;
   storage: StorageLike;
   clock: Clock;
+  // MIDI input notes go to this bus.
+  bus: NoteBus;
   render: (view: View) => void;
   // Called with the running count of MIDI messages from the input.
   onMidiIn: (count: number) => void;
@@ -33,10 +42,17 @@ export function createApp(deps: AppDeps): App {
   let screen: "home" | "probe" = "home";
   let lastKey = "";
   let received = 0;
-  const bindInput = createInputBinder(() => {
+  // The choice of the user for the on-screen keyboard. Null: no choice yet.
+  let keyboardChoice = loadShowKeyboard(deps.storage);
+  const bindInput = createInputBinder((data) => {
     received += 1;
     deps.onMidiIn(received);
+    const event = midiToNoteEvent(data);
+    if (event) deps.bus.emit(event);
   });
+
+  const keyboardVisible = (): boolean =>
+    isKeyboardVisible(keyboardChoice, selection.input !== null);
 
   const draw = (): void => {
     const view = buildView({
@@ -44,6 +60,7 @@ export function createApp(deps: AppDeps): App {
       supported: deps.requestMidi !== null,
       inputName: selection.input ? (selection.input.name ?? "") : null,
       outputName: selection.output ? (selection.output.name ?? "") : null,
+      keyboardVisible: keyboardVisible(),
       probe: runner.state(),
     });
     const key = JSON.stringify(view);
@@ -79,6 +96,12 @@ export function createApp(deps: AppDeps): App {
     runner.stop();
   };
 
+  const toggleKeyboard = (): void => {
+    keyboardChoice = !keyboardVisible();
+    saveShowKeyboard(deps.storage, keyboardChoice);
+    draw();
+  };
+
   const handlers: Record<Action, () => void> = {
     openProbe,
     heard: () => {
@@ -91,6 +114,7 @@ export function createApp(deps: AppDeps): App {
       runner.answer(false);
     },
     back,
+    toggleKeyboard,
   };
 
   const connect = async (request: () => Promise<MidiAccessLike>) => {

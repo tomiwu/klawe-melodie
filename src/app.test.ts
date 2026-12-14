@@ -7,15 +7,26 @@ import {
 } from "../test/support/fake-midi";
 import { readFileSync } from "node:fs";
 import { createApp } from "./app";
+import { createBus, type NoteEvent } from "./input/bus";
 import { validateRecording } from "./midi/recording";
-import { OUT_CHANNEL_KEY, type StorageLike } from "./settings";
+import {
+  OUT_CHANNEL_KEY,
+  SHOW_KEYBOARD_KEY,
+  type StorageLike,
+} from "./settings";
 import type { View } from "./ui/views";
 
-function setup(access: FakeAccess | null | "reject" = fakeAccess([], [])) {
+function setup(
+  access: FakeAccess | null | "reject" = fakeAccess([], []),
+  stored: Record<string, string> = {},
+) {
   let time = 0;
   const views: View[] = [];
   const counts: number[] = [];
-  const data: Record<string, string> = {};
+  const data: Record<string, string> = { ...stored };
+  const bus = createBus();
+  const notes: NoteEvent[] = [];
+  bus.subscribe((event) => notes.push(event));
   const storage: StorageLike = {
     getItem: (key) => data[key] ?? null,
     setItem: (key, value) => {
@@ -33,6 +44,7 @@ function setup(access: FakeAccess | null | "reject" = fakeAccess([], [])) {
     requestMidi,
     storage,
     clock: { now: () => time },
+    bus,
     render: (view) => views.push(view),
     onMidiIn: (count) => counts.push(count),
   });
@@ -40,6 +52,7 @@ function setup(access: FakeAccess | null | "reject" = fakeAccess([], [])) {
     app,
     views,
     counts,
+    notes,
     data,
     last: () => views.at(-1) as View,
     advance: (ms: number) => {
@@ -243,5 +256,109 @@ describe("app MIDI input counter", () => {
     access.fireStateChange();
     input.emit([0x90, 60, 90]);
     expect(counts).toEqual([1]);
+  });
+});
+
+describe("app note bus", () => {
+  it("turns the replayed scale into note events", async () => {
+    const input = fakeInput();
+    const { app, notes } = setup(fakeAccess([input], []));
+    await app.start();
+    for (const event of recordedEvents("scale-c-major")) input.emit(event.data);
+    expect(notes).toHaveLength(16);
+    expect(notes.slice(0, 2)).toEqual([
+      { type: "noteOn", note: 60, velocity: 90 },
+      { type: "noteOff", note: 60, velocity: 0 },
+    ]);
+  });
+
+  it("gives the wrong notes to the bus too", async () => {
+    const input = fakeInput();
+    const { app, notes } = setup(fakeAccess([input], []));
+    await app.start();
+    for (const event of recordedEvents("wrong-notes")) input.emit(event.data);
+    const pitches = notes.filter((e) => e.type === "noteOn").map((e) => e.note);
+    expect(pitches).toEqual([61, 63, 66, 68, 70]);
+  });
+
+  it("gives nothing to the bus for other MIDI messages", async () => {
+    const input = fakeInput();
+    const { app, notes, counts } = setup(fakeAccess([input], []));
+    await app.start();
+    input.emit([0xb0, 64, 127]);
+    expect(counts).toEqual([1]);
+    expect(notes).toEqual([]);
+  });
+});
+
+describe("app on-screen keyboard (PRD D22)", () => {
+  it("shows the keyboard when no MIDI input is connected", async () => {
+    const { app, last } = setup();
+    await app.start();
+    expect(last().keyboardVisible).toBe(true);
+  });
+
+  it("shows the keyboard when Web MIDI is missing", async () => {
+    const { app, last } = setup(null);
+    await app.start();
+    expect(last().keyboardVisible).toBe(true);
+  });
+
+  it("hides the keyboard when a MIDI input is connected", async () => {
+    const { app, last } = setup(connected().access);
+    await app.start();
+    expect(last().keyboardVisible).toBe(false);
+  });
+
+  it("follows connect and disconnect while there is no choice", async () => {
+    const input = fakeInput();
+    const access = fakeAccess([input], []);
+    const { app, last } = setup(access);
+    await app.start();
+    input.state = "disconnected";
+    access.fireStateChange();
+    expect(last().keyboardVisible).toBe(true);
+    input.state = "connected";
+    access.fireStateChange();
+    expect(last().keyboardVisible).toBe(false);
+  });
+
+  it("the switch shows a hidden keyboard and saves the choice", async () => {
+    const { app, last, data } = setup(connected().access);
+    await app.start();
+    app.dispatch("toggleKeyboard");
+    expect(last().keyboardVisible).toBe(true);
+    expect(last().keyboardSwitch?.checked).toBe(true);
+    expect(data[SHOW_KEYBOARD_KEY]).toBe("true");
+  });
+
+  it("the switch hides the keyboard when no MIDI input is connected", async () => {
+    const { app, last, data } = setup();
+    await app.start();
+    app.dispatch("toggleKeyboard");
+    expect(last().keyboardVisible).toBe(false);
+    expect(data[SHOW_KEYBOARD_KEY]).toBe("false");
+  });
+
+  it("keeps the choice when the MIDI input changes", async () => {
+    const input = fakeInput();
+    const access = fakeAccess([input], []);
+    const { app, last } = setup(access);
+    await app.start();
+    app.dispatch("toggleKeyboard");
+    input.state = "disconnected";
+    access.fireStateChange();
+    expect(last().keyboardVisible).toBe(true);
+    input.state = "connected";
+    access.fireStateChange();
+    expect(last().keyboardVisible).toBe(true);
+  });
+
+  it("uses the saved choice at start", async () => {
+    const { app, last } = setup(connected().access, {
+      [SHOW_KEYBOARD_KEY]: "true",
+    });
+    await app.start();
+    expect(last().keyboardVisible).toBe(true);
   });
 });
