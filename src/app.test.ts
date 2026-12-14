@@ -5,13 +5,16 @@ import {
   fakeOutput,
   type FakeAccess,
 } from "../test/support/fake-midi";
+import { readFileSync } from "node:fs";
 import { createApp } from "./app";
+import { validateRecording } from "./midi/recording";
 import { OUT_CHANNEL_KEY, type StorageLike } from "./settings";
 import type { View } from "./ui/views";
 
 function setup(access: FakeAccess | null | "reject" = fakeAccess([], [])) {
   let time = 0;
   const views: View[] = [];
+  const counts: number[] = [];
   const data: Record<string, string> = {};
   const storage: StorageLike = {
     getItem: (key) => data[key] ?? null,
@@ -31,10 +34,12 @@ function setup(access: FakeAccess | null | "reject" = fakeAccess([], [])) {
     storage,
     clock: { now: () => time },
     render: (view) => views.push(view),
+    onMidiIn: (count) => counts.push(count),
   });
   return {
     app,
     views,
+    counts,
     data,
     last: () => views.at(-1) as View,
     advance: (ms: number) => {
@@ -190,5 +195,53 @@ describe("app probe", () => {
     await app.start();
     advance(3000);
     expect(output.sent).toEqual([]);
+  });
+});
+
+function recordedEvents(file: string): { t: number; data: number[] }[] {
+  const result = validateRecording(
+    JSON.parse(readFileSync(`test/fixtures/midi/${file}.json`, "utf8")),
+  );
+  if (!result.ok) throw new Error(result.error);
+  return result.recording.events;
+}
+
+describe("app MIDI input counter", () => {
+  it("counts the messages of the replayed scale", async () => {
+    const input = fakeInput();
+    const { app, counts } = setup(fakeAccess([input], []));
+    await app.start();
+    for (const event of recordedEvents("scale-c-major")) input.emit(event.data);
+    expect(counts).toHaveLength(16);
+    expect(counts.at(-1)).toBe(16);
+  });
+
+  it("counts the wrong notes too", async () => {
+    const input = fakeInput();
+    const { app, counts } = setup(fakeAccess([input], []));
+    await app.start();
+    for (const event of recordedEvents("wrong-notes")) input.emit(event.data);
+    expect(counts.at(-1)).toBe(10);
+  });
+
+  it("counts nothing before a keyboard is connected", async () => {
+    const { app, counts } = setup();
+    await app.start();
+    expect(counts).toEqual([]);
+  });
+
+  it("follows the input after a reconnect", async () => {
+    const input = fakeInput();
+    const access = fakeAccess([input], []);
+    const { app, counts } = setup(access);
+    await app.start();
+    input.state = "disconnected";
+    access.fireStateChange();
+    input.emit([0x90, 60, 90]);
+    expect(counts).toEqual([]);
+    input.state = "connected";
+    access.fireStateChange();
+    input.emit([0x90, 60, 90]);
+    expect(counts).toEqual([1]);
   });
 });
