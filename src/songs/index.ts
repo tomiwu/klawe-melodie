@@ -1,5 +1,8 @@
 import { cichaNoc } from "./cicha-noc";
+import { dzisiajWBetlejem } from "./dzisiaj-w-betlejem";
+import { gdySlicznaPanna } from "./gdy-sliczna-panna";
 import { lulajzeJezuniu } from "./lulajze-jezuniu";
+import { przybiezeliDoBetlejem } from "./przybiezeli-do-betlejem";
 import type { Song } from "./types";
 import { validateSong } from "./validate";
 import { wsrodNocnejCiszy } from "./wsrod-nocnej-ciszy";
@@ -9,6 +12,9 @@ export const SONGS: readonly Song[] = [
   wsrodNocnejCiszy,
   cichaNoc,
   lulajzeJezuniu,
+  dzisiajWBetlejem,
+  przybiezeliDoBetlejem,
+  gdySlicznaPanna,
 ];
 
 // Errors of every song, plus duplicate ids. An empty list means all is well.

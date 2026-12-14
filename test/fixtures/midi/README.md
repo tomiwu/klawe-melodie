@@ -11,6 +11,7 @@ network are used.
 | `wrong-notes.json` | Five black keys (C#4, D#4, F#4, G#4, A#4). No PoC song uses them. |
 | `cicha-noc-correct.json` | Every note of "Cicha noc" at the song tempo. Made with `songRecording` (`test/support/song-recording.ts`). A test checks that it matches the song data. |
 | `lulajze-jezuniu-octave-lower.json` | Every note of "Lulajże Jezuniu" one octave lower than written. Made with `songRecording(name, song, -12)`. A test checks that it matches the song data. Used for the mode "Znajdź kolor". |
+| `przybiezeli-do-betlejem-correct.json` | Every note of "Przybieżeli do Betlejem" at the song tempo. Made with `songRecording`. A test checks that it matches the song data. Used for the smoke test of the mode "Poczekaj na mnie". |
 
 ## Format
 

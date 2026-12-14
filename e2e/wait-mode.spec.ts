@@ -80,3 +80,22 @@ test("Znajdź kolor: Lulajże Jezuniu one octave lower ends with Brawo!", async 
   await replay(page, "lulajze-jezuniu-octave-lower", 0.1);
   await expect(page.getByText("Brawo!")).toBeVisible();
 });
+
+test("the right notes of Przybieżeli do Betlejem end with Brawo!", async ({
+  page,
+}) => {
+  await installFakeMidi(page);
+  await page.goto("./");
+  await expect(page.getByText("Klawiatura podłączona: GO:KEYS")).toBeVisible();
+  await page
+    .getByRole("button", { name: "Przybieżeli do Betlejem", exact: true })
+    .click();
+  // The default mode is "Poczekaj na mnie".
+  await page.getByRole("button", { name: "Graj" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Przybieżeli do Betlejem" }),
+  ).toBeVisible();
+  await expect(page.locator(INDEX)).toHaveAttribute("data-note-index", "0");
+  await replay(page, "przybiezeli-do-betlejem-correct", 0.1);
+  await expect(page.getByText("Brawo!")).toBeVisible();
+});
