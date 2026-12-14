@@ -6,4 +6,21 @@ export const pl = {
   solfege: ["do", "re", "mi", "fa", "sol", "la", "si"],
   // Spoken names of the seven sticker colours, for screen readers.
   colourSquareLabel: "Kolor nuty",
+  // MIDI status on the home screen (PRD 4.5).
+  keyboardConnected: (name: string) => `Klawiatura podłączona: ${name}`,
+  noKeyboard: "Brak klawiatury MIDI",
+  unnamedPort: "bez nazwy",
+  noMidiSupport: "Ta przeglądarka nie obsługuje MIDI. Użyj Chrome lub Edge.",
+  // Channel probe screen (ADR 0002 point 5).
+  actions: {
+    openProbe: "Sprawdź kanał",
+    heard: "Słyszę!",
+    yes: "Tak",
+    no: "Nie",
+    back: "Wróć",
+  },
+  probeListen: "Kliknij, gdy usłyszysz dźwięk z klawiatury.",
+  probeChecking: "Sprawdzam kanał…",
+  probeQuestion: "Czy słyszysz trzy dźwięki?",
+  probeSaved: (channel: number) => `Zapisano kanał ${String(channel)}.`,
 } as const;
