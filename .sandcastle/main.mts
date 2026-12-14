@@ -50,7 +50,7 @@
 import * as sandcastle from "@ai-hero/sandcastle";
 import { podman } from "@ai-hero/sandcastle/sandboxes/podman";
 import { execFileSync, spawnSync } from "node:child_process";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   agentBeforePhase,
@@ -269,6 +269,31 @@ function inlinePrompt({ promptFile, promptArgs, ...rest }: PromptPhase): RunOpti
   return { ...clean, prompt } as RunOptions;
 }
 
+// The host writes the issue text (and, for the reviewer, the branch diff) into the sandbox worktree.
+// Prompt files are inlined, so no shell expression in them runs. An agent that creates
+// .sandcastle/context itself needs a write permission that the deny rules refuse (root cause, 2026-12-14).
+function prepareContext(worktreePath: string, issueNumber: string, phase: string, branch: string): void {
+  const dir = join(worktreePath, ".sandcastle", "context");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, ".gitignore"), "*\n");
+  const issue = spawnSync(
+    "gh",
+    ["issue", "view", issueNumber, "--json", "number,title,body,comments", "--jq", "{number, title, body, comments: [.comments[].body]}"],
+    { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 },
+  );
+  if (issue.status !== 0 || !issue.stdout.trim()) {
+    throw new Error("Cannot read issue #" + issueNumber + " on the host: " + (issue.stderr ?? "").slice(0, 200));
+  }
+  writeFileSync(join(dir, "issue.json"), issue.stdout);
+  if (phase === "reviewer") {
+    const diff = spawnSync("git", ["-C", worktreePath, "diff", "origin/" + BASE_BRANCH + "..." + branch], {
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+    });
+    writeFileSync(join(dir, "review-diff.patch"), diff.stdout ?? "");
+  }
+}
+
 // Run one agent phase. A stall changes to the next model; a Claude limit skips the other Claude
 // models and pauses until the parsed reset time on the wall clock, then retries.
 async function runPhase(
@@ -284,6 +309,10 @@ async function runPhase(
       ? inlinePrompt(given as typeof given & { promptFile: string })
       : given;
   const name = options.name ?? "phase";
+  const phaseArgs = (given as { promptArgs?: Record<string, string> }).promptArgs;
+  if (phaseArgs?.ISSUE) {
+    prepareContext(sandbox.worktreePath, phaseArgs.ISSUE, name, phaseArgs.BRANCH ?? sandbox.branch);
+  }
   const baseSha = (await sandbox.exec("git rev-parse HEAD")).stdout.trim();
   for (;;) {
     const back = agentBeforePhase(LABELS, agentIndex, claudeResetAtMs, Date.now());
@@ -624,7 +653,7 @@ async function waitCi(url: string): Promise<boolean> {
 const WEBHOOK_URL = process.env.LOOP_WEBHOOK_URL ?? "";
 const WEBHOOK_KEY = process.env.LOOP_WEBHOOK_KEY ?? "";
 const IDLE_POLL_MINUTES = Number(process.env.IDLE_POLL_MINUTES ?? "5");
-type LoopEvent = "pr_opened" | "pr_ready" | "ci_failed" | "loop_idle" | "loop_crashed" | "done";
+type LoopEvent = "pr_opened" | "pr_ready" | "ci_failed" | "loop_idle" | "loop_crashed" | "done" | "test";
 
 async function postEvent(
   event: LoopEvent,
@@ -1104,7 +1133,8 @@ async function mainLoop(): Promise<void> {
     // so that waiting and failed issues still block their dependents.
     const issue = nextIssueSkipping(skip);
     if (!issue) {
-      if (openSandcastleCount() === 0) {
+      const openCount = openSandcastleCount();
+      if (openCount === 0) {
         console.log("No open Sandcastle issue. Done.");
         await postEvent("done");
         return;
@@ -1121,7 +1151,7 @@ async function mainLoop(): Promise<void> {
       pruneWaitingAfterHumanMerge();
       // Catch a PR that went green while we were idle (or before this process started).
       emitPrReadyForOpenGreenPrs();
-      idleStatus(`no ready issue; poll every ${IDLE_POLL_MINUTES} min`);
+      idleStatus(`no ready issue; open=${openCount}; failed=${[...failed].join(",")}; waiting=${[...waiting].join(",")}; poll every ${IDLE_POLL_MINUTES} min`);
       await sleepUntil(Date.now() + IDLE_POLL_MINUTES * 60_000);
       // failed issues stay failed until a restart of the loop.
       // Idle polls do not count toward MAX_ITERATIONS (no iteration++ here).
@@ -1253,6 +1283,12 @@ function nextIssueSkipping(skip: Set<number>): Issue | undefined {
     SKIP.clear();
     for (const n of saved) SKIP.add(n);
   }
+}
+
+if (process.env.WEBHOOK_TEST === "1") {
+  // One test event, then exit. Prints the HTTP status only (never the URL or the key).
+  await postEvent("test");
+  process.exit(0);
 }
 
 try {

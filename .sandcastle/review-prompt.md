@@ -4,25 +4,12 @@ Review branch `{{BRANCH}}` for issue #{{ISSUE}}. First check that the change doe
 
 ## Issue
 
-<!-- inline-start: .sandcastle/context/issue.json -->
-
-!`mkdir -p .sandcastle/context && printf '*\n' > .sandcastle/context/.gitignore && { [ -s .sandcastle/context/issue.json ] || gh issue view {{ISSUE}} --json number,title,body,comments --jq '{number, title, body, comments: [.comments[].body]}' > .sandcastle/context/issue.json; } && head -c 15000 .sandcastle/context/issue.json && echo && echo "[Full issue: .sandcastle/context/issue.json.]"`
-
-<!-- inline-end -->
+Read `.sandcastle/context/issue.json` (written by the host; body and all comments). Follow the newest comment when it changes the body.
 
 ## Branch diff
 
-The full diff is in `.sandcastle/context/review-diff.patch` (git-ignored). Below are the summary and the first part only.
-
-<!-- inline-start: .sandcastle/context/review-diff.patch -->
-
-!`git diff {{TARGET_BRANCH}}...{{BRANCH}} > .sandcastle/context/review-diff.patch && echo "Full diff: .sandcastle/context/review-diff.patch ($(wc -c < .sandcastle/context/review-diff.patch) bytes)." && git diff --stat=160 {{TARGET_BRANCH}}...{{BRANCH}} | tail -n 80 | head -c 12000 && echo && git diff {{TARGET_BRANCH}}...{{BRANCH}} | head -c 40000 && echo && echo "[End of the inline part. Read the rest in .sandcastle/context/review-diff.patch.]"`
-
-<!-- inline-end -->
-
-## Commits on this branch
-
-!`git log {{TARGET_BRANCH}}..{{BRANCH}} --oneline`
+The host wrote the full diff to `.sandcastle/context/review-diff.patch` (git-ignored). Use `git diff --stat origin/main...{{BRANCH}}` for a summary and `git log origin/main..{{BRANCH}} --oneline` for the commits.
+Do not create `.sandcastle/context`. Do not run `gh issue edit` or any label command.
 
 # Review steps
 

@@ -21,11 +21,14 @@
       "Read(./.sandcastle/.env)",
       "Read(./**/.env)",
       "Edit(./docs/PRD.md)",
-      "Write(./docs/PRD.md)",
-      "Edit(./.sandcastle/**)",
-      "Write(./.sandcastle/**)",
+      "Edit(./.sandcastle/*.mts)",
+      "Edit(./.sandcastle/*.md)",
+      "Edit(./.sandcastle/*.json)",
+      "Edit(./.sandcastle/*.conf)",
+      "Edit(./.sandcastle/Containerfile)",
+      "Edit(./.sandcastle/.env*)",
       "Edit(./.claude/**)",
-      "Write(./.claude/**)"
+      "Edit(./.cursor/**)"
     ]
   },
   "hooks": {

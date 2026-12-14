@@ -4,15 +4,10 @@ You work on `{{PROJECT}}`, issue #{{ISSUE}}, branch `{{BRANCH}}`. Do only this i
 
 The host writes the full issue (body and comments) to `.sandcastle/context/issue.json` (git-ignored). If the text below is cut, read that file.
 
-<!-- inline-start: .sandcastle/context/issue.json -->
+Read the issue first: `.sandcastle/context/issue.json` (the host wrote it; it holds the body and all comments). Comments can hold decisions that change the body, for example exact melody data. Follow the newest comment.
+Do not create `.sandcastle/context`. Do not run `gh issue edit`, `gh issue close` or any label command (the host sets labels). If you need a note on the issue, use `gh issue comment`.
 
-!`mkdir -p .sandcastle/context && printf '*\n' > .sandcastle/context/.gitignore && gh issue view {{ISSUE}} --json number,title,body,comments --jq '{number, title, body, comments: [.comments[].body]}' > .sandcastle/context/issue.json && head -c 15000 .sandcastle/context/issue.json && echo && echo "[Full issue: .sandcastle/context/issue.json ($(wc -c < .sandcastle/context/issue.json) bytes).]"`
-
-<!-- inline-end -->
-
-## Recent commits
-
-!`git log --oneline -10`
+Recent commits: run `git log --oneline -10`.
 
 # Task
 
