@@ -36,11 +36,8 @@ export interface CanvasLike {
     e: number,
     f: number,
   ) => void;
-  clearRect: (x: number, y: number, width: number, height: number) => void;
   fillRect: (x: number, y: number, width: number, height: number) => void;
   beginPath: () => void;
-  moveTo: (x: number, y: number) => void;
-  lineTo: (x: number, y: number) => void;
   roundRect: (
     x: number,
     y: number,
