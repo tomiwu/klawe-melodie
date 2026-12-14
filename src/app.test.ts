@@ -10,10 +10,13 @@ import { createApp } from "./app";
 import { createBus, type NoteEvent } from "./input/bus";
 import { validateRecording } from "./midi/recording";
 import {
+  DEFAULT_OPTIONS,
+  OPTIONS_KEY,
   OUT_CHANNEL_KEY,
   SHOW_KEYBOARD_KEY,
   type StorageLike,
 } from "./settings";
+import { SONGS } from "./songs";
 import type { MonitorView } from "./ui/monitor-panel";
 import type { View } from "./ui/views";
 
@@ -47,6 +50,7 @@ function setup(
   const app = createApp({
     requestMidi,
     storage,
+    songs: SONGS,
     clock: { now: () => time },
     bus,
     render: (view) => views.push(view),
@@ -490,5 +494,154 @@ describe("app MIDI monitor (PRD D21)", () => {
     await app.start();
     app.dispatch("download");
     expect(downloads).toEqual([]);
+  });
+});
+
+const savedOptions = (data: Record<string, string>) =>
+  JSON.parse(data[OPTIONS_KEY] ?? "null") as unknown;
+
+describe("app home form (PRD 4.3)", () => {
+  it("starts with the first song and the default options", async () => {
+    const { app, last } = setup();
+    await app.start();
+    expect(last().screen).toBe("home");
+    const form = last().home;
+    expect(form?.songs.filter((s) => s.selected).map((s) => s.id)).toEqual([
+      SONGS[0]?.id,
+    ]);
+    expect(form?.modes.find((m) => m.selected)?.id).toBe("waitForMe");
+    expect(form?.speed.value).toBe(60);
+    expect(form?.hints.checked).toBe(true);
+  });
+
+  it("selects a song", async () => {
+    const { app, last } = setup();
+    await app.start();
+    app.selectSong("cicha-noc");
+    expect(last().home?.songs.find((s) => s.selected)?.label).toBe("Cicha noc");
+  });
+
+  it("ignores a song that is not in the list", async () => {
+    const { app, last, views } = setup();
+    await app.start();
+    const count = views.length;
+    app.selectSong("unknown");
+    expect(views).toHaveLength(count);
+    expect(last().home?.songs.find((s) => s.selected)?.id).toBe(SONGS[0]?.id);
+  });
+
+  it("saves the mode, the speed and the hints", async () => {
+    const { app, last, data } = setup();
+    await app.start();
+    app.setMode("findColour");
+    app.setSpeed(50);
+    app.setHints(false);
+    expect(last().home?.modes.find((m) => m.selected)?.id).toBe("findColour");
+    expect(last().home?.speed.text).toBe("50 %");
+    expect(last().home?.hints.checked).toBe(false);
+    expect(savedOptions(data)).toEqual({
+      mode: "findColour",
+      speed: 50,
+      hints: false,
+    });
+  });
+
+  it("does not save the options before the first change", async () => {
+    const { app, data } = setup();
+    await app.start();
+    expect(data[OPTIONS_KEY]).toBeUndefined();
+  });
+
+  it("loads the saved options at start", async () => {
+    const stored = { mode: "listen", speed: 35, hints: false };
+    const { app, last } = setup(fakeAccess([], []), {
+      [OPTIONS_KEY]: JSON.stringify(stored),
+    });
+    await app.start();
+    expect(last().home?.modes.find((m) => m.selected)?.id).toBe("listen");
+    expect(last().home?.speed.value).toBe(35);
+    expect(last().home?.hints.checked).toBe(false);
+  });
+
+  it("does not change the options on the play screen", async () => {
+    const { app, last, data } = setup();
+    await app.start();
+    app.dispatch("play");
+    app.setSpeed(30);
+    app.setMode("listen");
+    app.setHints(false);
+    app.selectSong("cicha-noc");
+    app.dispatch("back");
+    expect(last().home?.speed.value).toBe(DEFAULT_OPTIONS.speed);
+    expect(last().home?.songs.find((s) => s.selected)?.id).toBe(SONGS[0]?.id);
+    expect(data[OPTIONS_KEY]).toBeUndefined();
+  });
+});
+
+describe("app screens: home -> play -> done -> home", () => {
+  it("shows the title of the chosen song on the play screen", async () => {
+    const { app, last } = setup();
+    await app.start();
+    app.selectSong("cicha-noc");
+    app.setMode("findColour");
+    app.setSpeed(50);
+    app.dispatch("play");
+    expect(last().screen).toBe("play");
+    expect(last().title).toBe("Cicha noc");
+    expect(last().buttons.map((b) => b.label)).toEqual(["Wróć"]);
+  });
+
+  it("goes back from the play screen and keeps the choices", async () => {
+    const { app, last } = setup();
+    await app.start();
+    app.selectSong("cicha-noc");
+    app.setSpeed(50);
+    app.dispatch("play");
+    app.dispatch("back");
+    expect(last().screen).toBe("home");
+    expect(last().home?.songs.find((s) => s.selected)?.id).toBe("cicha-noc");
+    expect(last().home?.speed.value).toBe(50);
+  });
+
+  it("ends on the done screen and plays again or picks another song", async () => {
+    const { app, last } = setup();
+    await app.start();
+    app.dispatch("play");
+    app.dispatch("finish");
+    expect(last().screen).toBe("done");
+    expect(last().message).toBe("Brawo!");
+    app.dispatch("again");
+    expect(last().screen).toBe("play");
+    app.dispatch("finish");
+    app.dispatch("otherSong");
+    expect(last().screen).toBe("home");
+  });
+
+  it("ignores finish on the home screen", async () => {
+    const { app, last } = setup();
+    await app.start();
+    app.dispatch("finish");
+    expect(last().screen).toBe("home");
+  });
+
+  it("opens the probe from the home screen and returns home", async () => {
+    const { app, last } = setup(connected().access);
+    await app.start();
+    app.selectSong("cicha-noc");
+    app.dispatch("openProbe");
+    expect(last().screen).toBe("probe");
+    app.dispatch("back");
+    expect(last().screen).toBe("home");
+    expect(last().home?.songs.find((s) => s.selected)?.id).toBe("cicha-noc");
+  });
+
+  it("keeps receiving the replayed scale on the play screen", async () => {
+    const input = fakeInput();
+    const { app, last, notes } = setup(fakeAccess([input], []));
+    await app.start();
+    app.dispatch("play");
+    for (const event of recordedEvents("scale-c-major")) input.emit(event.data);
+    expect(notes).toHaveLength(16);
+    expect(last().screen).toBe("play");
   });
 });

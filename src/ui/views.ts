@@ -2,8 +2,23 @@
 // The browser entry draws the data. All texts come from `pl`.
 import { pl } from "../i18n/pl";
 import type { ProbeState } from "../midi/probe";
+import {
+  MODES,
+  SPEED_MAX,
+  SPEED_MIN,
+  SPEED_STEP,
+  type Options,
+} from "../settings";
 
-export type ButtonAction = "openProbe" | "heard" | "yes" | "no" | "back";
+export type ButtonAction =
+  | "openProbe"
+  | "heard"
+  | "yes"
+  | "no"
+  | "back"
+  | "play"
+  | "again"
+  | "otherSong";
 export type Action = ButtonAction | "toggleKeyboard";
 
 export interface ViewButton {
@@ -16,8 +31,40 @@ export interface KeyboardSwitch {
   checked: boolean;
 }
 
+// One button of a group of choices, for example one song or one mode.
+export interface Choice {
+  id: string;
+  label: string;
+  selected: boolean;
+}
+
+export interface SpeedSlider {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  // The value as text, for example "60 %".
+  text: string;
+}
+
+export interface HomeForm {
+  songs: Choice[];
+  modes: Choice[];
+  speed: SpeedSlider;
+  hints: KeyboardSwitch;
+  play: ViewButton;
+}
+
+export interface SongRef {
+  id: string;
+  title: string;
+}
+
+export type ScreenName = "home" | "probe" | "play" | "done";
+
 export interface View {
-  screen: "home" | "probe";
+  screen: ScreenName;
   chip: string | null;
   message: string | null;
   // Big channel number on the probe screen.
@@ -28,10 +75,17 @@ export interface View {
   keyboardVisible: boolean;
   // The settings switch. Null on screens that have none.
   keyboardSwitch: KeyboardSwitch | null;
+  // The song and option form of the home screen. Null on other screens.
+  home: HomeForm | null;
+  // The song title on the play screen. Null on other screens.
+  title: string | null;
 }
 
 export interface AppModel {
-  screen: "home" | "probe";
+  screen: ScreenName;
+  songs: readonly SongRef[];
+  songId: string;
+  options: Options;
   supported: boolean;
   inputName: string | null;
   outputName: string | null;
@@ -53,20 +107,57 @@ function chipText(model: AppModel): string {
   return pl.keyboardConnected(name === "" ? pl.unnamedPort : name);
 }
 
-function homeView(model: AppModel): View {
-  const view: View = {
-    screen: "home",
+function homeForm(model: AppModel): HomeForm {
+  const { options } = model;
+  return {
+    songs: model.songs.map((song) => ({
+      id: song.id,
+      label: song.title,
+      selected: song.id === model.songId,
+    })),
+    modes: MODES.map((mode) => ({
+      id: mode,
+      label: pl.home.modeNames[mode],
+      selected: mode === options.mode,
+    })),
+    speed: {
+      label: pl.home.tempo,
+      value: options.speed,
+      min: SPEED_MIN,
+      max: SPEED_MAX,
+      step: SPEED_STEP,
+      text: pl.home.tempoValue(options.speed),
+    },
+    hints: { label: pl.home.hints, checked: options.hints },
+    play: button("play"),
+  };
+}
+
+// A screen with no probe, no chip and no settings switch.
+function plainView(model: AppModel, extra: Partial<View>): View {
+  return {
+    screen: model.screen,
     chip: null,
     message: null,
     big: null,
     question: null,
     buttons: [],
     keyboardVisible: model.keyboardVisible,
+    keyboardSwitch: null,
+    home: null,
+    title: null,
+    ...extra,
+  };
+}
+
+function homeView(model: AppModel): View {
+  const view = plainView(model, {
+    home: homeForm(model),
     keyboardSwitch: {
       label: pl.showKeyboard,
       checked: model.keyboardVisible,
     },
-  };
+  });
   if (!model.supported) return { ...view, message: pl.noMidiSupport };
   const canProbe = model.outputName !== null;
   return {
@@ -112,18 +203,36 @@ function probeDetails(state: ProbeState): ProbeDetails {
 function probeView(model: AppModel): View {
   const state = model.probe;
   const details = probeDetails(state);
-  return {
-    screen: "probe",
-    chip: null,
+  return plainView(model, {
     message: details.message,
     big: "channel" in state ? String(state.channel) : null,
     question: details.question,
     buttons: buttons(details.actions),
-    keyboardVisible: model.keyboardVisible,
-    keyboardSwitch: null,
-  };
+  });
 }
 
+function playView(model: AppModel): View {
+  const song = model.songs.find((item) => item.id === model.songId);
+  return plainView(model, {
+    title: song?.title ?? null,
+    buttons: buttons(["back"]),
+  });
+}
+
+function doneView(model: AppModel): View {
+  return plainView(model, {
+    message: pl.done,
+    buttons: buttons(["again", "otherSong"]),
+  });
+}
+
+const BUILDERS: Record<ScreenName, (model: AppModel) => View> = {
+  home: homeView,
+  probe: probeView,
+  play: playView,
+  done: doneView,
+};
+
 export function buildView(model: AppModel): View {
-  return model.screen === "probe" ? probeView(model) : homeView(model);
+  return BUILDERS[model.screen](model);
 }

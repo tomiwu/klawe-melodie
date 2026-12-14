@@ -11,12 +11,26 @@ import type { ProbeEffect } from "./midi/probe";
 import type { MidiAccessLike, MidiSink } from "./midi/types";
 import {
   isKeyboardVisible,
+  loadOptions,
   loadOutChannel,
   loadShowKeyboard,
+  saveOptions,
   saveOutChannel,
   saveShowKeyboard,
+  type Mode,
   type StorageLike,
 } from "./settings";
+import type { Song } from "./songs/types";
+import {
+  initialState,
+  setHints,
+  setMode,
+  setSong,
+  setSpeed,
+  transition,
+  type Nav,
+  type UiState,
+} from "./ui/state";
 import {
   buildMonitorView,
   type MonitorAction,
@@ -31,6 +45,8 @@ export interface AppDeps {
   // Null when the browser has no Web MIDI.
   requestMidi: (() => Promise<MidiAccessLike>) | null;
   storage: StorageLike;
+  // The songs of the home screen, in menu order. Not empty.
+  songs: readonly Song[];
   clock: Clock;
   // MIDI input notes go to this bus.
   bus: NoteBus;
@@ -45,19 +61,29 @@ export interface AppDeps {
   download: (filename: string, text: string) => void;
 }
 
-export type AppAction = Action | MonitorAction | "toggleMonitor";
+// "finish" ends the song. The game will send it; no button has it.
+export type AppAction = Action | MonitorAction | "toggleMonitor" | "finish";
 
 export interface App {
   start: () => Promise<void>;
   dispatch: (action: AppAction) => void;
   tick: () => void;
+  // The choices of the home screen.
+  selectSong: (songId: string) => void;
+  setMode: (mode: Mode) => void;
+  setSpeed: (percent: number) => void;
+  setHints: (on: boolean) => void;
 }
 
 const NO_PORTS: PortSelection = { input: null, output: null };
 
 export function createApp(deps: AppDeps): App {
   let selection: PortSelection = NO_PORTS;
-  let screen: "home" | "probe" = "home";
+  let probeOpen = false;
+  let ui: UiState = initialState(
+    loadOptions(deps.storage),
+    deps.songs[0]?.id ?? "",
+  );
   let lastKey = "";
   let received = 0;
   let lastPanel = "";
@@ -79,7 +105,10 @@ export function createApp(deps: AppDeps): App {
 
   const draw = (): void => {
     const view = buildView({
-      screen,
+      screen: probeOpen ? "probe" : ui.screen,
+      songs: deps.songs.map((song) => ({ id: song.id, title: song.title })),
+      songId: ui.songId,
+      options: ui.options,
       supported: deps.requestMidi !== null,
       inputName: selection.input ? (selection.input.name ?? "") : null,
       outputName: selection.output ? (selection.output.name ?? "") : null,
@@ -137,13 +166,31 @@ export function createApp(deps: AppDeps): App {
 
   const openProbe = (): void => {
     if (selection.output === null) return;
-    screen = "probe";
+    probeOpen = true;
     runner.start();
   };
 
+  const go = (nav: Nav): void => {
+    ui = transition(ui, nav);
+    draw();
+  };
+
   const back = (): void => {
-    screen = "home";
-    runner.stop();
+    if (probeOpen) {
+      probeOpen = false;
+      runner.stop();
+      draw();
+    } else {
+      go("back");
+    }
+  };
+
+  // Apply a change of the home screen. Save the options when they change.
+  const change = (next: UiState): void => {
+    const optionsChanged = next.options !== ui.options;
+    ui = next;
+    if (optionsChanged) saveOptions(deps.storage, ui.options);
+    draw();
   };
 
   const toggleKeyboard = (): void => {
@@ -175,6 +222,18 @@ export function createApp(deps: AppDeps): App {
       runner.answer(false);
     },
     back,
+    play: () => {
+      go("play");
+    },
+    finish: () => {
+      go("finish");
+    },
+    again: () => {
+      go("again");
+    },
+    otherSong: () => {
+      go("otherSong");
+    },
     toggleKeyboard,
     toggleMonitor,
     record: () => {
@@ -212,7 +271,21 @@ export function createApp(deps: AppDeps): App {
       handlers[action]();
     },
     tick: () => {
-      if (screen === "probe") runner.tick();
+      if (probeOpen) runner.tick();
+    },
+    selectSong: (songId) => {
+      if (deps.songs.some((song) => song.id === songId)) {
+        change(setSong(ui, songId));
+      }
+    },
+    setMode: (mode) => {
+      change(setMode(ui, mode));
+    },
+    setSpeed: (percent) => {
+      change(setSpeed(ui, percent));
+    },
+    setHints: (on) => {
+      change(setHints(ui, on));
     },
   };
 }

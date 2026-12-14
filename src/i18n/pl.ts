@@ -20,7 +20,25 @@ export const pl = {
     yes: "Tak",
     no: "Nie",
     back: "Wróć",
+    play: "Graj",
+    again: "Jeszcze raz",
+    otherSong: "Inna piosenka",
   },
+  // Home screen (PRD 4.3).
+  home: {
+    songs: "Piosenka",
+    modes: "Tryb",
+    modeNames: {
+      listen: "Posłuchaj",
+      findColour: "Znajdź kolor",
+      waitForMe: "Poczekaj na mnie",
+    },
+    tempo: "Tempo",
+    tempoValue: (percent: number) => `${String(percent)} %`,
+    hints: "Podpowiedzi",
+  },
+  // Done screen.
+  done: "Brawo!",
   // On-screen keyboard (PRD D22).
   showKeyboard: "Pokaż klawiaturę na ekranie",
   keyboardLabel: "Klawiatura na ekranie",

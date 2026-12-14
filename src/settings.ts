@@ -43,3 +43,69 @@ export function isKeyboardVisible(
 ): boolean {
   return choice ?? !inputConnected;
 }
+
+// Game options (PRD D6, D11, D12). One JSON object under one key.
+export const OPTIONS_KEY = "klawe-melodie.options";
+
+export const MODES = ["listen", "findColour", "waitForMe"] as const;
+export type Mode = (typeof MODES)[number];
+
+export const SPEED_MIN = 25;
+export const SPEED_MAX = 100;
+export const SPEED_STEP = 5;
+
+export interface Options {
+  mode: Mode;
+  // Percent of the song tempo.
+  speed: number;
+  hints: boolean;
+}
+
+export const DEFAULT_OPTIONS: Options = {
+  mode: "waitForMe",
+  speed: 60,
+  hints: true,
+};
+
+// Round to the step and keep in range. Not a number: the default speed.
+export function normaliseSpeed(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    return DEFAULT_OPTIONS.speed;
+  }
+  const stepped = Math.round(value / SPEED_STEP) * SPEED_STEP;
+  return Math.min(SPEED_MAX, Math.max(SPEED_MIN, stepped));
+}
+
+function isMode(value: unknown): value is Mode {
+  return MODES.some((mode) => mode === value);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function parseObject(text: string | null): Record<string, unknown> {
+  try {
+    const value: unknown = JSON.parse(text ?? "");
+    return isRecord(value) ? value : {};
+  } catch {
+    return {};
+  }
+}
+
+export function loadOptions(storage: StorageLike): Options {
+  const stored = parseObject(storage.getItem(OPTIONS_KEY));
+  return {
+    mode: isMode(stored["mode"]) ? stored["mode"] : DEFAULT_OPTIONS.mode,
+    speed: normaliseSpeed(stored["speed"]),
+    hints:
+      typeof stored["hints"] === "boolean"
+        ? stored["hints"]
+        : DEFAULT_OPTIONS.hints,
+  };
+}
+
+export function saveOptions(storage: StorageLike, options: Options): void {
+  const clean: Options = { ...options, speed: normaliseSpeed(options.speed) };
+  storage.setItem(OPTIONS_KEY, JSON.stringify(clean));
+}
