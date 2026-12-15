@@ -241,4 +241,17 @@ describe("pad feedback", () => {
     session.onNote(off(60), now);
     expect(session.frame(now).pads.cues).toEqual([]);
   });
+
+  it("gives no cue for a key after the last note", () => {
+    const { session, run } = setup();
+    session.frame(0);
+    let now = run(0, 2000);
+    session.onNote(on(60), now);
+    now = run(now, 4000);
+    session.onNote(on(62), now);
+    session.onNote(on(65), now + 10);
+    expect(session.frame(now + 20).pads.cues).toEqual([
+      { pitch: 62, kind: "hit", startMs: now },
+    ]);
+  });
 });

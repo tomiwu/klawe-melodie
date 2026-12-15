@@ -63,13 +63,15 @@ export function createWaitSession(
   };
 
   const handleNoteOn = (pitch: number, nowMs: number): void => {
+    const wasOver = isDone(state);
     const result = press(state, pitch, options.rule);
-    const kind = result.outcome === "wrong" ? "wrong" : "hit";
-    cues = [...cues, { pitch, kind, startMs: nowMs }];
+    if (!wasOver) {
+      const kind = result.outcome === "wrong" ? "wrong" : "hit";
+      cues = [...cues, { pitch, kind, startMs: nowMs }];
+    }
     if (result.outcome === "wrong") {
       shake = { index: state.index, startMs: nowMs };
     }
-    const wasOver = isDone(state);
     state = result.state;
     if (result.outcome === "done" && !wasOver) onDone();
   };
