@@ -86,10 +86,12 @@
       #keyboard[hidden] {
         display: none;
       }
-      /* The canvas gives the keyboard its space when the keyboard is shown. */
+      /* The canvas gives the keyboard its space when the keyboard is shown.
+         A canvas is a replaced element: "height: auto" would not stretch it
+         between "top" and "bottom", so the height is explicit. The target row
+         at the bottom of the canvas then touches the top of the keyboard. */
       body:has(#keyboard:not([hidden])) #stage {
-        bottom: 120px;
-        height: auto;
+        height: calc(100% - 120px);
       }
       #keyboard .key {
         position: absolute;

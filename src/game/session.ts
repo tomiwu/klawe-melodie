@@ -2,12 +2,14 @@
 // `wait-mode` to a clock and to the notes of the input bus. No DOM.
 import type { NoteEvent } from "../input/bus";
 import type { GameScene, Shake } from "../render/blocks";
+import { pruneCues, type PadCue } from "../render/pads";
 import type { Song } from "../songs/types";
 import { targetPitches, type MatchRule } from "./match";
 import {
   advance,
   currentNote,
   isDone,
+  isWaiting,
   press,
   songSeconds,
   startWait,
@@ -52,13 +54,24 @@ export function createWaitSession(
   let state: WaitState = startWait(song);
   let shake: Shake | null = null;
   let lastMs: number | null = null;
+  // Flashes of the pads after a key. They use the wall clock only.
+  let cues: readonly PadCue[] = [];
+
+  const targets = (): number[] => {
+    const note = currentNote(state);
+    return note === null ? [] : targetPitches(options.rule, note.pitch);
+  };
 
   const handleNoteOn = (pitch: number, nowMs: number): void => {
+    const wasOver = isDone(state);
     const result = press(state, pitch, options.rule);
+    if (!wasOver) {
+      const kind = result.outcome === "wrong" ? "wrong" : "hit";
+      cues = [...cues, { pitch, kind, startMs: nowMs }];
+    }
     if (result.outcome === "wrong") {
       shake = { index: state.index, startMs: nowMs };
     }
-    const wasOver = isDone(state);
     state = result.state;
     if (result.outcome === "done" && !wasOver) onDone();
   };
@@ -72,18 +85,21 @@ export function createWaitSession(
       lastMs = nowMs;
       const step = Math.min(Math.max(delta, 0), MAX_FRAME_MS);
       state = advance(state, step, options.speed);
+      cues = pruneCues(cues, nowMs);
       return {
         notes,
         songSec: songSeconds(song, state.beat),
         hints: options.hints,
         large: options.rule === "colour",
         shake,
+        pads: {
+          pulse: isWaiting(state) ? targets() : [],
+          cues,
+          flashOnStart: false,
+        },
       };
     },
-    targets: () => {
-      const note = currentNote(state);
-      return note === null ? [] : targetPitches(options.rule, note.pitch);
-    },
+    targets,
     index: () => state.index,
     tick: () => undefined,
     stop: () => undefined,

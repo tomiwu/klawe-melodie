@@ -3,6 +3,7 @@ import { createFakeCanvas } from "../../test/support/fake-canvas";
 import { drawBlock, drawFrame, drawGame, drawScene } from "./blocks";
 import { createLayout, type FallingNote } from "./layout";
 import type { Frame } from "./loop";
+import { NO_FEEDBACK, type PadFeedback } from "./pads";
 
 // Width 1500, height 800: white lane 100 px, hit line at y 680.
 const layout = createLayout(1500, 800);
@@ -147,17 +148,25 @@ describe("drawScene", () => {
     { pitch: 40, startSec: 2, durationSec: 1 },
   ];
 
-  it("clears the canvas, then draws the hit line", () => {
+  it("clears the canvas, then draws the target row ending with the hit line", () => {
     const canvas = createFakeCanvas();
     drawScene(canvas, layout, [], 0, false);
     expect(canvas.calls[0]?.op).toBe("fillRect");
     const lines = canvas.of("fillRect");
     const hitLine = lines[lines.length - 1];
-    expect(hitLine?.args[1]).toBeLessThanOrEqual(680);
-    expect(Number(hitLine?.args[1]) + Number(hitLine?.args[3])).toBeGreaterThan(
-      680,
-    );
+    expect(hitLine?.args[1]).toBe(680);
     expect(hitLine?.args[2]).toBe(1500);
+    expect(hitLine?.fillStyle).toBe("#FFFFFF");
+  });
+
+  it("stops the lane shades at the hit line", () => {
+    const canvas = createFakeCanvas();
+    drawScene(canvas, layout, [], 0, false);
+    const lanes = canvas
+      .of("fillRect")
+      .filter((call) => call.fillStyle === "#2A2A2A");
+    expect(lanes.length).toBeGreaterThan(0);
+    for (const call of lanes) expect(call.args[3]).toBe(680);
   });
 
   it("draws visible blocks only and skips notes outside the lanes", () => {
@@ -167,7 +176,29 @@ describe("drawScene", () => {
     expect(canvas.of("roundRect")).toHaveLength(2);
   });
 
-  it("draws the hit line under the blocks", () => {
+  it("puts the bottom edge of a block on the hit line at its start time", () => {
+    const canvas = createFakeCanvas();
+    drawScene(canvas, layout, notes, 2, false);
+    const [block] = canvas.of("roundRect");
+    expect(Number(block?.args[1]) + Number(block?.args[3])).toBe(680);
+  });
+
+  it("does not draw the played part of a block below the hit line", () => {
+    const canvas = createFakeCanvas();
+    // The C block (2 s to 3 s) is half way through the hit line.
+    drawScene(canvas, layout, [notes[0] as FallingNote], 2.5, false);
+    const [block] = canvas.of("roundRect");
+    expect(Number(block?.args[1]) + Number(block?.args[3])).toBe(680);
+    expect(Number(block?.args[3])).toBeCloseTo(85);
+  });
+
+  it("draws no block that has passed the hit line", () => {
+    const canvas = createFakeCanvas();
+    drawScene(canvas, layout, [notes[0] as FallingNote], 3.5, false);
+    expect(canvas.of("roundRect")).toHaveLength(0);
+  });
+
+  it("draws the target row under the blocks", () => {
     const canvas = createFakeCanvas();
     drawScene(canvas, layout, notes, 2, false);
     const lastRect = canvas.calls
@@ -232,13 +263,13 @@ describe("draw time", () => {
     }));
     const frames = 200;
     const canvas = createFakeCanvas();
-    drawScene(canvas, layout, notes, 1, true);
+    drawScene(canvas, layout, notes, 0, true);
     const visible = canvas.of("roundRect").length;
     expect(visible).toBe(40);
     const started = performance.now();
     for (let index = 0; index < frames; index += 1) {
       const target = createFakeCanvas();
-      drawScene(target, layout, notes, 1, true);
+      drawScene(target, layout, notes, 0, true);
     }
     const perFrame = (performance.now() - started) / frames;
     console.log(`draw time per frame, 40 blocks: ${perFrame.toFixed(3)} ms`);
@@ -265,6 +296,7 @@ describe("drawGame", () => {
       hints: false,
       large: false,
       shake: null,
+      pads: NO_FEEDBACK,
     });
     const [block] = canvas.of("roundRect");
     expect(Number(block?.args[1]) + Number(block?.args[3])).toBe(680);
@@ -278,6 +310,7 @@ describe("drawGame", () => {
       hints: false,
       large: false,
       shake: null,
+      pads: NO_FEEDBACK,
     });
     const shaken = createFakeCanvas();
     // 20 ms into the shake the offset is not zero.
@@ -288,6 +321,7 @@ describe("drawGame", () => {
       hints: false,
       large: false,
       shake,
+      pads: NO_FEEDBACK,
     });
     const [before] = still.of("roundRect");
     const [after] = shaken.of("roundRect");
@@ -303,6 +337,7 @@ describe("drawGame", () => {
       hints: false,
       large: false,
       shake: null,
+      pads: NO_FEEDBACK,
     });
     const shaken = createFakeCanvas();
     const shake = { index: 0, startMs: 4980 };
@@ -312,6 +347,7 @@ describe("drawGame", () => {
       hints: false,
       large: false,
       shake,
+      pads: NO_FEEDBACK,
     });
     expect(shaken.of("roundRect")[1]?.args[0]).toBe(
       still.of("roundRect")[1]?.args[0],
@@ -326,6 +362,7 @@ describe("drawGame", () => {
       hints: false,
       large: false,
       shake: null,
+      pads: NO_FEEDBACK,
     });
     const late = createFakeCanvas();
     const shake = { index: 0, startMs: 4800 };
@@ -335,6 +372,7 @@ describe("drawGame", () => {
       hints: false,
       large: false,
       shake,
+      pads: NO_FEEDBACK,
     });
     expect(late.of("roundRect")[0]?.args[0]).toBe(
       still.of("roundRect")[0]?.args[0],
@@ -349,6 +387,7 @@ describe("drawGame", () => {
       hints: false,
       large: false,
       shake: null,
+      pads: NO_FEEDBACK,
     });
     const large = createFakeCanvas();
     drawGame(large, frame, {
@@ -357,9 +396,62 @@ describe("drawGame", () => {
       hints: false,
       large: true,
       shake: null,
+      pads: NO_FEEDBACK,
     });
     expect(Number(large.of("roundRect")[0]?.args[2])).toBeGreaterThan(
       Number(still.of("roundRect")[0]?.args[2]),
     );
+  });
+});
+
+describe("drawGame pads", () => {
+  const frame: Frame = {
+    nowMs: 5000,
+    size: { width: 1500, height: 800 },
+    pixelRatio: 1,
+  };
+  const notes: FallingNote[] = [{ pitch: 60, startSec: 1, durationSec: 1 }];
+  const scene = (pads: PadFeedback) => ({
+    notes,
+    songSec: 0,
+    hints: false,
+    large: false,
+    shake: null,
+    pads,
+  });
+
+  it("draws the pad of a waiting key lighter than an idle pad", () => {
+    const idle = createFakeCanvas();
+    drawGame(idle, frame, scene(NO_FEEDBACK));
+    const pulsing = createFakeCanvas();
+    drawGame(pulsing, frame, scene({ ...NO_FEEDBACK, pulse: [64] }));
+    expect(pulsing.of("fillRect").length).toBeGreaterThan(
+      idle.of("fillRect").length,
+    );
+  });
+
+  it("draws a red flash for a wrong key at the frame time", () => {
+    const canvas = createFakeCanvas();
+    const cues = [{ pitch: 62, kind: "wrong", startMs: 5000 }] as const;
+    drawGame(canvas, frame, scene({ ...NO_FEEDBACK, cues }));
+    const styles = canvas.of("fillRect").map((call) => call.fillStyle);
+    expect(styles).toContain("rgba(255,0,0,0.90)");
+  });
+
+  it("flashes a pad at the start of its note when the song clock asks", () => {
+    const canvas = createFakeCanvas();
+    const pads = { ...NO_FEEDBACK, flashOnStart: true };
+    drawGame(canvas, frame, { ...scene(pads), songSec: 1 });
+    const styles = canvas.of("fillRect").map((call) => call.fillStyle);
+    expect(styles).toContain("rgba(255,255,255,0.85)");
+  });
+
+  it("does not move a block when pads flash", () => {
+    const plain = createFakeCanvas();
+    drawGame(plain, frame, { ...scene(NO_FEEDBACK), songSec: 1 });
+    const flashing = createFakeCanvas();
+    const pads = { ...NO_FEEDBACK, flashOnStart: true, pulse: [60] };
+    drawGame(flashing, frame, { ...scene(pads), songSec: 1 });
+    expect(flashing.of("roundRect")).toEqual(plain.of("roundRect"));
   });
 });

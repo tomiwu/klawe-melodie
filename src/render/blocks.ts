@@ -10,6 +10,7 @@ import {
 } from "../notes/colours";
 import {
   blockRect,
+  clipAtHitLine,
   createLayout,
   isVisible,
   laneOf,
@@ -20,7 +21,9 @@ import {
   type Rect,
 } from "./layout";
 import type { Frame } from "./loop";
+import { padEffects, type PadEffects, type PadFeedback } from "./pads";
 import { shakeOffset } from "./shake";
+import { drawTargetRow } from "./target-row";
 
 export interface CanvasLike {
   fillStyle: string;
@@ -61,8 +64,6 @@ export interface CanvasLike {
 const BACKGROUND = "#121212";
 const BLACK_LANE_SHADE = "#0A0A0A";
 const SEPARATOR = "#2A2A2A";
-const HIT_LINE = "#FFFFFF";
-const HIT_LINE_THICKNESS = 3;
 const OUTLINE = "white";
 const OUTLINE_WIDTH = 1;
 // Gap between a block and the edges of its lane, and the text size.
@@ -156,18 +157,8 @@ function drawBackground(canvas: CanvasLike, layout: Layout): void {
   for (const lane of layout.lanes) {
     canvas.fillStyle = lane.black ? BLACK_LANE_SHADE : SEPARATOR;
     const width = lane.black ? lane.width : 1;
-    canvas.fillRect(lane.x, 0, width, layout.height);
+    canvas.fillRect(lane.x, 0, width, layout.hitY);
   }
-}
-
-function drawHitLine(canvas: CanvasLike, layout: Layout): void {
-  canvas.fillStyle = HIT_LINE;
-  canvas.fillRect(
-    0,
-    layout.hitY - HIT_LINE_THICKNESS / 2,
-    layout.width,
-    HIT_LINE_THICKNESS,
-  );
 }
 
 // A block that moves sideways: its index in the note list and the offset.
@@ -187,13 +178,17 @@ function drawNote(
 ): void {
   const lane = laneOf(layout, note.pitch);
   if (lane === undefined) return;
-  const rect = blockRect(layout, note, songSec);
-  if (!isVisible(layout, rect)) return;
+  const full = blockRect(layout, note, songSec);
+  if (!isVisible(layout, full)) return;
+  // The played part of the block goes into its pad: draw only the part above.
+  const rect = clipAtHitLine(layout, full);
+  if (rect === null) return;
   const moved = { ...lane, x: lane.x + offset };
   drawBlock(canvas, moved, rect, note.pitch, hints, large);
 }
 
-// The hit line is drawn first, so a block that crosses it covers it.
+// The target row is drawn first. A block stops at the hit line, so it never
+// covers the line or the pads.
 export function drawScene(
   canvas: CanvasLike,
   layout: Layout,
@@ -202,9 +197,10 @@ export function drawScene(
   hints: boolean,
   sway: Sway | null = null,
   large = false,
+  effects: PadEffects = new Map(),
 ): void {
   drawBackground(canvas, layout);
-  drawHitLine(canvas, layout);
+  drawTargetRow(canvas, layout, effects);
   for (const [index, note] of notes.entries()) {
     const offset = sway?.index === index ? sway.offset : 0;
     drawNote(canvas, layout, note, songSec, hints, offset, large);
@@ -250,6 +246,8 @@ export interface GameScene {
   // Larger blocks (the mode "Znajdź kolor").
   large: boolean;
   shake: Shake | null;
+  // Feedback of the target pads.
+  pads: PadFeedback;
 }
 
 export function drawGame(
@@ -265,6 +263,7 @@ export function drawGame(
     index: shake.index,
     offset: shakeOffset(frame.nowMs - shake.startMs),
   };
-  const { notes, songSec, hints, large } = scene;
-  drawScene(canvas, layout, notes, songSec, hints, sway, large);
+  const { notes, songSec, hints, large, pads } = scene;
+  const effects = padEffects(notes, songSec, pads, frame.nowMs);
+  drawScene(canvas, layout, notes, songSec, hints, sway, large, effects);
 }

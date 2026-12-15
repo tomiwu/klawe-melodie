@@ -76,6 +76,7 @@ export function createListenSession(
         hints: options.hints ?? false,
         large: false,
         shake: null,
+        pads: { pulse: [], cues: [], flashOnStart: true },
       } satisfies GameScene;
     },
     targets: () => [],

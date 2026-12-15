@@ -225,3 +225,14 @@ describe("other parts of the game interface", () => {
     expect(session.index()).toBe(3);
   });
 });
+
+describe("pad feedback", () => {
+  it("flashes the pad when its note starts, by the song clock", () => {
+    const { session } = setup();
+    expect(session.frame(0).pads).toEqual({
+      pulse: [],
+      cues: [],
+      flashOnStart: true,
+    });
+  });
+});

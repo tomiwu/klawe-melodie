@@ -18,7 +18,7 @@ game/mode "Posłuchaj" -> midi/output -> Web MIDI output -> Roland sound
 | `src/songs/` | `Song` type and one module per song. |
 | `src/midi/` | Web MIDI interfaces, parse, port choice, output, channel probe state machine, recording format. |
 | `src/game/` | Timeline, speed, mode rules (Posłuchaj, Znajdź kolor, Poczekaj na mnie). Pure code. |
-| `src/render/` | Canvas 2D drawing of lanes, blocks and hit line. |
+| `src/render/` | Canvas 2D drawing of lanes, blocks, target row (pads) and hit line. |
 | `src/ui/` | Screens (home, probe, play, done), on-screen keyboard, computer keys, MIDI monitor. |
 | `src/audio/` | Web Audio fallback synth. |
 | `src/i18n/pl.ts` | All Polish UI strings. |
