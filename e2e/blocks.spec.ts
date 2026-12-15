@@ -3,7 +3,8 @@ import { expect, test } from "@playwright/test";
 // PRD 4.2 colour of C.
 const C_RED = [0xe5, 0x39, 0x35];
 
-// Pixel at the hit line, left part of the C lane (away from label and dot).
+// Pixel just above the hit line (the line is the top of the target row),
+// left part of the C lane (away from label and dot).
 async function pixelAtHitLine(
   page: import("@playwright/test").Page,
 ): Promise<number[]> {
@@ -14,7 +15,7 @@ async function pixelAtHitLine(
     // Default range 60-84 has 15 white lanes. C is the first lane.
     const lane = canvas.width / 15;
     const x = Math.round(lane * 0.15);
-    const y = Math.round(canvas.height * 0.85);
+    const y = Math.round(canvas.height * 0.85) - 3;
     return Array.from(context.getImageData(x, y, 1, 1).data);
   });
 }

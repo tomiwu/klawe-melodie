@@ -3,7 +3,9 @@
 | Term | Meaning |
 | --- | --- |
 | Block | A coloured rectangle that falls on the screen. One block is one note of the melody. Its length is the note duration. |
-| Hit line | The horizontal line near the bottom of the canvas. A note must be played when its block reaches the hit line. |
+| Hit line | The bright horizontal line on top of the target row, at the bottom of the canvas. A note must be played when the bottom edge of its block reaches the hit line. |
+| Target row | The row of target pads at the bottom of the canvas, below the hit line. One pad per lane. It touches the top of the on-screen keyboard (or the bottom of the window). |
+| Target pad | The pad of one lane in the target row. A white-key pad has the sticker colour. A black-key pad is dark. It flashes or pulses as feedback. |
 | Lane | The vertical column above one piano key. Blocks of that key fall in this lane. |
 | Mode | A set of rules for one game. PoC modes: Posłuchaj, Znajdź kolor, Poczekaj na mnie. |
 | Posłuchaj | "Listen". The Roland plays the melody. The blocks fall in sync. No input is needed. |

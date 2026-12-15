@@ -164,3 +164,81 @@ describe("colour rule", () => {
     expect(setup().session.frame(0).large).toBe(false);
   });
 });
+
+describe("pad feedback", () => {
+  it("pulses no pad while the block falls", () => {
+    const { session } = setup();
+    expect(session.frame(0).pads.pulse).toEqual([]);
+  });
+
+  it("pulses the pad of the waiting note until the key is played", () => {
+    const { session, run } = setup();
+    session.frame(0);
+    const now = run(0, 2000);
+    expect(session.frame(now).pads.pulse).toEqual([60]);
+    session.onNote(on(60), now);
+    expect(session.frame(now + 50).pads.pulse).toEqual([]);
+  });
+
+  it("pulses the pads of all keys with the colour in the colour mode", () => {
+    const { session, run } = setup(100, true, "colour");
+    session.frame(0);
+    const now = run(0, 2000);
+    expect(session.frame(now).pads.pulse).toEqual([60, 72, 84]);
+  });
+
+  it("pulses the pad also with hints off", () => {
+    const { session, run } = setup(100, false);
+    session.frame(0);
+    const now = run(0, 2000);
+    expect(session.frame(now).pads.pulse).toEqual([60]);
+  });
+
+  it("flashes the pad of the right key", () => {
+    const { session, run } = setup();
+    session.frame(0);
+    const now = run(0, 2000);
+    session.onNote(on(60), now);
+    expect(session.frame(now + 50).pads.cues).toEqual([
+      { pitch: 60, kind: "hit", startMs: now },
+    ]);
+  });
+
+  it("flashes the pad of a wrong key red", () => {
+    const { session, run } = setup();
+    session.frame(0);
+    const now = run(0, 2000);
+    session.onNote(on(61), now);
+    expect(session.frame(now + 50).pads.cues).toEqual([
+      { pitch: 61, kind: "wrong", startMs: now },
+    ]);
+  });
+
+  it("flashes the pad of the key that was pressed, not of the target", () => {
+    const { session, run } = setup(100, true, "colour");
+    session.frame(0);
+    const now = run(0, 2000);
+    session.onNote(on(48), now);
+    expect(session.frame(now).pads.cues[0]?.pitch).toBe(48);
+  });
+
+  it("drops a cue after its flash is over", () => {
+    const { session, run } = setup();
+    session.frame(0);
+    const now = run(0, 2000);
+    session.onNote(on(61), now);
+    expect(session.frame(now + 500).pads.cues).toEqual([]);
+  });
+
+  it("does not flash at the start of a note in a waiting mode", () => {
+    expect(setup().session.frame(0).pads.flashOnStart).toBe(false);
+  });
+
+  it("gives no cue for Note Off", () => {
+    const { session, run } = setup();
+    session.frame(0);
+    const now = run(0, 2000);
+    session.onNote(off(60), now);
+    expect(session.frame(now).pads.cues).toEqual([]);
+  });
+});
