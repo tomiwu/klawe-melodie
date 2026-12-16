@@ -1,65 +1,67 @@
-import {
-  DO,
-  DO_HIGH,
-  FA,
-  LA,
-  MI,
-  RE,
-  SI,
-  SOL,
-  buildNotes,
-  type Step,
-} from "./build";
+import { buildNotes, type Step } from "./build";
 import type { Song } from "./types";
 
-// Dzisiaj w Betlejem, traditional Polish carol, 4/4, first verse and refrain, in C major.
-// This is our own transcription of the traditional tune, no copied sheet music.
-// The pitches and lengths need a check by ear (issue #11, label needs-validation).
-// See docs/song-sources.md.
-// Solfege (do = C4 = 60, high do = C5 = 72):
-//   Dzisiaj w Betlejem wesoła nowina:   sol sol sol mi | sol la sol.
-//   Że Panna czysta porodziła Syna:     la la la fa | la si do'.
-//   Chrystus się rodzi, nas oswobodzi:  do' si la sol | la sol fa.
-//   Chwała na wysokości:                re mi fa re | do.
-const LINE_1: Step[] = [
-  [SOL, 1],
-  [SOL, 1],
-  [SOL, 1],
-  [MI, 1],
-  [SOL, 1],
-  [LA, 1],
-  [SOL, 2],
+// Dzisiaj w Betlejem, traditional Polish carol, 3/4, C major.
+// Source: https://prostenuty.pl/dzisiaj-w-betlejem-proste-nuty/ (see docs/song-sources.md).
+// A step is [MIDI pitch, length in beats]. C4 = 60.
+// Form: A B W N A B W N R1 R2 R1 R2. Phrase W ("wesoła nowina") is G5 A5 G5 F5.
+
+const A: Step[] = [
+  [72, 1],
+  [72, 0.5],
+  [67, 0.5],
+  [72, 0.5],
+  [74, 0.5],
 ];
-const LINE_2: Step[] = [
-  [LA, 1],
-  [LA, 1],
-  [LA, 1],
-  [FA, 1],
-  [LA, 1],
-  [SI, 1],
-  [DO_HIGH, 2],
+const B: Step[] = [
+  [76, 1],
+  [76, 0.5],
+  [74, 0.5],
+  [76, 0.5],
+  [77, 0.5],
 ];
-const LINE_3: Step[] = [
-  [DO_HIGH, 1],
-  [SI, 1],
-  [LA, 1],
-  [SOL, 1],
-  [LA, 1],
-  [SOL, 1],
-  [FA, 2],
+const W: Step[] = [
+  [79, 0.5],
+  [81, 0.5],
+  [79, 1],
+  [77, 1],
 ];
-const LINE_4: Step[] = [
-  [RE, 1],
-  [MI, 1],
-  [FA, 1],
-  [RE, 1],
-  [DO, 4],
+const N: Step[] = [
+  [76, 1],
+  [74, 2],
+];
+const R1: Step[] = [
+  [79, 1],
+  [79, 0.5],
+  [77, 0.5],
+  [76, 0.5],
+  [74, 0.5],
+];
+const R2: Step[] = [
+  [72, 1],
+  [72, 0.5],
+  [67, 0.5],
+  [72, 0.5],
+  [76, 0.5],
 ];
 
 export const dzisiajWBetlejem: Song = {
   id: "dzisiaj-w-betlejem",
   title: "Dzisiaj w Betlejem",
   bpm: 96,
-  beatsPerBar: 4,
-  notes: buildNotes([...LINE_1, ...LINE_2, ...LINE_3, ...LINE_4]),
+  beatsPerBar: 3,
+  notes: buildNotes([
+    ...A,
+    ...B,
+    ...W,
+    ...N,
+    ...A,
+    ...B,
+    ...W,
+    ...N,
+    ...R1,
+    ...R2,
+    ...R1,
+    ...R2,
+  ]),
 };
