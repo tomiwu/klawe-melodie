@@ -1,6 +1,14 @@
-import { Color, Mesh, MeshStandardMaterial, Texture, type Group } from "three";
+import {
+  Color,
+  Mesh,
+  MeshBasicMaterial,
+  MeshStandardMaterial,
+  Texture,
+  type Group,
+} from "three";
 import { describe, expect, it } from "vitest";
 import type { HandCue } from "./guide";
+import { KEY_COLOURS, colourOf } from "../notes/colours";
 import { WHITE_PITCHES, handX, keyX } from "./layout";
 import { initialPose, type HandPose } from "./motion";
 import { cameraDistance, createHandScene } from "./scene";
@@ -27,11 +35,11 @@ function pressed(finger: number): HandPose {
   };
 }
 
-const colourOfKey = (mesh: Mesh | undefined): string => {
-  const sticker = mesh?.children[0] as Group | undefined;
-  const disc = sticker?.children[0] as Mesh | undefined;
-  return (disc?.material as MeshStandardMaterial).color.getHexString();
-};
+const stripOf = (mesh: Mesh | undefined): Mesh | undefined =>
+  (mesh?.children[0] as Group | undefined)?.children[0] as Mesh | undefined;
+
+const colourOfKey = (mesh: Mesh | undefined): string =>
+  (stripOf(mesh)?.material as MeshBasicMaterial).color.getHexString();
 
 describe("keyboard of the hand scene", () => {
   it("has 15 white keys and 10 black keys", () => {
@@ -67,6 +75,57 @@ describe("keyboard of the hand scene", () => {
 
   it("has no sticker on a black key", () => {
     expect(make().keys.get(61)?.children).toHaveLength(0);
+  });
+
+  it("draws the strip with an unlit material, so the light keeps its colour", () => {
+    const { keys } = make();
+    for (const pitch of WHITE_PITCHES) {
+      const strip = stripOf(keys.get(pitch));
+      expect(strip?.material).toBeInstanceOf(MeshBasicMaterial);
+      expect(colourOfKey(keys.get(pitch))).toBe(
+        new Color(colourOf(pitch)).getHexString(),
+      );
+    }
+  });
+
+  it("puts the strip near the front of the key, over the full width", () => {
+    const key = make().keys.get(60);
+    const group = key?.children[0] as Group;
+    const strip = stripOf(key);
+    strip?.geometry.computeBoundingBox();
+    const box = strip?.geometry.boundingBox;
+    // The group lies flat: its local y is the length of the key.
+    expect(group.position.z).toBeGreaterThan(1);
+    expect(group.position.z).toBeLessThan(3);
+    const width = (box?.max.x ?? 0) - (box?.min.x ?? 0);
+    const depth = (box?.max.y ?? 0) - (box?.min.y ?? 0);
+    expect(width).toBeGreaterThan(0.5);
+    expect(width).toBeLessThan(0.94);
+    expect(depth).toBeLessThan(width);
+  });
+
+  it("keeps the white dot of middle C and no other dot", () => {
+    const { keys } = make();
+    const dots = (pitch: number) =>
+      (keys.get(pitch)?.children[0] as Group).children.slice(1);
+    expect(dots(60)).toHaveLength(1);
+    const dot = dots(60)[0] as Mesh;
+    expect((dot.material as MeshBasicMaterial).color.getHexString()).toBe(
+      "ffffff",
+    );
+    expect(dots(72)).toHaveLength(0);
+  });
+
+  it("uses the colours of the on-screen keyboard for the keys", () => {
+    const { keys } = make();
+    const hex = (pitch: number) =>
+      ((keys.get(pitch) as Mesh).material as MeshStandardMaterial).color;
+    expect(hex(60).getHexString()).toBe(
+      new Color(KEY_COLOURS.white).getHexString(),
+    );
+    expect(hex(61).getHexString()).toBe(
+      new Color(KEY_COLOURS.black).getHexString(),
+    );
   });
 
   it("puts the black keys higher than the white keys", () => {
@@ -136,6 +195,15 @@ describe("key of the cue", () => {
     expect(lit.map(([pitch]) => pitch)).toEqual([64]);
   });
 
+  it("lights the key of the cue with the target colour of the keyboard", () => {
+    const scene = make();
+    scene.apply(initialPose(null), cue(64, 0, 3));
+    const key = scene.keys.get(64) as Mesh;
+    expect((key.material as MeshStandardMaterial).emissive.getHexString()).toBe(
+      new Color(KEY_COLOURS.target).getHexString(),
+    );
+  });
+
   it("lights no key without a cue", () => {
     const scene = make();
     scene.apply(initialPose(null), cue(64, 0, 3));
@@ -173,9 +241,14 @@ describe("camera of the hand scene", () => {
     expect(camera.position.z).toBeGreaterThan(3);
   });
 
-  it("goes farther away for a narrow window and keeps a least distance", () => {
-    expect(cameraDistance(10)).toBe(12);
+  it("goes farther away for a narrow window", () => {
     expect(cameraDistance(0.5)).toBeGreaterThan(cameraDistance(1));
+  });
+
+  it("keeps the strips at the front of the keys in view in a wide window", () => {
+    // A wide window gives the same distance: the height limits it.
+    expect(cameraDistance(10)).toBe(cameraDistance(4));
+    expect(cameraDistance(10)).toBeGreaterThan(12);
   });
 
   it("fits to the aspect of the window", () => {

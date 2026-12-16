@@ -172,3 +172,61 @@ test("no WebGL: the bottom keyboard stays as chosen", async ({ page }) => {
   await expect(page.locator(HAND)).toHaveAttribute("data-state", "unavailable");
   await expect(page.locator("#keyboard")).toBeVisible();
 });
+
+// The strip colours of the white keys (the same function as the on-screen keys).
+const STRIP_COLOURS = [
+  "#E53935",
+  "#FB8C00",
+  "#FDD835",
+  "#43A047",
+  "#29B6F6",
+  "#3949AB",
+  "#8E24AA",
+];
+const TOLERANCE = 8;
+const MIN_PIXELS = 30;
+
+test("3D keys show the strip colours of the on-screen keys", async ({
+  page,
+}, testInfo) => {
+  await openCichaNoc(page, true);
+  await expect(page.locator(HAND)).toHaveAttribute("data-state", "ready");
+  const png = await page.locator(`${HAND} canvas`).screenshot();
+  await testInfo.attach("hand-view.png", {
+    body: png,
+    contentType: "image/png",
+  });
+  // Count the pixels near each strip colour in the screenshot.
+  const counts = await page.evaluate(
+    async ({ data, colours, tolerance }) => {
+      const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+      const bitmap = await createImageBitmap(new Blob([bytes]));
+      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+      const context = canvas.getContext("2d");
+      if (!context) return [];
+      context.drawImage(bitmap, 0, 0);
+      const pixels = context.getImageData(0, 0, bitmap.width, bitmap.height);
+      return colours.map((hex) => {
+        const want = [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16));
+        let count = 0;
+        for (let at = 0; at < pixels.data.length; at += 4) {
+          if (
+            want.every(
+              (value, channel) =>
+                Math.abs((pixels.data[at + channel] ?? 0) - value) <= tolerance,
+            )
+          )
+            count += 1;
+        }
+        return count;
+      });
+    },
+    {
+      data: png.toString("base64"),
+      colours: STRIP_COLOURS,
+      tolerance: TOLERANCE,
+    },
+  );
+  expect(counts).toHaveLength(STRIP_COLOURS.length);
+  for (const count of counts) expect(count).toBeGreaterThan(MIN_PIXELS);
+});

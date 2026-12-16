@@ -11,14 +11,16 @@ import {
   DirectionalLight,
   Group,
   Mesh,
+  MeshBasicMaterial,
   MeshStandardMaterial,
+  PlaneGeometry,
   PerspectiveCamera,
   Scene,
   Sprite,
   SpriteMaterial,
   type Texture,
 } from "three";
-import { colourOf, isMiddleC } from "../notes/colours";
+import { KEY_COLOURS, colourOf, isMiddleC } from "../notes/colours";
 import type { HandCue } from "./guide";
 import { BLACK_PITCHES, WHITE_PITCHES, fingerX, keyX } from "./layout";
 import type { HandPose } from "./motion";
@@ -33,15 +35,16 @@ const BLACK_WIDTH = 0.6;
 // A key goes down this far when a finger presses it.
 const KEY_TRAVEL = 0.18;
 
-const STICKER_RADIUS = 0.3;
-const STICKER_Z = KEY_LENGTH / 2 - 0.9;
+// The colour strip of a white key is near the front, like the strip of the
+// on-screen key: 70 % of the key width and 10 % of its length.
+const STRIP_WIDTH = (1 - KEY_GAP) * 0.7;
+const STRIP_DEPTH = KEY_LENGTH * 0.1;
+const STRIP_Z = KEY_LENGTH / 2 - 0.4 - STRIP_DEPTH / 2;
+const DOT_RADIUS = 0.1;
 
 const WOOD = "#3e2723";
 const SKIN = "#f1c7a0";
 const SLEEVE = "#1e5bb8";
-const KEY_WHITE = "#fafafa";
-const KEY_BLACK = "#111111";
-const KEY_TARGET = "#ffd600";
 
 // Finger lengths from the thumb to the pinky.
 const FINGER_LENGTHS = [1.7, 2.2, 2.4, 2.2, 1.8] as const;
@@ -92,25 +95,30 @@ function box(
   return mesh;
 }
 
+// Note colours use an unlit material: the light must not change them.
+function flat(colour: string): MeshBasicMaterial {
+  return new MeshBasicMaterial({ color: colour });
+}
+
 function sticker(pitch: number): Group {
   const group = new Group();
-  const disc = new Mesh(
-    new CircleGeometry(STICKER_RADIUS, 24),
-    material(colourOf(pitch)),
+  const strip = new Mesh(
+    new PlaneGeometry(STRIP_WIDTH, STRIP_DEPTH),
+    flat(colourOf(pitch)),
   );
-  group.add(disc);
+  group.add(strip);
   if (isMiddleC(pitch)) {
-    const dot = new Mesh(new CircleGeometry(0.1, 16), material("#ffffff"));
+    const dot = new Mesh(new CircleGeometry(DOT_RADIUS, 16), flat("#ffffff"));
     dot.position.z = 0.01;
     group.add(dot);
   }
   group.rotation.x = -Math.PI / 2;
-  group.position.set(0, KEY_HEIGHT / 2 + 0.01, STICKER_Z);
+  group.position.set(0, KEY_HEIGHT / 2 + 0.01, STRIP_Z);
   return group;
 }
 
 function whiteKey(pitch: number): Mesh {
-  const key = box([1 - KEY_GAP, KEY_HEIGHT, KEY_LENGTH], KEY_WHITE, [
+  const key = box([1 - KEY_GAP, KEY_HEIGHT, KEY_LENGTH], KEY_COLOURS.white, [
     keyX(pitch) ?? 0,
     homeY(pitch),
     0,
@@ -120,7 +128,7 @@ function whiteKey(pitch: number): Mesh {
 }
 
 function blackKey(pitch: number): Mesh {
-  return box([BLACK_WIDTH, BLACK_HEIGHT, BLACK_LENGTH], KEY_BLACK, [
+  return box([BLACK_WIDTH, BLACK_HEIGHT, BLACK_LENGTH], KEY_COLOURS.black, [
     keyX(pitch) ?? 0,
     homeY(pitch),
     -(KEY_LENGTH - BLACK_LENGTH) / 2,
@@ -192,14 +200,21 @@ function lights(): [AmbientLight, DirectionalLight] {
 const FOV = 16;
 const MIN_DISTANCE = 12;
 const KEYBOARD_HALF_WIDTH = 10.5;
+// Half of the height of the part that must stay in view: from the badges to
+// the colour strips at the front of the keys. A wide, low window would
+// otherwise cut the strips off.
+const VIEW_HALF_HEIGHT = 3.4;
 
 export function cameraDistance(aspect: number): number {
   const halfHeight = Math.tan((FOV / 2) * (Math.PI / 180));
-  return Math.max(MIN_DISTANCE, KEYBOARD_HALF_WIDTH / (halfHeight * aspect));
+  const byWidth = KEYBOARD_HALF_WIDTH / (halfHeight * aspect);
+  const byHeight = VIEW_HALF_HEIGHT / halfHeight;
+  return Math.max(MIN_DISTANCE, byWidth, byHeight);
 }
 
 // The camera is behind the player, above the keys, and looks down at them.
 const LOOK_AT_X = WHITE_PITCHES.length / 2;
+const LOOK_AT_Z = -0.3;
 const DIRECTION = [0, 0.64, 0.77] as const;
 
 function placeCamera(camera: PerspectiveCamera, aspect: number): void {
@@ -210,7 +225,7 @@ function placeCamera(camera: PerspectiveCamera, aspect: number): void {
     DIRECTION[1] * distance,
     DIRECTION[2] * distance,
   );
-  camera.lookAt(LOOK_AT_X, 0.8, -0.9);
+  camera.lookAt(LOOK_AT_X, 0.8, LOOK_AT_Z);
   camera.updateProjectionMatrix();
 }
 
@@ -226,7 +241,7 @@ function homeY(pitch: number): number {
 
 function lightKey(key: Mesh, on: boolean): void {
   const target = key.material as MeshStandardMaterial;
-  target.emissive = new Color(on ? KEY_TARGET : "#000000");
+  target.emissive = new Color(on ? KEY_COLOURS.target : "#000000");
   target.emissiveIntensity = on ? 0.55 : 0;
 }
 
