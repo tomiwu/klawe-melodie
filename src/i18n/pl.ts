@@ -41,6 +41,9 @@ export const pl = {
     label: "Ułożenie prawej ręki na klawiaturze",
     fingerLabel: (finger: number) => `Palec ${String(finger)}`,
   },
+  play3d: {
+    label: "Klawiatura 3D z torami",
+  },
   noSongs: {
     message:
       "Nie udało się wczytać piosenek. Poproś rodzica o sprawdzenie plików z piosenkami.",

@@ -16,17 +16,11 @@
       #stage[hidden] {
         display: none;
       }
-      /* The 3D view of the right hand (issue 34). It is a band on top of the
-         play screen. The blocks and the target row keep the full width, so they
-         stay above the keys of the on-screen keyboard. */
       #hand {
         position: fixed;
-        top: 0;
-        left: 0;
-        right: 0;
-        height: 42%;
+        inset: 0;
         z-index: 0;
-        background: #121212;
+        background: #0b0b10;
       }
       #hand[hidden] {
         display: none;
@@ -35,10 +29,15 @@
         display: block;
         width: 100%;
         height: 100%;
+        touch-action: none;
+        user-select: none;
       }
-      body.hand-on #stage {
-        top: 42%;
-        height: 58%;
+      body.hand-on #app {
+        pointer-events: none;
+        color: #eceff1;
+      }
+      body.hand-on #app button {
+        pointer-events: auto;
       }
       /* Child-friendly home screen: touch targets of at least 64 px. */
       #app {
@@ -116,9 +115,6 @@
          at the bottom of the canvas then touches the top of the keyboard. */
       body:has(#keyboard:not([hidden])) #stage {
         height: calc(100% - 120px);
-      }
-      body.hand-on:has(#keyboard:not([hidden])) #stage {
-        height: calc(58% - 120px);
       }
       #keyboard .key {
         position: absolute;

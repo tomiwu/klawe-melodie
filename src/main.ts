@@ -9,7 +9,6 @@ import {
   type Synth,
 } from "./audio/synth";
 import type { HandCue } from "./hand/guide";
-import type { HandView } from "./hand/view";
 import { DEMO_NOTES, DEMO_SPEED } from "./demo";
 import type { MidiAccessLike } from "./midi/types";
 import {
@@ -24,6 +23,8 @@ import {
   type CanvasLike,
   type GameScene,
 } from "./render/blocks";
+import { createPointerKeys, toNdc } from "./play3d/pointer";
+import { createStage, type StageView } from "./play3d/stage";
 import { createLoop, type Loop, type Surface } from "./render/loop";
 import { createComputerKeys } from "./ui/computer-keys";
 import {
@@ -157,43 +158,40 @@ function buildGameStage(
 interface HandStage {
   show: (on: boolean) => void;
   setCue: (cue: HandCue | null) => void;
+  mark: KeyboardView["mark"];
 }
 
-function badgeCanvas(finger: number): HTMLCanvasElement {
-  const size = 128;
-  const canvas = document.createElement("canvas");
-  canvas.width = size;
-  canvas.height = size;
-  const context = canvas.getContext("2d");
-  if (context === null) return canvas;
-  context.fillStyle = "#ffffff";
-  context.beginPath();
-  context.arc(size / 2, size / 2, size / 2 - 4, 0, Math.PI * 2);
-  context.fill();
-  context.lineWidth = 6;
-  context.strokeStyle = "#212121";
-  context.stroke();
-  context.fillStyle = "#212121";
-  context.font = `bold ${String(size * 0.62)}px sans-serif`;
-  context.textAlign = "center";
-  context.textBaseline = "middle";
-  context.fillText(String(finger), size / 2, size / 2 + 4);
-  return canvas;
-}
-
-async function loadHandView(container: HTMLElement): Promise<HandView | null> {
+async function loadPlayView(
+  container: HTMLElement,
+  input: KeyboardInput,
+  onLost: () => void,
+): Promise<StageView | null> {
   try {
     const three = await import("three");
-    const { createHandScene } = await import("./hand/scene");
-    const { createHandView } = await import("./hand/view");
+    const { RoomEnvironment } =
+      await import("three/examples/jsm/environments/RoomEnvironment.js");
+    const { createPlayScene } = await import("./play3d/scene");
+    const { cappedPixelRatio, createPlayView } = await import("./play3d/view");
     const renderer = new three.WebGLRenderer({ antialias: true });
-    renderer.setPixelRatio(window.devicePixelRatio);
-    renderer.domElement.setAttribute("aria-label", pl.hand.label);
-    container.replaceChildren(renderer.domElement);
-    const scene = createHandScene(
-      (finger) => new three.CanvasTexture(badgeCanvas(finger)),
-    );
-    return createHandView({
+    renderer.setPixelRatio(cappedPixelRatio(window.devicePixelRatio));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = three.PCFShadowMap;
+    const scene = createPlayScene();
+    const environment = new three.PMREMGenerator(renderer);
+    scene.scene.environment = environment.fromScene(
+      new RoomEnvironment(),
+      0.04,
+    ).texture;
+    scene.scene.environmentIntensity = 0.5;
+    environment.dispose();
+    const canvas = renderer.domElement;
+    canvas.setAttribute("aria-label", pl.play3d.label);
+    canvas.addEventListener("webglcontextlost", (event) => {
+      event.preventDefault();
+      onLost();
+    });
+    container.replaceChildren(canvas);
+    const view = createPlayView({
       scene,
       renderer,
       surface: {
@@ -201,7 +199,7 @@ async function loadHandView(container: HTMLElement): Promise<HandView | null> {
           width: container.clientWidth,
           height: container.clientHeight,
         }),
-        pixelRatio: () => window.devicePixelRatio,
+        pixelRatio: () => cappedPixelRatio(window.devicePixelRatio),
         resize: () => {
           renderer.setSize(
             container.clientWidth,
@@ -216,48 +214,55 @@ async function loadHandView(container: HTMLElement): Promise<HandView | null> {
         cancelAnimationFrame(id);
       },
     });
+    const pointer = createPointerKeys({ pick: view.pick, input });
+    const locate = (event: PointerEvent): { x: number; y: number } =>
+      toNdc(
+        { x: event.clientX, y: event.clientY },
+        canvas.getBoundingClientRect(),
+      );
+    canvas.addEventListener("pointerdown", (event) => {
+      canvas.setPointerCapture(event.pointerId);
+      const at = locate(event);
+      pointer.down(event.pointerId, at.x, at.y);
+    });
+    for (const type of ["pointerup", "pointercancel"]) {
+      canvas.addEventListener(type, (event) => {
+        pointer.up((event as PointerEvent).pointerId);
+      });
+    }
+    return {
+      mark: view.mark,
+      start: view.start,
+      stop: () => {
+        view.stop();
+        pointer.releaseAll();
+      },
+    };
   } catch (error) {
-    console.error("Hand view off. WebGL is not available.", error);
+    console.error("3D play view off. WebGL is not available.", error);
     return null;
   }
 }
 
 function buildHandStage(
   container: HTMLElement,
+  input: KeyboardInput,
   onVisible: (visible: boolean) => void,
 ): HandStage {
-  let wanted = false;
-  let running = false;
-  let cue: HandCue | null = null;
-  let view: HandView | null = null;
-  let loading = false;
-  const update = (): void => {
-    const visible = wanted && view !== null;
-    container.hidden = !visible;
-    document.body.classList.toggle("hand-on", visible);
-    onVisible(visible);
-    if (visible === running) return;
-    running = visible;
-    if (visible) view?.start();
-    else view?.stop();
-  };
-  return {
-    show: (on) => {
-      wanted = on;
-      if (on && view === null && !loading) {
-        loading = true;
-        void loadHandView(container).then((loaded) => {
-          view = loaded;
-          container.dataset["state"] = loaded ? "ready" : "unavailable";
-          view?.setCue(cue);
-          update();
-        });
-      }
-      update();
+  const stage = createStage({
+    load: (onLost) => loadPlayView(container, input, onLost),
+    render: (visible, state) => {
+      container.hidden = !visible;
+      if (state === null) delete container.dataset["state"];
+      else container.dataset["state"] = state;
+      document.body.classList.toggle("hand-on", visible);
+      onVisible(visible);
     },
+  });
+  return {
+    show: stage.show,
+    mark: stage.mark,
     setCue: (next) => {
-      cue = next;
-      view?.setCue(next);
       container.dataset["finger"] = String(next?.finger ?? "");
       container.dataset["position"] = String(next?.position ?? "");
       container.dataset["pitch"] = String(next?.pitch ?? "");
@@ -558,16 +563,24 @@ function start(
   const bus = createBus();
   logNotes(bus);
   const input = createKeyboardInput(bus.emit);
-  const link = connectKeyboard(bus, buildKeyboard(keyboard, input));
+  const keyboardView = buildKeyboard(keyboard, input);
   const stage = buildGameStage(canvas, (nowMs) => app.frame(nowMs));
   let keyboardWanted = false;
   let handVisible = false;
+  let playing = false;
   const applyKeyboard = (): void => {
     keyboard.hidden = !keyboardShown(keyboardWanted, handVisible);
+    stage.show(playing && !handVisible);
   };
-  const handStage = buildHandStage(handBox, (visible) => {
+  const handStage = buildHandStage(handBox, input, (visible) => {
     handVisible = visible;
     applyKeyboard();
+  });
+  const link = connectKeyboard(bus, {
+    mark: (pitch, mark, on) => {
+      keyboardView.mark(pitch, mark, on);
+      handStage.mark(pitch, mark, on);
+    },
   });
   wireComputerKeys(bus);
   window.addEventListener("blur", input.releaseAll);
@@ -593,7 +606,7 @@ function start(
       root.dataset["noteIndex"] = String(index);
     },
     render: (view) => {
-      stage.show(view.screen === "play");
+      playing = view.screen === "play";
       handStage.show(view.handView);
       keyboardWanted = view.keyboardVisible;
       applyKeyboard();
