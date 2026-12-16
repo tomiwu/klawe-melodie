@@ -119,9 +119,7 @@ for (const saved of [true, false]) {
     await page.getByRole("button", { name: "Graj" }).click();
     await expect(page.locator(HAND)).toHaveAttribute("data-state", "ready");
     await expect(page.locator("#keyboard")).toBeHidden();
-    const box = await page.locator("#stage").boundingBox();
-    const height = page.viewportSize()?.height ?? 0;
-    expect((box?.y ?? 0) + (box?.height ?? 0)).toBeCloseTo(height, 0);
+    await expect(page.locator("#stage")).toBeHidden();
     await replay(page, "wrong-notes", 0.2);
     await expect(page.locator("#app")).toHaveAttribute("data-midi-in", "10");
     await page.getByRole("button", { name: "Wróć" }).click();
@@ -184,7 +182,7 @@ test("3D keys show the strip colours of the on-screen keys", async ({
 }, testInfo) => {
   await openCichaNoc(page, true);
   await expect(page.locator(HAND)).toHaveAttribute("data-state", "ready");
-  const png = await page.locator(`${HAND} canvas`).screenshot();
+  const png = await page.screenshot();
   await testInfo.attach("hand-view.png", {
     body: png,
     contentType: "image/png",
