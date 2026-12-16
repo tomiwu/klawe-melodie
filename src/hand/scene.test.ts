@@ -94,7 +94,6 @@ describe("keyboard of the hand scene", () => {
     const strip = stripOf(key);
     strip?.geometry.computeBoundingBox();
     const box = strip?.geometry.boundingBox;
-    // The group lies flat: its local y is the length of the key.
     expect(group.position.z).toBeGreaterThan(1);
     expect(group.position.z).toBeLessThan(3);
     const width = (box?.max.x ?? 0) - (box?.min.x ?? 0);
@@ -246,7 +245,6 @@ describe("camera of the hand scene", () => {
   });
 
   it("keeps the strips at the front of the keys in view in a wide window", () => {
-    // A wide window gives the same distance: the height limits it.
     expect(cameraDistance(10)).toBe(cameraDistance(4));
     expect(cameraDistance(10)).toBeGreaterThan(12);
   });

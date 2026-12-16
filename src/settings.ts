@@ -1,9 +1,6 @@
-// Settings in localStorage (PRD D15). These are settings, not progress.
-
 export const OUT_CHANNEL_KEY = "klawe-melodie.midi.outChannel";
 export const DEFAULT_OUT_CHANNEL = 1;
 
-// The part of `Storage` that the app uses. Tests give a fake.
 export interface StorageLike {
   getItem: (key: string) => string | null;
   setItem: (key: string, value: string) => void;
@@ -23,7 +20,6 @@ export function saveOutChannel(storage: StorageLike, channel: number): void {
   if (isChannel(channel)) storage.setItem(OUT_CHANNEL_KEY, String(channel));
 }
 
-// On-screen keyboard (PRD D22). No stored value means "no choice yet".
 export const SHOW_KEYBOARD_KEY = "klawe-melodie.ui.showKeyboard";
 
 export function loadShowKeyboard(storage: StorageLike): boolean | null {
@@ -36,7 +32,6 @@ export function saveShowKeyboard(storage: StorageLike, show: boolean): void {
   storage.setItem(SHOW_KEYBOARD_KEY, String(show));
 }
 
-// Without a choice: shown when no MIDI input is connected, else hidden.
 export function isKeyboardVisible(
   choice: boolean | null,
   inputConnected: boolean,
@@ -44,7 +39,6 @@ export function isKeyboardVisible(
   return choice ?? !inputConnected;
 }
 
-// Game options (PRD D6, D11, D12). One JSON object under one key.
 export const OPTIONS_KEY = "klawe-melodie.options";
 
 export const MODES = ["listen", "findColour", "waitForMe"] as const;
@@ -54,19 +48,14 @@ export const SPEED_MIN = 25;
 export const SPEED_MAX = 100;
 export const SPEED_STEP = 5;
 
-// The sounds of the setting "Brzmienie" (PRD D17), as Program Change
-// numbers: fortepian, czelesta, pozytywka, flet.
 export const PROGRAMS = [0, 8, 10, 73] as const;
 export type Program = (typeof PROGRAMS)[number];
 
 export interface Options {
   mode: Mode;
-  // Percent of the song tempo.
   speed: number;
   hints: boolean;
-  // Program Change that "Posłuchaj" sends before the song.
   program: Program;
-  // The 3D view of the right hand on the keyboard (issue 34).
   handView: boolean;
 }
 
@@ -78,7 +67,6 @@ export const DEFAULT_OPTIONS: Options = {
   handView: false,
 };
 
-// Round to the step and keep in range. Not a number: the default speed.
 export function normaliseSpeed(value: unknown): number {
   if (typeof value !== "number" || !Number.isFinite(value)) {
     return DEFAULT_OPTIONS.speed;

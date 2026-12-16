@@ -33,6 +33,7 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - run: npm run lint
+      - run: npm run lint:comments
   typecheck:
     runs-on: ubuntu-latest
     steps:

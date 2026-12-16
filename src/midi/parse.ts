@@ -1,10 +1,7 @@
-// Parse one raw MIDI message (ADR 0002 point 2). Pure code.
+type MidiKind = "noteOn" | "noteOff" | "other";
 
-export type MidiKind = "noteOn" | "noteOff" | "other";
-
-export interface ParsedMidi {
+interface ParsedMidi {
   kind: MidiKind;
-  // 1 to 16. 0 for system messages and empty messages.
   channel: number;
   note: number;
   velocity: number;

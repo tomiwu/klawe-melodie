@@ -1,29 +1,20 @@
 import { expect, test, type Page } from "@playwright/test";
 import { installFakeMidi, loadFixture } from "./replay";
 
-// Issue 30: the bottom edge of a block is on the visible hit line when its
-// note sounds (Posłuchaj) or when it waits (Poczekaj na mnie). The test reads
-// the canvas pixels. A block moves at most this many pixels in one frame:
-// 680 px / 4 s at 100 % speed and 16 ms per frame is 2.7 px.
 const FRAME_TOLERANCE_PX = 4;
 
 const SWITCH = { name: "Pokaż klawiaturę na ekranie" };
 
-// Sticker colours of the first note: C5 of "Wśród nocnej ciszy" and G4 of
-// "Cicha noc". The lane index is the count of white keys from middle C.
 const C5 = { colour: [0xe5, 0x39, 0x35], lane: 7 };
 const G4 = { colour: [0x29, 0xb6, 0xf6], lane: 4 };
 const WHITE_LANES = 15;
 
 interface Edges {
-  // First row of the hit line (white), or -1.
   lineTop: number;
-  // One row below the lowest pixel of the block colour, or -1.
   blockBottom: number;
   canvasHeight: number;
 }
 
-// Read one pixel column of the lane, left part (away from label and dot).
 async function readEdges(
   page: Page,
   note: { colour: number[]; lane: number },
@@ -44,7 +35,6 @@ async function readEdges(
       let blockBottom = -1;
       for (let y = 0; y < canvas.height; y += 1) {
         if (lineTop < 0 && near(y, [255, 255, 255])) lineTop = y;
-        // The pad below the line has the same colour: look above the line.
         if (lineTop < 0 && near(y, colour)) blockBottom = y + 1;
       }
       return { lineTop, blockBottom, canvasHeight: canvas.height };
@@ -77,12 +67,10 @@ function expectOnHitLine(edges: Edges): void {
   expect(Math.abs(edges.lineTop - edges.blockBottom)).toBeLessThanOrEqual(
     FRAME_TOLERANCE_PX,
   );
-  // The hit line and the whole target row are inside the canvas.
   expect(edges.lineTop).toBeLessThan(edges.canvasHeight);
   expect(edges.canvasHeight - edges.lineTop).toBeGreaterThan(40);
 }
 
-// The wall time of the first Note On that the app sent, from its stamp.
 async function firstNoteOnStamp(page: Page): Promise<number | null> {
   const stamps = await page.evaluate(() =>
     window.__midiOut.map((data, index) => ({
@@ -93,7 +81,6 @@ async function firstNoteOnStamp(page: Page): Promise<number | null> {
   return stamps.find((item) => item.on)?.stamp ?? null;
 }
 
-// Run the fake clock in steps of 50 ms until the app has sent a Note On.
 async function runUntilFirstNoteOn(page: Page): Promise<number> {
   for (let step = 0; step < 100; step += 1) {
     await page.clock.runFor(50);
@@ -111,7 +98,6 @@ for (const keyboard of [false, true]) {
   }) => {
     await openHome(page, keyboard);
     await play(page, "Wśród nocnej ciszy", "Posłuchaj");
-    // The first Note On is sent 100 ms before it sounds.
     const stamp = await runUntilFirstNoteOn(page);
     const now = await page.evaluate(() => performance.now());
     expect(stamp).toBeGreaterThanOrEqual(now);
@@ -152,7 +138,6 @@ test("Poczekaj na mnie: a wrong key flashes the pad of the key red", async ({
   await openHome(page, false);
   await play(page, "Cicha noc", "Poczekaj na mnie");
   await page.clock.runFor(6000);
-  // The first key of the recording is C# (61): wrong, the song waits for G.
   const recording = loadFixture("wrong-notes");
   await page.evaluate((data) => {
     void window.__midiReplay(data, 0.2);
@@ -162,7 +147,6 @@ test("Poczekaj na mnie: a wrong key flashes the pad of the key red", async ({
     const canvas = document.querySelector<HTMLCanvasElement>("#stage");
     const context = canvas?.getContext("2d");
     if (!canvas || !context) throw new Error("no canvas");
-    // The pad of C# is on the lane border, just under the hit line.
     const x = Math.round(canvas.width / 15);
     const y = Math.round(canvas.height * 0.85) + 20;
     return Array.from(context.getImageData(x, y, 1, 1).data);

@@ -28,7 +28,6 @@ test("the probe finds channel 3 and saves it", async ({ page }) => {
   await installFakeMidi(page, "GO:KEYS");
   await page.goto("./");
   await page.getByRole("button", { name: "Sprawdź kanał" }).click();
-  // Wait for channel 3, then click while it plays.
   await page.waitForFunction(
     (status) => window.__midiOut.some((m) => m[0] === status && m[2] !== 0),
     NOTE_ON_CHANNEL_3,
@@ -41,7 +40,6 @@ test("the probe finds channel 3 and saves it", async ({ page }) => {
       .filter((status) => status >= 0x90 && status < 0xa0),
   );
   expect(noteOns.slice(0, 3)).toEqual([0x90, 0x91, 0x92]);
-  // One probe note, then the three confirmation notes.
   expect(noteOns.filter((status) => status === NOTE_ON_CHANNEL_3)).toHaveLength(
     4,
   );

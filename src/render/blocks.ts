@@ -1,6 +1,3 @@
-// Canvas 2D drawing of lanes, blocks and the hit line (PRD 4.2, D9, D10).
-// It uses `CanvasLike`, a subset of CanvasRenderingContext2D, so tests can
-// record the draw calls with a fake.
 import {
   colourOf,
   isBlackKey,
@@ -66,8 +63,6 @@ const BLACK_LANE_SHADE = "#0A0A0A";
 const SEPARATOR = "#2A2A2A";
 const OUTLINE = "white";
 const OUTLINE_WIDTH = 1;
-// Gap between a block and the edges of its lane, and the text size.
-// The large style is for "Znajdź kolor" (PRD 4.3): the 4-year-old sees more.
 interface BlockStyle {
   inset: number;
   radius: number;
@@ -82,7 +77,6 @@ function styleOf(large: boolean): BlockStyle {
 }
 
 const DOT_RADIUS = 6;
-// The round badge with a finger number (issue 34), at the bottom of a block.
 const BADGE_RADIUS = 13;
 const BADGE_MARGIN = 3;
 const BADGE_SPACE = 2 * BADGE_RADIUS + 2 * BADGE_MARGIN;
@@ -120,7 +114,6 @@ function drawLabel(
   canvas.fillText(label, lane.x + lane.width / 2, rect.y + rect.height / 2);
 }
 
-// White dot of middle C, near the top edge of the block.
 function drawDot(canvas: CanvasLike, lane: Lane, rect: Rect): void {
   canvas.fillStyle = "white";
   canvas.beginPath();
@@ -134,7 +127,6 @@ function drawDot(canvas: CanvasLike, lane: Lane, rect: Rect): void {
   canvas.fill();
 }
 
-// White badge with the finger number. It needs a block of enough height.
 function drawBadge(
   canvas: CanvasLike,
   lane: Lane,
@@ -154,12 +146,10 @@ function drawBadge(
   canvas.fillText(String(finger), x, y);
 }
 
-// The block part for the label: the badge takes the bottom of a block.
 function labelRect(rect: Rect, badge: boolean): Rect {
   return badge ? { y: rect.y, height: rect.height - BADGE_SPACE } : rect;
 }
 
-// The marks on a block: the label, the dot of middle C and the finger badge.
 function drawMarks(
   canvas: CanvasLike,
   lane: Lane,
@@ -206,7 +196,6 @@ function drawBackground(canvas: CanvasLike, layout: Layout): void {
   }
 }
 
-// A block that moves sideways: its index in the note list and the offset.
 interface Sway {
   index: number;
   offset: number;
@@ -226,15 +215,12 @@ function drawNote(
   if (lane === undefined) return;
   const full = blockRect(layout, note, songSec);
   if (!isVisible(layout, full)) return;
-  // The played part of the block goes into its pad: draw only the part above.
   const rect = clipAtHitLine(layout, full);
   if (rect === null) return;
   const moved = { ...lane, x: lane.x + offset };
   drawBlock(canvas, moved, rect, note.pitch, hints, large, finger);
 }
 
-// The target row is drawn first. A block stops at the hit line, so it never
-// covers the line or the pads.
 export function drawScene(
   canvas: CanvasLike,
   layout: Layout,
@@ -257,14 +243,11 @@ export function drawScene(
 
 export interface Scene {
   notes: readonly FallingNote[];
-  // Wall clock time of song time zero, in ms.
   startMs: number;
-  // Percent of the song tempo.
   speed: number;
   hints: boolean;
 }
 
-// One loop frame: scale to the pixel ratio, then draw the scene for the time.
 export function drawFrame(
   canvas: CanvasLike,
   frame: Frame,
@@ -277,34 +260,23 @@ export function drawFrame(
   drawScene(canvas, layout, scene.notes, songSec, scene.hints);
 }
 
-// A shake of one block after a wrong key (PRD D13).
 export interface Shake {
-  // Index of the block in the note list.
   index: number;
-  // Wall clock time of the wrong key, in ms.
   startMs: number;
 }
 
-// The finger number on the block of the current note (issue 34).
 export interface BlockFinger {
-  // Index of the block in the note list.
   index: number;
-  // 1 is the thumb, 5 is the pinky.
   number: number;
 }
 
-// A scene whose song time the game decides.
 export interface GameScene {
   notes: readonly FallingNote[];
-  // Song time in seconds at speed 100 %.
   songSec: number;
   hints: boolean;
-  // Larger blocks (the mode "Znajdź kolor").
   large: boolean;
   shake: Shake | null;
-  // Feedback of the target pads.
   pads: PadFeedback;
-  // The finger of the current note. Absent or null: no badge.
   finger?: BlockFinger | null;
 }
 

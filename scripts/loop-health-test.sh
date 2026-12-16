@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
-# Self-test of scripts/loop-health.sh with fake state files. Run: bash scripts/loop-health-test.sh
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 NAME=klawe-melodie
 sleep 300 & SP=$!; trap 'kill $SP 2>/dev/null; rm -rf "$T"' EXIT
 now=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)
-expect() { # name expected_exit expected_state
+expect() {
   out=$(STATE_DIR="$T" bash "$HERE/loop-health.sh"); code=$?
   if [ "$code" = "$2" ] && echo "$out" | grep -q "\"state\": \"$3\""; then echo "ok   $1"; else echo "FAIL $1: exit=$code $out"; FAILED=1; fi
 }

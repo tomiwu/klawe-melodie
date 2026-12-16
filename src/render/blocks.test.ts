@@ -5,10 +5,8 @@ import { createLayout, type FallingNote } from "./layout";
 import type { Frame } from "./loop";
 import { NO_FEEDBACK, type PadFeedback } from "./pads";
 
-// Width 1500, height 800: white lane 100 px, hit line at y 680.
 const layout = createLayout(1500, 800);
 
-// A block 150 px high that ends on the hit line.
 const rect = { y: 530, height: 150 };
 
 function lane(pitch: number) {
@@ -172,7 +170,6 @@ describe("drawScene", () => {
   it("draws visible blocks only and skips notes outside the lanes", () => {
     const canvas = createFakeCanvas();
     drawScene(canvas, layout, notes, 2, false);
-    // C at 2 s and E at 3 s are visible. D at 60 s is far above. 40 has no lane.
     expect(canvas.of("roundRect")).toHaveLength(2);
   });
 
@@ -185,7 +182,6 @@ describe("drawScene", () => {
 
   it("does not draw the played part of a block below the hit line", () => {
     const canvas = createFakeCanvas();
-    // The C block (2 s to 3 s) is half way through the hit line.
     drawScene(canvas, layout, [notes[0] as FallingNote], 2.5, false);
     const [block] = canvas.of("roundRect");
     expect(Number(block?.args[1]) + Number(block?.args[3])).toBe(680);
@@ -234,7 +230,6 @@ describe("drawFrame", () => {
       op: "setTransform",
       args: [2, 0, 0, 2, 0, 0],
     });
-    // Song time is 1 s: the C block has its bottom on the hit line.
     const [block] = canvas.of("roundRect");
     expect(Number(block?.args[1]) + Number(block?.args[3])).toBe(680);
   });
@@ -248,7 +243,6 @@ describe("drawFrame", () => {
     };
     const notes: FallingNote[] = [{ pitch: 60, startSec: 1, durationSec: 1 }];
     drawFrame(canvas, frame, { notes, startMs: 1000, speed: 50, hints: false });
-    // 2 s wall time at 50 % is 1 s song time.
     const [block] = canvas.of("roundRect");
     expect(Number(block?.args[1]) + Number(block?.args[3])).toBe(680);
   });
@@ -313,7 +307,6 @@ describe("drawGame", () => {
       pads: NO_FEEDBACK,
     });
     const shaken = createFakeCanvas();
-    // 20 ms into the shake the offset is not zero.
     const shake = { index: 0, startMs: 4980 };
     drawGame(shaken, frame, {
       notes,

@@ -41,7 +41,6 @@ test("option on: the 3D hand view shows finger 5 on G4 and follows the song", as
   await expect(page.locator(HAND)).toHaveAttribute("data-state", "ready");
   await expect(page.locator(HAND)).toBeVisible();
   await expect(page.locator(`${HAND} canvas`)).toBeVisible();
-  // Cicha noc starts with G4 (finger 5 in P1), then A4 (move to P2, finger 2).
   await expect(page.locator(HAND)).toHaveAttribute("data-finger", "5");
   await expect(page.locator(HAND)).toHaveAttribute("data-position", "0");
   await page.evaluate(() =>
@@ -62,7 +61,6 @@ test("option on: a wrong key keeps the expected finger and key", async ({
   await replay(page, "wrong-notes", 0.2);
   await expect(page.locator("#app")).toHaveAttribute("data-midi-in", "10");
   await expect(page.locator(HAND)).toHaveAttribute("data-finger", "5");
-  // The bottom keyboard is hidden: the target key is in the hand view data.
   await expect(page.locator(HAND)).toHaveAttribute("data-pitch", "67");
 });
 
@@ -79,7 +77,6 @@ test("no WebGL: the hand view stays hidden and the app works", async ({
   page,
 }) => {
   await page.addInitScript(() => {
-    // The original is called with the canvas as `this` below.
     // eslint-disable-next-line @typescript-eslint/unbound-method
     const original = HTMLCanvasElement.prototype.getContext;
     HTMLCanvasElement.prototype.getContext = function (
@@ -122,14 +119,11 @@ for (const saved of [true, false]) {
     await page.getByRole("button", { name: "Graj" }).click();
     await expect(page.locator(HAND)).toHaveAttribute("data-state", "ready");
     await expect(page.locator("#keyboard")).toBeHidden();
-    // The target row stays at the bottom edge of the canvas.
     const box = await page.locator("#stage").boundingBox();
     const height = page.viewportSize()?.height ?? 0;
     expect((box?.y ?? 0) + (box?.height ?? 0)).toBeCloseTo(height, 0);
-    // MIDI input keeps working with no bottom keyboard.
     await replay(page, "wrong-notes", 0.2);
     await expect(page.locator("#app")).toHaveAttribute("data-midi-in", "10");
-    // The saved choice is not changed: back on the home screen it applies.
     await page.getByRole("button", { name: "Wróć" }).click();
     await expect(page.locator("#keyboard")).toBeVisible({ visible: saved });
   });
@@ -173,7 +167,6 @@ test("no WebGL: the bottom keyboard stays as chosen", async ({ page }) => {
   await expect(page.locator("#keyboard")).toBeVisible();
 });
 
-// The strip colours of the white keys (the same function as the on-screen keys).
 const STRIP_COLOURS = [
   "#E53935",
   "#FB8C00",
@@ -196,7 +189,6 @@ test("3D keys show the strip colours of the on-screen keys", async ({
     body: png,
     contentType: "image/png",
   });
-  // Count the pixels near each strip colour in the screenshot.
   const counts = await page.evaluate(
     async ({ data, colours, tolerance }) => {
       const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));

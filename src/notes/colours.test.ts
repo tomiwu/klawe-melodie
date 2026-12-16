@@ -11,7 +11,6 @@ import {
   textColourOf,
 } from "./colours";
 
-// One row per pitch class, from C (0) to H (11).
 const PITCH_CLASSES = [
   { pc: 0, name: "C", solfege: "do", colour: "#E53935", text: "white" },
   { pc: 1, name: "C#", solfege: null, colour: "#37474F", text: "white" },
@@ -28,7 +27,6 @@ const PITCH_CLASSES = [
 ];
 
 describe("note colours", () => {
-  // Middle C (60) is octave 4. 72 is C5. 36 is C2.
   for (const octaveStart of [60, 72, 36]) {
     for (const row of PITCH_CLASSES) {
       const midi = octaveStart + row.pc;

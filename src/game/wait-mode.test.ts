@@ -15,7 +15,6 @@ import {
 
 const cichaNoc = songById("cicha-noc");
 
-// 120 bpm: one beat is 500 ms at 100 % speed.
 const song: Song = {
   id: "test",
   title: "Test",
@@ -27,7 +26,6 @@ const song: Song = {
   ],
 };
 
-// Run the clock long enough for the next note to reach the hit line.
 function toHitLine(state: ReturnType<typeof startWait>) {
   return advance(state, 60_000, 100);
 }

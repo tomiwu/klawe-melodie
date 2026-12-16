@@ -1,6 +1,3 @@
-// Rules of the mode "Posłuchaj" (PRD 4.3, D17, D18). Pure code.
-// The app plays the song on the MIDI output. This module builds the list of
-// timed MIDI messages. The session sends them a little ahead of time.
 import {
   allNotesOffBytes,
   noteOffBytes,
@@ -11,8 +8,6 @@ import type { Song, SongNote } from "../songs/types";
 import { beatsToMs, msToBeats } from "./timeline";
 import { LEAD_IN_BEATS } from "./wait-mode";
 
-// The session sends the messages that are due in this window ahead of now.
-// The Web MIDI timestamp argument puts each one at its exact time.
 export const LOOKAHEAD_MS = 100;
 
 const STATUS_MASK = 0xf0;
@@ -21,26 +16,20 @@ const NOTE_ON = 0x90;
 const PROGRAM_CHANGE = 0xc0;
 
 export interface ListenOptions {
-  // Percent of the song tempo.
   speed: number;
-  // MIDI output channel, 1 to 16.
   channel: number;
-  // Program Change number (the sound of the Roland).
   program: number;
 }
 
 export interface TimedMessage {
-  // Song time in ms at the speed, from the start of the lead-in.
   atMs: number;
   data: readonly number[];
 }
 
-// The song time starts this many beats before the first note.
-export function startBeat(song: Song): number {
+function startBeat(song: Song): number {
   return (song.notes[0]?.start ?? 0) - LEAD_IN_BEATS;
 }
 
-// Song position in beats (from the song start) after `songMs` of song time.
 export function songBeatAt(
   song: Song,
   speedPercent: number,
@@ -57,8 +46,6 @@ export function startsNote(message: TimedMessage): boolean {
   return statusOf(message) === NOTE_ON;
 }
 
-// At the same time: Program Change, then Note Off, then Note On. A note that
-// ends where the next one starts must not cut the next one.
 const ORDER: Readonly<Record<number, number>> = {
   [PROGRAM_CHANGE]: 0,
   [NOTE_OFF]: 1,
@@ -90,8 +77,6 @@ function noteMessages(
   ];
 }
 
-// Every message of the song in time order: Program Change first, then
-// Note On at the start of each block at the hit line and Note Off at its end.
 export function buildSchedule(
   song: Song,
   options: ListenOptions,
@@ -108,13 +93,11 @@ export function endMs(schedule: readonly TimedMessage[]): number {
   return schedule.at(-1)?.atMs ?? 0;
 }
 
-export interface Due {
+interface Due {
   due: TimedMessage[];
-  // Index of the first message that is not taken yet.
   cursor: number;
 }
 
-// The messages from `cursor` on with a time before `untilMs`.
 export function takeDue(
   schedule: readonly TimedMessage[],
   cursor: number,
@@ -126,7 +109,6 @@ export function takeDue(
   return { due: rest.slice(0, taken), cursor: cursor + taken };
 }
 
-// The notes that were started and not ended by the first `cursor` messages.
 export function soundingNotes(
   schedule: readonly TimedMessage[],
   cursor: number,
@@ -140,7 +122,6 @@ export function soundingNotes(
   return [...sounding];
 }
 
-// On stop (D18): Note Off for every note that the app started, then CC 123.
 export function stopMessages(
   schedule: readonly TimedMessage[],
   cursor: number,

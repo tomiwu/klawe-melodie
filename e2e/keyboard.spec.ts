@@ -2,7 +2,6 @@ import { expect, test, type Page } from "@playwright/test";
 import { installFakeMidi, removeWebMidi } from "./fake-midi";
 import { replay } from "./replay";
 
-// Test hook: the notes that the input bus carried.
 declare global {
   interface Window {
     __noteEvents: { type: string; note: number; velocity: number }[];

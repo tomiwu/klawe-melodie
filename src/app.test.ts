@@ -733,7 +733,6 @@ describe("app mode Poczekaj na mnie", () => {
 
   it("shows every key of the target colour in Znajdź kolor", async () => {
     const { targets } = await playing({ mode: "findColour" });
-    // Cicha noc starts with sol (67).
     expect(targets.at(-1)).toEqual([67, 79]);
   });
 
@@ -807,7 +806,6 @@ describe("app mode Poczekaj na mnie", () => {
 
   it("rejects the right colour in another octave", async () => {
     const { app, input, indexes } = await playing();
-    // Cicha noc starts with sol (67). 79 is sol one octave higher.
     input.emit([0x90, 79, 90]);
     expect(indexes.at(-1)).toBe(0);
     expect(app.frame(0)?.shake?.index).toBe(0);
@@ -872,7 +870,6 @@ describe("app mode Posłuchaj", () => {
     return { ...harness, output, input };
   }
 
-  // The messages of the song on the channel: On and Off of every note.
   const pairs = (channel: number) =>
     NOTES.flatMap((note) => [
       [0x90 + channel - 1, note.pitch, 90],
@@ -901,7 +898,6 @@ describe("app mode Posłuchaj", () => {
   it("shows the blocks in sync with the clock", async () => {
     const { app, advance } = await listening();
     advance(1000);
-    // Cicha noc: 80 bpm, 750 ms per beat. The first tick was at 50 ms.
     const first = NOTES[0]?.start ?? 0;
     expect(app.frame(1000)?.songSec).toBeCloseTo((first - 3) * 0.75 + 0.95);
   });
@@ -1016,7 +1012,6 @@ describe("app hand view (issue 34)", () => {
 
   it("starts on the first note and shows its finger on the block", async () => {
     const { hands, app } = await handPlaying({ handView: true });
-    // Cicha noc starts with G4. P1 and P2 hold it: the lowest is P1, finger 5.
     expect(hands.at(-1)).toMatchObject({ pitch: 67, position: 0, finger: 5 });
     expect(app.frame(0)?.finger).toEqual({ index: 0, number: 5 });
   });
@@ -1031,7 +1026,6 @@ describe("app hand view (issue 34)", () => {
       .filter((cue, at, all) => cue.index !== all[at - 1]?.index)
       .slice(0, 5)
       .map((cue) => [cue.pitch, cue.position, cue.finger]);
-    // G4 (P1, 5), A4 (move to P2, 2), G4 (stay in P2, 1), E4 (move to P1, 3).
     expect(steps).toEqual([
       [67, 0, 5],
       [69, 1, 2],

@@ -1,15 +1,11 @@
-// Channel probe state machine (ADR 0002 point 5). Pure code.
-// idle -> playing(n) -> heard(n) -> confirming -> saved | restart.
-// The caller passes the time in milliseconds. The module never reads a clock.
-
-export const FIRST_CHANNEL = 1;
-export const LAST_CHANNEL = 16;
-export const PROBE_NOTE_MS = 400;
-export const PROBE_PERIOD_MS = 1000;
-export const CONFIRM_GAP_MS = 400;
-export const CONFIRM_NOTE_MS = 300;
-export const CONFIRM_PERIOD_MS = 600;
-export const CONFIRM_COUNT = 3;
+const FIRST_CHANNEL = 1;
+const LAST_CHANNEL = 16;
+const PROBE_NOTE_MS = 400;
+const PROBE_PERIOD_MS = 1000;
+const CONFIRM_GAP_MS = 400;
+const CONFIRM_NOTE_MS = 300;
+const CONFIRM_PERIOD_MS = 600;
+const CONFIRM_COUNT = 3;
 
 export type ProbeState =
   | { kind: "idle" }
@@ -25,7 +21,6 @@ export type ProbeState =
   | { kind: "saved"; channel: number }
   | { kind: "restart" };
 
-// The caller turns an effect into a MIDI message for middle C.
 export interface ProbeEffect {
   type: "noteOn" | "noteOff";
   channel: number;
@@ -38,14 +33,12 @@ export interface ProbeStep {
 
 export const IDLE: ProbeState = { kind: "idle" };
 
-export interface Pulse {
+interface Pulse {
   started: number;
   sounding: boolean;
   done: boolean;
 }
 
-// A train of `count` notes. Each note starts at a multiple of `period` and
-// sounds for `noteMs`. `started` counts the notes that began so far.
 export function pulseAt(
   elapsed: number,
   period: number,
@@ -92,9 +85,7 @@ function openNew(
   return next.sounding ? [start] : [start, { type: "noteOff", channel }];
 }
 
-// Effects that turn the remembered pulse into the new one. When a late tick
-// skips a note end, the effects close that note, so no note hangs.
-export function pulseEffects(
+function pulseEffects(
   prev: PulseMemory,
   next: Pulse,
   channelOf: ChannelOf,
@@ -180,7 +171,6 @@ export function tick(state: ProbeState, now: number): ProbeStep {
   }
 }
 
-// The parent clicked "Słyszę!" while channel n played.
 export function hear(state: ProbeState, now: number): ProbeStep {
   if (state.kind !== "playing") return unchanged(state);
   return {
@@ -195,7 +185,6 @@ export function hear(state: ProbeState, now: number): ProbeStep {
   };
 }
 
-// The parent answered "Tak" (yes) or "Nie" (no) after the three notes.
 export function answer(state: ProbeState, yes: boolean): ProbeStep {
   if (state.kind !== "confirming") return unchanged(state);
   const next: ProbeState = yes

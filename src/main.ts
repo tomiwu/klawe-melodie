@@ -48,7 +48,6 @@ import type {
   View,
 } from "./ui/views";
 
-// Thin browser entry: build the DOM from the pure modules.
 const TICK_MS = 50;
 
 function makeSquare(midi: number): HTMLElement {
@@ -89,14 +88,9 @@ function canvasSurface(canvas: HTMLCanvasElement): Surface {
   };
 }
 
-// Temporary demo: the C major scale falls on the full-page canvas.
-// A click on the canvas ends the demo.
 function startDemo(canvas: HTMLCanvasElement, root: HTMLElement): void {
   const real = canvas.getContext("2d");
   if (real === null) return;
-  // The real context fits the small interface. Its style properties also
-  // accept gradients, which the renderer never sets. One cast keeps
-  // the renderer free of DOM types.
   const context = real as unknown as CanvasLike;
   const startMs = performance.now();
   const scene = { notes: DEMO_NOTES, startMs, speed: DEMO_SPEED, hints: true };
@@ -125,7 +119,6 @@ function startDemo(canvas: HTMLCanvasElement, root: HTMLElement): void {
   loop.start();
 }
 
-// The canvas of the game. The loop runs while the play screen is open.
 interface GameStage {
   show: (on: boolean) => void;
 }
@@ -136,7 +129,6 @@ function buildGameStage(
 ): GameStage {
   const real = canvas.getContext("2d");
   if (real === null) return { show: () => undefined };
-  // One cast, as in the demo: the real context fits `CanvasLike`.
   const context = real as unknown as CanvasLike;
   const loop: Loop = createLoop({
     surface: canvasSurface(canvas),
@@ -162,14 +154,11 @@ function buildGameStage(
   };
 }
 
-// The 3D hand view (issue 34). Three.js loads at the first use, so the start
-// bundle stays small. Without WebGL the view stays hidden and the app works.
 interface HandStage {
   show: (on: boolean) => void;
   setCue: (cue: HandCue | null) => void;
 }
 
-// A white round badge with the finger number, drawn on a canvas.
 function badgeCanvas(finger: number): HTMLCanvasElement {
   const size = 128;
   const canvas = document.createElement("canvas");
@@ -259,7 +248,6 @@ function buildHandStage(
         loading = true;
         void loadHandView(container).then((loaded) => {
           view = loaded;
-          // Test hook (hidden attribute): the state of the hand view.
           container.dataset["state"] = loaded ? "ready" : "unavailable";
           view?.setCue(cue);
           update();
@@ -270,7 +258,6 @@ function buildHandStage(
     setCue: (next) => {
       cue = next;
       view?.setCue(next);
-      // Test hooks (hidden attributes): the finger, the position and the key.
       container.dataset["finger"] = String(next?.finger ?? "");
       container.dataset["position"] = String(next?.position ?? "");
       container.dataset["pitch"] = String(next?.pitch ?? "");
@@ -303,7 +290,6 @@ function makeSwitch(
   return label;
 }
 
-// The choices of the home screen. `data-id` names the group.
 interface HomeHandlers {
   onSong: (id: string) => void;
   onMode: (mode: Mode) => void;
@@ -333,8 +319,6 @@ function makeChoices(
   return box;
 }
 
-// The value text follows the thumb while it moves. The app is told when the
-// user lets go, so a redraw never cuts the drag.
 function makeSlider(
   item: SpeedSlider,
   onChange: (percent: number) => void,
@@ -441,7 +425,6 @@ function makeKey(model: KeyModel, input: KeyboardInput): HTMLElement {
   return key;
 }
 
-// The on-screen keyboard: the keys are children of `#keyboard`.
 function buildKeyboard(
   container: HTMLElement,
   input: KeyboardInput,
@@ -460,7 +443,6 @@ function buildKeyboard(
   };
 }
 
-// Test hook: the notes that the bus carried, newest last.
 const MAX_LOGGED_NOTES = 200;
 function logNotes(bus: NoteBus): void {
   const log: NoteEvent[] = [];
@@ -482,17 +464,12 @@ function wireComputerKeys(bus: NoteBus): void {
   window.addEventListener("blur", keys.releaseAll);
 }
 
-// The synth for "Posłuchaj" without a MIDI output. The audio context starts
-// at the first note, after the click on "Graj". The real context fits the
-// small interface; one cast keeps the app free of DOM types.
 function browserSynth(): Synth {
   return createLazySynth(() =>
     createWebAudioSynth(new AudioContext() as unknown as AudioContextLike),
   );
 }
 
-// Null when the browser has no Web MIDI. The real MIDIAccess fits the small
-// interface; one cast keeps the app free of DOM types.
 function midiRequester(): (() => Promise<MidiAccessLike>) | null {
   const probe: { requestMIDIAccess?: unknown } = navigator;
   if (typeof probe.requestMIDIAccess !== "function") return null;
@@ -502,8 +479,6 @@ function midiRequester(): (() => Promise<MidiAccessLike>) | null {
     })) as unknown as MidiAccessLike;
 }
 
-// The MIDI monitor panel. The structure is built once; each update changes
-// only the texts and the buttons, so a click is never lost to a redraw.
 interface Panel {
   show: (view: MonitorView | null) => void;
 }
@@ -553,7 +528,6 @@ function buildPanel(
   };
 }
 
-// Save a text file with a temporary link.
 function downloadText(filename: string, text: string): void {
   const url = URL.createObjectURL(
     new Blob([text], { type: "application/json" }),
@@ -586,8 +560,6 @@ function start(
   const input = createKeyboardInput(bus.emit);
   const link = connectKeyboard(bus, buildKeyboard(keyboard, input));
   const stage = buildGameStage(canvas, (nowMs) => app.frame(nowMs));
-  // The on-screen keyboard follows the saved choice, but not while the 3D
-  // hand view is visible. The hand view can get ready after the render.
   let keyboardWanted = false;
   let handVisible = false;
   const applyKeyboard = (): void => {
@@ -612,13 +584,11 @@ function start(
     synth: browserSynth(),
     clock: { now: () => performance.now() },
     bus,
-    // Test hook (hidden attribute): the count of MIDI messages received.
     onMidiIn: (count) => {
       root.dataset["midiIn"] = String(count);
     },
     onTarget: link.setTargets,
     onHand: handStage.setCue,
-    // Test hook (hidden attribute): the index of the current note.
     onNoteIndex: (index) => {
       root.dataset["noteIndex"] = String(index);
     },
@@ -681,7 +651,6 @@ async function fetchText(url: string): Promise<string> {
   return response.text();
 }
 
-// A screen with a message and a retry button, when no song can be loaded.
 function showNoSongs(root: HTMLElement): void {
   const retry = document.createElement("button");
   retry.textContent = pl.noSongs.retry;

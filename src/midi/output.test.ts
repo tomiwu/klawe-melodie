@@ -2,13 +2,11 @@ import { describe, expect, it } from "vitest";
 import { fakeOutput } from "../../test/support/fake-midi";
 import {
   DEFAULT_VELOCITY,
-  allNotesOff,
   allNotesOffBytes,
   noteOff,
   noteOffBytes,
   noteOn,
   noteOnBytes,
-  programChange,
   programChangeBytes,
 } from "./output";
 
@@ -28,15 +26,11 @@ describe("output encoding", () => {
   });
 
   it.each(CHANNELS)("encodes Program Change on channel %i", (channel) => {
-    const out = fakeOutput();
-    programChange(out, channel, 8);
-    expect(out.sent).toEqual([[0xc0 + channel - 1, 8]]);
+    expect(programChangeBytes(channel, 8)).toEqual([0xc0 + channel - 1, 8]);
   });
 
   it.each(CHANNELS)("encodes All Notes Off on channel %i", (channel) => {
-    const out = fakeOutput();
-    allNotesOff(out, channel);
-    expect(out.sent).toEqual([[0xb0 + channel - 1, 123, 0]]);
+    expect(allNotesOffBytes(channel)).toEqual([0xb0 + channel - 1, 123, 0]);
   });
 
   it("uses velocity 90 by default", () => {

@@ -1,4 +1,3 @@
-// Encode MIDI messages for the output channel (ADR 0002 point 4).
 import type { MidiSink } from "./types";
 
 export const DEFAULT_VELOCITY = 90;
@@ -10,7 +9,6 @@ const PROGRAM_CHANGE = 0xc0;
 const ALL_NOTES_OFF_CC = 123;
 const DATA_MASK = 0x7f;
 
-// `channel` is 1 to 16. The status byte holds channel - 1.
 function status(base: number, channel: number): number {
   if (!Number.isInteger(channel) || channel < 1 || channel > 16) {
     throw new RangeError(
@@ -51,16 +49,4 @@ export function noteOn(
 
 export function noteOff(out: MidiSink, channel: number, note: number): void {
   out.send(noteOffBytes(channel, note));
-}
-
-export function programChange(
-  out: MidiSink,
-  channel: number,
-  program: number,
-): void {
-  out.send(programChangeBytes(channel, program));
-}
-
-export function allNotesOff(out: MidiSink, channel: number): void {
-  out.send(allNotesOffBytes(channel));
 }

@@ -1,5 +1,3 @@
-// One game of the mode "Poczekaj na mnie". It joins the pure rules of
-// `wait-mode` to a clock and to the notes of the input bus. No DOM.
 import type { NoteEvent } from "../input/bus";
 import type { GameScene, Shake } from "../render/blocks";
 import { blockFinger, createHandGuide, type HandCue } from "../hand/guide";
@@ -18,36 +16,22 @@ import {
   type WaitState,
 } from "./wait-mode";
 
-// One frame moves the song time by this much at most. A tab in the
-// background can pause the frames, and the blocks must not jump afterwards.
 export const MAX_FRAME_MS = 100;
 
-export interface SessionOptions {
-  // Percent of the song tempo.
+interface SessionOptions {
   speed: number;
   hints: boolean;
-  // What counts as a right key.
   rule: MatchRule;
-  // Show the finger of the current note (issue 34).
   handView?: boolean;
 }
 
-// What the app needs from the game of any mode.
 export interface Game {
-  // A note from the input bus at the wall clock time `nowMs`.
   onNote: (event: NoteEvent, nowMs: number) => void;
-  // Move the song time to `nowMs` and give the scene to draw.
   frame: (nowMs: number) => GameScene;
-  // The keys that are right for the next note. Empty when the song is over.
   targets: () => number[];
-  // Index of the current note. A test hook.
   index: () => number;
-  // The hand cue of the current note. Null when the hand view is off or the
-  // song is over.
   hand: () => HandCue | null;
-  // The app calls this on a timer, also when no frame is drawn.
   tick: (nowMs: number) => void;
-  // The screen is left: end every sound that the game started.
   stop: () => void;
 }
 
@@ -61,7 +45,6 @@ export function createWaitSession(
   let state: WaitState = startWait(song);
   let shake: Shake | null = null;
   let lastMs: number | null = null;
-  // Flashes of the pads after a key. They use the wall clock only.
   let cues: readonly PadCue[] = [];
 
   const targets = (): number[] => {

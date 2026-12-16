@@ -5,14 +5,12 @@ import type {
   MidiOutputLike,
 } from "../../src/midi/types";
 
-// Fake Web MIDI objects for unit tests. No real device, no network.
-
-export interface FakeInput extends MidiInputLike {
+interface FakeInput extends MidiInputLike {
   state: "connected" | "disconnected";
   emit: (data: readonly number[]) => void;
 }
 
-export interface FakeOutput extends MidiOutputLike {
+interface FakeOutput extends MidiOutputLike {
   state: "connected" | "disconnected";
   readonly sent: number[][];
 }

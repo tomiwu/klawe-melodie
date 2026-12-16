@@ -1,7 +1,3 @@
-// The 3D scene of the hand view (issue 34): a keyboard of 15 white keys, the
-// right hand and the finger badges. It only builds and moves Three.js
-// objects. It needs no WebGL, so tests run it in Node. The renderer and the
-// canvas live in `view.ts` and in the browser entry.
 import {
   AmbientLight,
   BoxGeometry,
@@ -25,18 +21,14 @@ import type { HandCue } from "./guide";
 import { BLACK_PITCHES, WHITE_PITCHES, fingerX, keyX } from "./layout";
 import type { HandPose } from "./motion";
 
-// Sizes in white-key units (1 unit is about 2.3 cm).
 const KEY_LENGTH = 6;
 const KEY_HEIGHT = 0.5;
 const KEY_GAP = 0.06;
 const BLACK_LENGTH = 3.6;
 const BLACK_HEIGHT = 0.6;
 const BLACK_WIDTH = 0.6;
-// A key goes down this far when a finger presses it.
 const KEY_TRAVEL = 0.18;
 
-// The colour strip of a white key is near the front, like the strip of the
-// on-screen key: 70 % of the key width and 10 % of its length.
 const STRIP_WIDTH = (1 - KEY_GAP) * 0.7;
 const STRIP_DEPTH = KEY_LENGTH * 0.1;
 const STRIP_Z = KEY_LENGTH / 2 - 0.4 - STRIP_DEPTH / 2;
@@ -46,13 +38,10 @@ const WOOD = "#3e2723";
 const SKIN = "#f1c7a0";
 const SLEEVE = "#1e5bb8";
 
-// Finger lengths from the thumb to the pinky.
 const FINGER_LENGTHS = [1.7, 2.2, 2.4, 2.2, 1.8] as const;
 const FINGER_RADIUS = 0.2;
-// Angle of a finger at rest and when it presses, in radians below level.
 const REST_ANGLE = 0.3;
 const PRESS_ANGLE = 0.75;
-// Where the knuckles are: the hand floats above the keys.
 const KNUCKLE_Z = 1.4;
 
 const BADGE_Y = 2.8;
@@ -64,22 +53,15 @@ const BADGE_OTHER_OPACITY = 0.55;
 export interface HandScene {
   scene: Scene;
   camera: PerspectiveCamera;
-  // The white keys and the black keys by pitch.
   keys: ReadonlyMap<number, Mesh>;
-  // The hand group. Its x is the x of the thumb.
   hand: Group;
-  // One group per finger, from the thumb. It turns at the knuckle.
   fingers: readonly Group[];
   badges: readonly Sprite[];
-  // Put the hand and the keys in the pose. `cue` names the current key.
   apply: (pose: HandPose, cue: HandCue | null) => void;
-  // Fit the camera to a window with this width / height.
   fit: (aspect: number) => void;
 }
 
-// Makes the texture of a finger badge. The browser draws a number on a
-// canvas. Tests give a plain texture.
-export type BadgeTexture = (finger: number) => Texture;
+type BadgeTexture = (finger: number) => Texture;
 
 function material(colour: string): MeshStandardMaterial {
   return new MeshStandardMaterial({ color: colour, roughness: 0.6 });
@@ -95,7 +77,6 @@ function box(
   return mesh;
 }
 
-// Note colours use an unlit material: the light must not change them.
 function flat(colour: string): MeshBasicMaterial {
   return new MeshBasicMaterial({ color: colour });
 }
@@ -148,7 +129,6 @@ function buildKeyboard(): { group: Group; keys: Map<number, Mesh> } {
   return { group, keys };
 }
 
-// The knuckle height that lets the tip of a finger touch a key at full press.
 function knuckleY(finger: number): number {
   const length = FINGER_LENGTHS[finger - 1] ?? 2;
   return length * Math.sin(PRESS_ANGLE) + FINGER_RADIUS;
@@ -161,7 +141,6 @@ function buildFinger(finger: number): Group {
     new CapsuleGeometry(FINGER_RADIUS, length - 2 * FINGER_RADIUS, 6, 12),
     material(SKIN),
   );
-  // The capsule is along y. Lay it along -z, from the knuckle to the tip.
   bone.rotation.x = Math.PI / 2;
   bone.position.z = -length / 2;
   group.add(bone);
@@ -196,13 +175,9 @@ function lights(): [AmbientLight, DirectionalLight] {
   return [new AmbientLight("#ffffff", 1.4), sun];
 }
 
-// How far the camera is, so that the whole keyboard is in view.
 const FOV = 16;
 const MIN_DISTANCE = 12;
 const KEYBOARD_HALF_WIDTH = 10.5;
-// Half of the height of the part that must stay in view: from the badges to
-// the colour strips at the front of the keys. A wide, low window would
-// otherwise cut the strips off.
 const VIEW_HALF_HEIGHT = 3.4;
 
 export function cameraDistance(aspect: number): number {
@@ -212,7 +187,6 @@ export function cameraDistance(aspect: number): number {
   return Math.max(MIN_DISTANCE, byWidth, byHeight);
 }
 
-// The camera is behind the player, above the keys, and looks down at them.
 const LOOK_AT_X = WHITE_PITCHES.length / 2;
 const LOOK_AT_Z = -0.3;
 const DIRECTION = [0, 0.64, 0.77] as const;
@@ -229,8 +203,6 @@ function placeCamera(camera: PerspectiveCamera, aspect: number): void {
   camera.updateProjectionMatrix();
 }
 
-// The y of a key that no finger presses. The top of a white key is at y 0.
-// A black key is a little higher.
 const BLACK_RISE = 0.25;
 
 function homeY(pitch: number): number {
@@ -252,7 +224,6 @@ function poseFingers(fingers: readonly Group[], pose: HandPose): void {
   }
 }
 
-// The badge of the finger that should play is large. The others are small.
 function poseBadges(badges: readonly Sprite[], current: number | null): void {
   for (const [at, sprite] of badges.entries()) {
     const isCurrent = current === at + 1;
@@ -262,7 +233,6 @@ function poseBadges(badges: readonly Sprite[], current: number | null): void {
   }
 }
 
-// The key of the cue is lit. It goes down with the finger that presses it.
 function poseKeys(
   keys: ReadonlyMap<number, Mesh>,
   pose: HandPose,

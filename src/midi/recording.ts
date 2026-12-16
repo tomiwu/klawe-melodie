@@ -1,9 +1,6 @@
-// Recording format (PRD section 8): timed MIDI input messages.
-// The test fixtures in `test/fixtures/midi/` use the same format.
 import { noteOff, noteOn, DEFAULT_VELOCITY } from "./output";
 
 export interface RecordedEvent {
-  // Milliseconds from the start of the recording.
   t: number;
   data: number[];
 }
@@ -13,7 +10,7 @@ export interface Recording {
   events: RecordedEvent[];
 }
 
-export type RecordingResult =
+type RecordingResult =
   { ok: true; recording: Recording } | { ok: false; error: string };
 
 const FIRST_STATUS = 0x80;
@@ -34,7 +31,6 @@ function isByteList(value: unknown): value is number[] {
   );
 }
 
-// The error text for one message, or null when the message is good.
 function dataError(data: unknown): string | null {
   if (!isByteList(data)) return "data must be 1 to 3 integers";
   const [status = 0, ...rest] = data;
@@ -86,15 +82,13 @@ export function validateRecording(value: unknown): RecordingResult {
   return { ok: true, recording: value as Recording };
 }
 
-export interface RecordedNote {
+interface RecordedNote {
   note: number;
-  // Milliseconds from the start.
   start: number;
   duration: number;
   velocity?: number;
 }
 
-// Collects the bytes that the output encoders send.
 function collect(into: number[][]): {
   send: (data: readonly number[]) => void;
 } {
@@ -117,12 +111,10 @@ function eventsOf(note: RecordedNote, channel: number): RecordedEvent[] {
   ];
 }
 
-// A note off sorts before a note on at the same time.
 function byTime(a: RecordedEvent, b: RecordedEvent): number {
   return a.t - b.t || (a.data[0] ?? 0) - (b.data[0] ?? 0);
 }
 
-// Build a recording from notes, for tests. `channel` is 1 to 16.
 export function recordingFromNotes(
   name: string,
   notes: readonly RecordedNote[],

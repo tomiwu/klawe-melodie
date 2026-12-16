@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Build the Sandcastle image of klawe-melodie in the project podman store.
 set -euo pipefail
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck disable=SC1091

@@ -4,7 +4,6 @@ import type { Song } from "../songs/types";
 import type { MatchRule } from "./match";
 import { createWaitSession, MAX_FRAME_MS } from "./session";
 
-// 120 bpm: one beat is 500 ms at 100 % speed.
 const song: Song = {
   id: "test",
   title: "Test",
@@ -34,7 +33,6 @@ function setup(speed = 100, hints = true, rule: MatchRule = "exact") {
     { speed, hints, rule },
     () => (done += 1),
   );
-  // Run the frames of 50 ms until the time has passed.
   const run = (fromMs: number, toMs: number): number => {
     let now = fromMs;
     while (now < toMs) {

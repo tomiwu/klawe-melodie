@@ -14,6 +14,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "lint": "eslint . --max-warnings 0",
+    "lint:comments": "node scripts/comments.ts",
     "typecheck": "node node_modules/typescript-7/bin/tsc --noEmit -p .",
     "test": "vitest run --coverage",
     "crap": "bash scripts/crap.sh",

@@ -1,17 +1,11 @@
-// Frame loop with injected clock, scheduler and surface. No DOM types here:
-// the browser entry gives small adapters over the canvas and requestAnimationFrame.
-
 export interface Size {
   width: number;
   height: number;
 }
 
-// The canvas, seen through what the loop needs.
 export interface Surface {
-  // Size on the page in CSS pixels.
   cssSize: () => Size;
   pixelRatio: () => number;
-  // Set the size of the backing store in device pixels.
   resize: (pixels: Size) => void;
 }
 
@@ -21,7 +15,7 @@ export interface Frame {
   pixelRatio: number;
 }
 
-export interface LoopDeps {
+interface LoopDeps {
   surface: Surface;
   clock: { now: () => number };
   requestFrame: (callback: () => void) => number;
@@ -45,7 +39,6 @@ export function createLoop(deps: LoopDeps): Loop {
   let pending: number | null = null;
   let applied = "";
 
-  // Setting the backing size clears the canvas, so do it only on change.
   const syncSize = (size: Size, pixelRatio: number): void => {
     const pixels = backingSize(size, pixelRatio);
     const key = `${String(pixels.width)}x${String(pixels.height)}`;

@@ -1,7 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { installFakeMidi, replay, sentMessages } from "./replay";
 
-// The app shows the count in a hidden attribute (test hook).
 const COUNTER = "#app[data-midi-in]";
 
 test("replays the C major scale into the app", async ({ page }) => {

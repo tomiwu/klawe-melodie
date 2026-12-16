@@ -1,11 +1,10 @@
 import type { Song, SongNote } from "./types";
 
-export const MIN_PITCH = 60;
-export const MAX_PITCH = 84;
-export const MIN_BPM = 40;
-export const MAX_BPM = 200;
+const MIN_PITCH = 60;
+const MAX_PITCH = 84;
+const MIN_BPM = 40;
+const MAX_BPM = 200;
 
-// The lint rule does not allow a number inside a template literal.
 const n = String;
 
 export const ID_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
@@ -65,7 +64,6 @@ function orderErrors(notes: readonly SongNote[]): string[] {
   });
 }
 
-// Returns a list of error texts. An empty list means the song is valid.
 export function validateSong(song: Song): string[] {
   if (song.notes.length === 0)
     return [...headerErrors(song), "the song has no notes"];

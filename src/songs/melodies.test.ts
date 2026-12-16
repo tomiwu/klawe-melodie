@@ -225,7 +225,6 @@ const LULAJZE: Step[][] = [
   ],
 ];
 
-// The note lists are written again here from the scores on prostenuty.pl.
 const SCORES: Record<string, Score> = {
   "dzisiaj-w-betlejem": {
     beatsPerBar: 3,

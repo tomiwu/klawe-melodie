@@ -2,11 +2,7 @@ import { buildNotes, type Step } from "./build";
 import type { Song } from "./types";
 import { validateSong } from "./validate";
 
-// Turn the value of a song JSON file into a Song (ADR 0004).
-// The file has `id`, `title`, `bpm`, `beatsPerBar` and `steps`.
-// A step is [pitch, length]. The pitch -1 is a rest.
-export type ParseResult =
-  { ok: true; song: Song } | { ok: false; errors: string[] };
+type ParseResult = { ok: true; song: Song } | { ok: false; errors: string[] };
 
 const n = String;
 

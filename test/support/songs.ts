@@ -2,8 +2,6 @@ import { readFile } from "node:fs/promises";
 import { loadSongs } from "../../src/songs/load";
 import type { Song } from "../../src/songs/types";
 
-// The songs of the app, read from `public/songs` with the app loader.
-// Tests use this instead of the browser fetch.
 const PUBLIC = new URL("../../public/", import.meta.url);
 
 const result = await loadSongs(
