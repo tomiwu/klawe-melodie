@@ -22,6 +22,7 @@ const keyboardHeight = (page: Page) =>
 test("computer key A makes noteOn 60 on the bus", async ({ page }) => {
   await removeWebMidi(page);
   await page.goto("./");
+  await expect(page.getByRole("button", { name: "Graj" })).toBeVisible();
   await page.keyboard.press("A");
   expect(await noteEvents(page)).toEqual(["noteOn:60", "noteOff:60"]);
 });
@@ -29,6 +30,7 @@ test("computer key A makes noteOn 60 on the bus", async ({ page }) => {
 test("a held computer key sends one noteOn", async ({ page }) => {
   await removeWebMidi(page);
   await page.goto("./");
+  await expect(page.getByRole("button", { name: "Graj" })).toBeVisible();
   await page.keyboard.down("A");
   await page.keyboard.down("A");
   await page.keyboard.down("A");

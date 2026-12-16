@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 import { createApp, type AppAction } from "./app";
 import { createBus, type NoteBus, type NoteEvent } from "./input/bus";
 import { pl } from "./i18n/pl";
@@ -33,7 +34,8 @@ import {
   type Mark,
 } from "./ui/keyboard";
 import { isMonitorShortcut, type MonitorView } from "./ui/monitor-panel";
-import { SONGS } from "./songs";
+import { loadSongs } from "./songs/load";
+import type { Song } from "./songs/types";
 import type { Mode } from "./settings";
 import type {
   Choice,
@@ -455,6 +457,7 @@ function start(
   canvas: HTMLCanvasElement,
   keyboard: HTMLElement,
   monitorBox: HTMLElement,
+  songs: readonly Song[],
 ): void {
   const bus = createBus();
   logNotes(bus);
@@ -472,7 +475,7 @@ function start(
     download: downloadText,
     requestMidi: midiRequester(),
     storage: localStorage,
-    songs: SONGS,
+    songs,
     synth: browserSynth(),
     clock: { now: () => performance.now() },
     bus,
@@ -531,6 +534,39 @@ const root = document.getElementById("app");
 const stage = document.getElementById("stage");
 const keyboard = document.getElementById("keyboard");
 const monitorBox = document.getElementById("monitor");
+
+async function fetchText(url: string): Promise<string> {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`HTTP ${String(response.status)}`);
+  return response.text();
+}
+
+// A screen with a message and a retry button, when no song can be loaded.
+function showNoSongs(root: HTMLElement): void {
+  const retry = document.createElement("button");
+  retry.textContent = pl.noSongs.retry;
+  retry.style.cssText = "min-height:64px;min-width:64px;font-size:20px";
+  retry.addEventListener("click", () => {
+    location.reload();
+  });
+  root.replaceChildren(makeText("p", "no-songs", pl.noSongs.message), retry);
+}
+
+async function boot(
+  root: HTMLElement,
+  canvas: HTMLCanvasElement,
+  keyboard: HTMLElement,
+  monitorBox: HTMLElement,
+): Promise<void> {
+  const { songs, errors } = await loadSongs(
+    fetchText,
+    import.meta.env.BASE_URL,
+  );
+  for (const error of errors) console.error(`Song skipped. ${error}`);
+  if (songs.length === 0) showNoSongs(root);
+  else start(root, canvas, keyboard, monitorBox, songs);
+}
+
 if (root && keyboard && monitorBox && stage instanceof HTMLCanvasElement) {
-  start(root, stage, keyboard, monitorBox);
+  void boot(root, stage, keyboard, monitorBox);
 }

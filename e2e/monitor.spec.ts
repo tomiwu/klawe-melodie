@@ -15,6 +15,7 @@ test("the panel is not visible by default", async ({ page }) => {
 test("Ctrl+Shift+M shows and hides the panel", async ({ page }) => {
   await installFakeMidi(page);
   await page.goto("./");
+  await expect(page.getByRole("button", { name: "Graj" })).toBeVisible();
   await page.keyboard.press("Control+Shift+M");
   await expect(page.locator(PANEL)).toBeVisible();
   await expect(page.locator(PANEL)).toContainText(

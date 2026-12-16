@@ -18,7 +18,7 @@ import {
   type Mode,
   type StorageLike,
 } from "./settings";
-import { SONGS } from "./songs";
+import { SONGS } from "../test/support/songs";
 import type { MonitorView } from "./ui/monitor-panel";
 import type { View } from "./ui/views";
 

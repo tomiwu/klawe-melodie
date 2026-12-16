@@ -45,6 +45,12 @@ export const pl = {
       73: "Flet",
     },
   },
+  // No song could be loaded from public/songs (ADR 0004).
+  noSongs: {
+    message:
+      "Nie udało się wczytać piosenek. Poproś rodzica o sprawdzenie plików z piosenkami.",
+    retry: "Spróbuj jeszcze raz",
+  },
   // Done screen.
   done: "Brawo!",
   // On-screen keyboard (PRD D22).
