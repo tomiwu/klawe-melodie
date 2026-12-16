@@ -17,7 +17,7 @@
 | H | The Polish (German) name of the note B. The app uses H. |
 | Middle C | MIDI note 60 (C4). The sticker has a white dot. |
 | Sticker colour | The fixed colour of a white key, from the sticker print (PRD section 4.2). |
-| Song | Typed data for one melody: title, tempo, notes. See ADR 0003. |
+| Song | Data for one melody: title, tempo, notes. One JSON file in `public/songs/`. See ADR 0003 and ADR 0004. |
 | Note (data) | One melody note: MIDI pitch, start beat, length in beats. |
 | Speed | Percent of the song tempo (25 % to 100 %). Set with the speed slider. |
 | MIDI input | The Web MIDI input port (the Roland keys). |

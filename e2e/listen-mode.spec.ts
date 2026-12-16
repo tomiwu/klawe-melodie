@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { wsrodNocnejCiszy } from "../src/songs/wsrod-nocnej-ciszy";
+import { songById } from "../test/support/songs";
 import { installFakeMidi, sentMessages } from "./replay";
 
 const OUT_CHANNEL_KEY = "klawe-melodie.midi.outChannel";
@@ -34,7 +34,7 @@ test("Posłuchaj: the app plays Wśród nocnej ciszy on the saved channel", asyn
   await page.clock.runFor(SONG_MS);
   await expect(page.getByText("Brawo!")).toBeVisible();
 
-  const pairs = wsrodNocnejCiszy.notes.flatMap((note) => [
+  const pairs = songById("wsrod-nocnej-ciszy").notes.flatMap((note) => [
     [0x90 + CHANNEL - 1, note.pitch, 90],
     [0x80 + CHANNEL - 1, note.pitch, 0],
   ]);

@@ -8,7 +8,7 @@ export const MAX_BPM = 200;
 // The lint rule does not allow a number inside a template literal.
 const n = String;
 
-const ID_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+export const ID_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
 function idErrors(id: string): string[] {
   return ID_PATTERN.test(id) ? [] : [`id "${id}" is not kebab-case ASCII`];

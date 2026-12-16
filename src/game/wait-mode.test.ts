@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cichaNoc } from "../songs/cicha-noc";
+import { songById } from "../../test/support/songs";
 import type { Song } from "../songs/types";
 import {
   LEAD_IN_BEATS,
@@ -12,6 +12,8 @@ import {
   startWait,
   toFallingNotes,
 } from "./wait-mode";
+
+const cichaNoc = songById("cicha-noc");
 
 // 120 bpm: one beat is 500 ms at 100 % speed.
 const song: Song = {

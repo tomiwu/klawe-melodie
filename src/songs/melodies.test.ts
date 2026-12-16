@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SONGS } from "./index";
+import { SONGS } from "../../test/support/songs";
 import type { Song } from "./types";
 
 function find(id: string): Song {

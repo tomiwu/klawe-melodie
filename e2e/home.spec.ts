@@ -59,3 +59,90 @@ test("the options survive a reload", async ({ page }) => {
     page.getByRole("switch", { name: "Podpowiedzi" }),
   ).not.toBeChecked();
 });
+
+const SIX = [
+  "Wśród nocnej ciszy",
+  "Cicha noc",
+  "Lulajże Jezuniu",
+  "Dzisiaj w Betlejem",
+  "Przybieżeli do Betlejem",
+  "Gdy śliczna Panna",
+];
+
+test("loads the six songs from public/songs in the menu order", async ({
+  page,
+}) => {
+  const urls: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/songs/")) urls.push(request.url());
+  });
+  await page.goto("./");
+  const group = page.locator('[data-id^="song-"]');
+  await expect(group).toHaveText(SIX);
+  expect(urls).toContain(
+    "http://localhost:4173/klawe-melodie/songs/index.json",
+  );
+  expect(urls).toContain(
+    "http://localhost:4173/klawe-melodie/songs/cicha-noc.json",
+  );
+});
+
+test("a new song file and its id in index.json add a song to the menu", async ({
+  page,
+}) => {
+  const carol = {
+    id: "nowa-koleda",
+    title: "Nowa kolęda",
+    bpm: 90,
+    beatsPerBar: 4,
+    steps: [
+      [60, 1],
+      [-1, 1],
+      [64, 2],
+    ],
+  };
+  await page.route("**/songs/index.json", async (route) => {
+    const response = await route.fetch();
+    const ids: string[] = (await response.json()) as string[];
+    await route.fulfill({ response, json: [...ids, carol.id] });
+  });
+  await page.route(`**/songs/${carol.id}.json`, (route) =>
+    route.fulfill({ json: carol }),
+  );
+  await page.goto("./");
+  await expect(page.locator('[data-id^="song-"]')).toHaveText([
+    ...SIX,
+    "Nowa kolęda",
+  ]);
+});
+
+test("a bad song file is skipped and the other songs stay", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(message.text());
+  });
+  await page.route("**/songs/cicha-noc.json", (route) =>
+    route.fulfill({ body: "{ not json" }),
+  );
+  await page.goto("./");
+  await expect(page.locator('[data-id^="song-"]')).toHaveText(
+    SIX.filter((title) => title !== "Cicha noc"),
+  );
+  await expect(page.getByRole("button", { name: "Graj" })).toBeVisible();
+  expect(errors.some((text) => text.includes("cicha-noc"))).toBe(true);
+});
+
+test("a failed index.json shows a Polish message and a retry button", async ({
+  page,
+}) => {
+  await page.route("**/songs/index.json", (route) => route.abort());
+  await page.goto("./");
+  await expect(page.locator('[data-id="no-songs"]')).toContainText(
+    "Nie udało się wczytać piosenek",
+  );
+  await expect(
+    page.getByRole("button", { name: "Spróbuj jeszcze raz" }),
+  ).toBeVisible();
+});

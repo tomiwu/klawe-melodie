@@ -5,9 +5,7 @@ import {
   validateRecording,
   type Recording,
 } from "./recording";
-import { cichaNoc } from "../songs/cicha-noc";
-import { lulajzeJezuniu } from "../songs/lulajze-jezuniu";
-import { przybiezeliDoBetlejem } from "../songs/przybiezeli-do-betlejem";
+import { songById } from "../../test/support/songs";
 import { songRecording } from "../../test/support/song-recording";
 
 const valid = (): Recording => ({
@@ -207,19 +205,26 @@ describe("fixtures", () => {
 
   it("cicha-noc-correct is made from the song data", () => {
     expect(load("cicha-noc-correct")).toEqual(
-      songRecording("cicha-noc-correct", cichaNoc),
+      songRecording("cicha-noc-correct", songById("cicha-noc")),
     );
   });
 
   it("lulajze-jezuniu-octave-lower is the song one octave lower", () => {
     expect(load("lulajze-jezuniu-octave-lower")).toEqual(
-      songRecording("lulajze-jezuniu-octave-lower", lulajzeJezuniu, -12),
+      songRecording(
+        "lulajze-jezuniu-octave-lower",
+        songById("lulajze-jezuniu"),
+        -12,
+      ),
     );
   });
 
   it("przybiezeli-do-betlejem-correct is made from the song data", () => {
     expect(load("przybiezeli-do-betlejem-correct")).toEqual(
-      songRecording("przybiezeli-do-betlejem-correct", przybiezeliDoBetlejem),
+      songRecording(
+        "przybiezeli-do-betlejem-correct",
+        songById("przybiezeli-do-betlejem"),
+      ),
     );
   });
 

@@ -1,6 +1,6 @@
 # ADR 0003: Song format and colours
 
-Date: 14 December 2026. Status: accepted.
+Date: 14 December 2026. Status: accepted. Song loading changed by ADR 0004 (JSON files).
 
 ## Decision
 
