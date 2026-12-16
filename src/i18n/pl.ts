@@ -36,6 +36,8 @@ export const pl = {
     tempo: "Tempo",
     tempoValue: (percent: number) => `${String(percent)} %`,
     hints: "Podpowiedzi",
+    // Option of issue 34: the 3D view of the right hand on the keyboard.
+    handView: "Pokaż ułożenie rąk",
     // Setting "Brzmienie": the sound of the Roland, by Program Change number.
     sound: "Brzmienie",
     soundNames: {
@@ -44,6 +46,11 @@ export const pl = {
       10: "Pozytywka",
       73: "Flet",
     },
+  },
+  // The 3D view of the hand (issue 34).
+  hand: {
+    label: "Ułożenie prawej ręki na klawiaturze",
+    fingerLabel: (finger: number) => `Palec ${String(finger)}`,
   },
   // No song could be loaded from public/songs (ADR 0004).
   noSongs: {

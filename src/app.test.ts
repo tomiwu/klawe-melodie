@@ -8,6 +8,7 @@ import {
 import { readFileSync } from "node:fs";
 import { createApp } from "./app";
 import type { Synth } from "./audio/synth";
+import type { HandCue } from "./hand/guide";
 import { createBus, type NoteEvent } from "./input/bus";
 import { validateRecording } from "./midi/recording";
 import {
@@ -34,6 +35,7 @@ function setup(
   const counts: number[] = [];
   const targets: (readonly number[])[] = [];
   const indexes: number[] = [];
+  const hands: (HandCue | null)[] = [];
   const data: Record<string, string> = { ...stored };
   const synthCalls: string[] = [];
   const synth: Synth = {
@@ -70,6 +72,7 @@ function setup(
     onMidiIn: (count) => counts.push(count),
     onTarget: (pitches) => targets.push(pitches),
     onNoteIndex: (index) => indexes.push(index),
+    onHand: (cue) => hands.push(cue),
     debug,
     renderMonitor: (view) => panels.push(view),
     download: (filename, text) => downloads.push({ filename, text }),
@@ -86,6 +89,7 @@ function setup(
     counts,
     targets,
     indexes,
+    hands,
     notes,
     data,
     synthCalls,
@@ -562,6 +566,7 @@ describe("app home form (PRD 4.3)", () => {
       speed: 50,
       hints: false,
       program: 0,
+      handView: false,
     });
   });
 
@@ -956,5 +961,120 @@ describe("app mode Posłuchaj", () => {
     app.dispatch("again");
     advance(100);
     expect(output.sent[0]).toEqual([0xc0, 0]);
+  });
+});
+
+describe("app hand view (issue 34)", () => {
+  async function handPlaying(options: { handView?: boolean; mode?: Mode }) {
+    const input = fakeInput();
+    const harness = setup(fakeAccess([input], []));
+    await harness.app.start();
+    harness.app.selectSong("cicha-noc");
+    if (options.handView === true) harness.app.setHandView(true);
+    if (options.mode !== undefined) harness.app.setMode(options.mode);
+    harness.app.dispatch("play");
+    return { ...harness, input };
+  }
+
+  it("is off by default and the home screen has the option", async () => {
+    const { app, last } = setup();
+    await app.start();
+    expect(last().home?.handView).toEqual({
+      label: "Pokaż ułożenie rąk",
+      checked: false,
+    });
+    app.dispatch("play");
+    expect(last().handView).toBe(false);
+  });
+
+  it("saves the choice and loads it at start", async () => {
+    const { app, last, data } = setup();
+    await app.start();
+    app.setHandView(true);
+    expect(last().home?.handView.checked).toBe(true);
+    expect(savedOptions(data)).toMatchObject({ handView: true });
+    const again = setup(fakeAccess([], []), data);
+    await again.app.start();
+    expect(again.last().home?.handView.checked).toBe(true);
+  });
+
+  it("shows the hand view on the play screen only", async () => {
+    const { app, last } = await handPlaying({ handView: true });
+    expect(last().handView).toBe(true);
+    app.dispatch("back");
+    expect(last().handView).toBe(false);
+  });
+
+  it("gives no hand cue with the option off", async () => {
+    const { input, hands, app } = await handPlaying({});
+    for (const event of recordedEvents("cicha-noc-correct")) {
+      input.emit(event.data);
+    }
+    expect(hands.every((cue) => cue === null)).toBe(true);
+    expect(app.frame(0)).toBeNull();
+  });
+
+  it("starts on the first note and shows its finger on the block", async () => {
+    const { hands, app } = await handPlaying({ handView: true });
+    // Cicha noc starts with G4. P1 and P2 hold it: the lowest is P1, finger 5.
+    expect(hands.at(-1)).toMatchObject({ pitch: 67, position: 0, finger: 5 });
+    expect(app.frame(0)?.finger).toEqual({ index: 0, number: 5 });
+  });
+
+  it("follows the replayed song: stays in a position, moves when needed", async () => {
+    const { input, hands } = await handPlaying({ handView: true });
+    for (const event of recordedEvents("cicha-noc-correct")) {
+      input.emit(event.data);
+    }
+    const steps = hands
+      .filter((cue) => cue !== null)
+      .filter((cue, at, all) => cue.index !== all[at - 1]?.index)
+      .slice(0, 5)
+      .map((cue) => [cue.pitch, cue.position, cue.finger]);
+    // G4 (P1, 5), A4 (move to P2, 2), G4 (stay in P2, 1), E4 (move to P1, 3).
+    expect(steps).toEqual([
+      [67, 0, 5],
+      [69, 1, 2],
+      [67, 1, 1],
+      [64, 0, 3],
+      [67, 0, 5],
+    ]);
+    expect(hands.at(-1)).toBeNull();
+  });
+
+  it("keeps the expected key and finger after a wrong key", async () => {
+    const { input, hands, app } = await handPlaying({ handView: true });
+    const before = hands.at(-1);
+    for (const event of recordedEvents("wrong-notes")) input.emit(event.data);
+    expect(hands.at(-1)).toEqual(before);
+    expect(app.frame(0)?.finger).toEqual({ index: 0, number: 5 });
+  });
+
+  it("goes to the top position for the high notes of Przybieżeli", async () => {
+    const input = fakeInput();
+    const { app, hands } = setup(fakeAccess([input], []));
+    await app.start();
+    app.selectSong("przybiezeli-do-betlejem");
+    app.setHandView(true);
+    app.dispatch("play");
+    const positions = new Set<number>();
+    for (const event of recordedEvents("przybiezeli-do-betlejem-correct")) {
+      input.emit(event.data);
+      const cue = hands.at(-1);
+      if (cue) positions.add(cue.position);
+    }
+    expect([...positions].sort()).toEqual([1, 2, 3]);
+  });
+
+  it("shows the finger in the mode Posłuchaj as the notes sound", async () => {
+    const { app, hands, advance } = await handPlaying({
+      handView: true,
+      mode: "listen",
+    });
+    app.setSpeed(100);
+    expect(hands.at(-1)).toMatchObject({ index: 0 });
+    app.frame(0);
+    advance(8000);
+    expect(hands.some((cue) => cue?.index === 3)).toBe(true);
   });
 });

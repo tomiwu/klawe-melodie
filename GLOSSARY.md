@@ -20,6 +20,9 @@
 | Song | Data for one melody: title, tempo, notes. One JSON file in `public/songs/`. See ADR 0003 and ADR 0004. |
 | Note (data) | One melody note: MIDI pitch, start beat, length in beats. |
 | Speed | Percent of the song tempo (25 % to 100 %). Set with the speed slider. |
+| Hand position | One of P1 to P4: the five white keys under the five fingers of the right hand (issue 34). The hand stays in a position while it holds the next note. |
+| Finger number | 1 is the thumb, 5 is the pinky. The app shows the finger that should play. MIDI tells only the key, so the app does not check the finger. |
+| Hand view | The optional 3D view "Pokaż ułożenie rąk": a keyboard seen from behind the player, with the right hand. |
 | MIDI input | The Web MIDI input port (the Roland keys). |
 | MIDI output | The Web MIDI output port (the Roland sound generator). |
 | Output channel | The MIDI channel (1-16) on which the app sends notes to the Roland. |

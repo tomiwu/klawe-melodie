@@ -236,3 +236,38 @@ describe("pad feedback", () => {
     });
   });
 });
+
+describe("hand cue (issue 34)", () => {
+  function handSetup(handView: boolean) {
+    const session = createListenSession(
+      song,
+      { speed: 100, channel: 1, program: 0, handView },
+      () => ({ send: () => undefined }),
+      () => undefined,
+    );
+    const run = (fromMs: number, toMs: number): void => {
+      for (let now = fromMs; now <= toMs; now += 50) session.frame(now);
+    };
+    return { session, run };
+  }
+
+  it("gives no cue when the hand view is off", () => {
+    const { session, run } = handSetup(false);
+    run(0, 2000);
+    expect(session.hand()).toBeNull();
+    expect(session.frame(2050).finger).toBeNull();
+  });
+
+  it("shows the first note before it sounds, then the sounding note", () => {
+    const { session, run } = handSetup(true);
+    expect(session.hand()).toMatchObject({ index: 0, finger: 1 });
+    session.frame(0);
+    run(50, 1450);
+    expect(session.hand()).toMatchObject({ index: 0, finger: 1 });
+    run(1500, 2000);
+    expect(session.hand()).toMatchObject({ index: 1, pitch: 62, finger: 2 });
+    expect(session.frame(2050).finger).toEqual({ index: 1, number: 2 });
+    run(2100, 2600);
+    expect(session.hand()).toMatchObject({ index: 2, finger: 3 });
+  });
+});

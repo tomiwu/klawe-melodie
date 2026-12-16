@@ -1,5 +1,6 @@
 // App controller: joins Web MIDI, the probe, the settings and the views.
 // It knows no DOM. The browser entry gives `render` and calls `tick`.
+import type { HandCue } from "./hand/guide";
 import type { MatchRule } from "./game/match";
 import { createListenSession } from "./game/listen-session";
 import { createWaitSession, type Game } from "./game/session";
@@ -28,6 +29,7 @@ import {
 import type { Song } from "./songs/types";
 import {
   initialState,
+  setHandView,
   setHints,
   setMode,
   setProgram,
@@ -66,6 +68,8 @@ export interface AppDeps {
   onTarget: (pitches: readonly number[]) => void;
   // Index of the current note of the game (0 when there is no game).
   onNoteIndex: (index: number) => void;
+  // The hand cue of the current note, or null (hand view off, no game).
+  onHand: (cue: HandCue | null) => void;
   // True when the URL has `?debug=1`: the MIDI monitor starts open.
   debug: boolean;
   // Null hides the MIDI monitor panel.
@@ -88,6 +92,8 @@ export interface App {
   setMode: (mode: Mode) => void;
   setSpeed: (percent: number) => void;
   setHints: (on: boolean) => void;
+  // The 3D view of the right hand (issue 34).
+  setHandView: (on: boolean) => void;
   // The sound of the Roland: a Program Change number.
   setProgram: (program: number) => void;
 }
@@ -199,9 +205,15 @@ export function createApp(deps: AppDeps): App {
     runner.start();
   };
 
+  // The note index that the last publish told. The frames of the canvas also
+  // move the game of "Posłuchaj", so the timer compares with this value.
+  let published = 0;
+
   const publishGame = (): void => {
+    published = game?.index() ?? 0;
     deps.onTarget(ui.options.hints ? (game?.targets() ?? []) : []);
     deps.onNoteIndex(game?.index() ?? 0);
+    deps.onHand(game?.hand() ?? null);
   };
 
   const finishGame = (): void => {
@@ -214,6 +226,7 @@ export function createApp(deps: AppDeps): App {
       {
         speed: ui.options.speed,
         hints: ui.options.hints,
+        handView: ui.options.handView,
         channel: loadOutChannel(deps.storage),
         program: ui.options.program,
       },
@@ -255,9 +268,8 @@ export function createApp(deps: AppDeps): App {
   const tickGame = (): void => {
     const current = game;
     if (current === null) return;
-    const before = current.index();
     current.tick(deps.clock.now());
-    if (current.index() !== before) publishGame();
+    if (current.index() !== published) publishGame();
   };
 
   const back = (): void => {
@@ -373,6 +385,9 @@ export function createApp(deps: AppDeps): App {
     },
     setHints: (on) => {
       change(setHints(ui, on));
+    },
+    setHandView: (on) => {
+      change(setHandView(ui, on));
     },
     setProgram: (program) => {
       change(setProgram(ui, program));

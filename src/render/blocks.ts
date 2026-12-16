@@ -82,6 +82,10 @@ function styleOf(large: boolean): BlockStyle {
 }
 
 const DOT_RADIUS = 6;
+// The round badge with a finger number (issue 34), at the bottom of a block.
+const BADGE_RADIUS = 13;
+const BADGE_MARGIN = 3;
+const BADGE_SPACE = 2 * BADGE_RADIUS + 2 * BADGE_MARGIN;
 const FULL_CIRCLE = Math.PI * 2;
 
 function pathBlock(
@@ -130,6 +134,47 @@ function drawDot(canvas: CanvasLike, lane: Lane, rect: Rect): void {
   canvas.fill();
 }
 
+// White badge with the finger number. It needs a block of enough height.
+function drawBadge(
+  canvas: CanvasLike,
+  lane: Lane,
+  rect: Rect,
+  finger: number,
+): void {
+  const x = lane.x + lane.width / 2;
+  const y = rect.y + rect.height - BADGE_MARGIN - BADGE_RADIUS;
+  canvas.fillStyle = "white";
+  canvas.beginPath();
+  canvas.arc(x, y, BADGE_RADIUS, 0, FULL_CIRCLE);
+  canvas.fill();
+  canvas.fillStyle = "#212121";
+  canvas.font = `bold ${String(BADGE_RADIUS * 1.4)}px sans-serif`;
+  canvas.textAlign = "center";
+  canvas.textBaseline = "middle";
+  canvas.fillText(String(finger), x, y);
+}
+
+// The block part for the label: the badge takes the bottom of a block.
+function labelRect(rect: Rect, badge: boolean): Rect {
+  return badge ? { y: rect.y, height: rect.height - BADGE_SPACE } : rect;
+}
+
+// The marks on a block: the label, the dot of middle C and the finger badge.
+function drawMarks(
+  canvas: CanvasLike,
+  lane: Lane,
+  rect: Rect,
+  pitch: number,
+  hints: boolean,
+  fontSize: number,
+  finger: number | null,
+): void {
+  const badge = finger !== null && rect.height >= BADGE_SPACE;
+  if (hints) drawLabel(canvas, lane, labelRect(rect, badge), pitch, fontSize);
+  if (isMiddleC(pitch)) drawDot(canvas, lane, rect);
+  if (badge) drawBadge(canvas, lane, rect, finger);
+}
+
 export function drawBlock(
   canvas: CanvasLike,
   lane: Lane,
@@ -137,6 +182,7 @@ export function drawBlock(
   pitch: number,
   hints: boolean,
   large = false,
+  finger: number | null = null,
 ): void {
   const style = styleOf(large);
   canvas.fillStyle = colourOf(pitch);
@@ -147,8 +193,7 @@ export function drawBlock(
     canvas.lineWidth = OUTLINE_WIDTH;
     canvas.stroke();
   }
-  if (hints) drawLabel(canvas, lane, rect, pitch, style.fontSize);
-  if (isMiddleC(pitch)) drawDot(canvas, lane, rect);
+  drawMarks(canvas, lane, rect, pitch, hints, style.fontSize, finger);
 }
 
 function drawBackground(canvas: CanvasLike, layout: Layout): void {
@@ -175,6 +220,7 @@ function drawNote(
   hints: boolean,
   offset: number,
   large: boolean,
+  finger: number | null,
 ): void {
   const lane = laneOf(layout, note.pitch);
   if (lane === undefined) return;
@@ -184,7 +230,7 @@ function drawNote(
   const rect = clipAtHitLine(layout, full);
   if (rect === null) return;
   const moved = { ...lane, x: lane.x + offset };
-  drawBlock(canvas, moved, rect, note.pitch, hints, large);
+  drawBlock(canvas, moved, rect, note.pitch, hints, large, finger);
 }
 
 // The target row is drawn first. A block stops at the hit line, so it never
@@ -198,12 +244,14 @@ export function drawScene(
   sway: Sway | null = null,
   large = false,
   effects: PadEffects = new Map(),
+  finger: BlockFinger | null = null,
 ): void {
   drawBackground(canvas, layout);
   drawTargetRow(canvas, layout, effects);
   for (const [index, note] of notes.entries()) {
     const offset = sway?.index === index ? sway.offset : 0;
-    drawNote(canvas, layout, note, songSec, hints, offset, large);
+    const number = finger?.index === index ? finger.number : null;
+    drawNote(canvas, layout, note, songSec, hints, offset, large, number);
   }
 }
 
@@ -237,6 +285,14 @@ export interface Shake {
   startMs: number;
 }
 
+// The finger number on the block of the current note (issue 34).
+export interface BlockFinger {
+  // Index of the block in the note list.
+  index: number;
+  // 1 is the thumb, 5 is the pinky.
+  number: number;
+}
+
 // A scene whose song time the game decides.
 export interface GameScene {
   notes: readonly FallingNote[];
@@ -248,6 +304,8 @@ export interface GameScene {
   shake: Shake | null;
   // Feedback of the target pads.
   pads: PadFeedback;
+  // The finger of the current note. Absent or null: no badge.
+  finger?: BlockFinger | null;
 }
 
 export function drawGame(
@@ -265,5 +323,16 @@ export function drawGame(
   };
   const { notes, songSec, hints, large, pads } = scene;
   const effects = padEffects(notes, songSec, pads, frame.nowMs);
-  drawScene(canvas, layout, notes, songSec, hints, sway, large, effects);
+  const finger = scene.finger ?? null;
+  drawScene(
+    canvas,
+    layout,
+    notes,
+    songSec,
+    hints,
+    sway,
+    large,
+    effects,
+    finger,
+  );
 }

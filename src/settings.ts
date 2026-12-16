@@ -66,6 +66,8 @@ export interface Options {
   hints: boolean;
   // Program Change that "Posłuchaj" sends before the song.
   program: Program;
+  // The 3D view of the right hand on the keyboard (issue 34).
+  handView: boolean;
 }
 
 export const DEFAULT_OPTIONS: Options = {
@@ -73,6 +75,7 @@ export const DEFAULT_OPTIONS: Options = {
   speed: 60,
   hints: true,
   program: 0,
+  handView: false,
 };
 
 // Round to the step and keep in range. Not a number: the default speed.
@@ -117,6 +120,10 @@ export function loadOptions(storage: StorageLike): Options {
     program: isProgram(stored["program"])
       ? stored["program"]
       : DEFAULT_OPTIONS.program,
+    handView:
+      typeof stored["handView"] === "boolean"
+        ? stored["handView"]
+        : DEFAULT_OPTIONS.handView,
   };
 }
 
