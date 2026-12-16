@@ -9,22 +9,19 @@ Pitches are MIDI numbers. C4 = 60 = middle C. Every song is in C major.
 - Data: supplied by Tomasz Wujec, read from the score on prostenuty.pl. It was copied note by note, with no change.
 - Form: two phrases, then the refrain two times (24 bars, 4/4).
 
-## Cicha noc
+## Corrected carols
 
-- Melody: Franz Xaver Gruber, 1818. Public domain.
-- Score: Wikimedia Commons, "Stille Nacht (Mandyczewski).svg" (E. Mandyczewski, Volksliederbuch für gemischten Chor, 1915). The engraving is licensed CC BY-SA 3.0. The song data holds only the facts of the melody (pitches and lengths).
-- Cross-check: Wikimedia Commons CC0 MIDI "Stille Nacht, heilige Nacht.mid". Same pitches and rhythm in bars 1 to 9.
-- The tune is 12 bars in 6/8. Here it is in C major.
+Tomasz said on 15 December 2026 that these five carols were badly prepared. The data were made again from the scores on prostenuty.pl (issue #32). Each song holds only the facts of the melody (pitches and lengths). All pitches are in the range 60 to 84.
 
-## Lulajże Jezuniu
+| Song | Source | Meter | BPM | Bars |
+| --- | --- | --- | --- | --- |
+| Dzisiaj w Betlejem | https://prostenuty.pl/dzisiaj-w-betlejem-proste-nuty/ | 3/4 | 96 | 12 |
+| Przybieżeli do Betlejem | https://prostenuty.pl/przybiezeli-do-betlejem-jak-zagrac-na-keyboardzie/ | 4/4 | 112 | 10 |
+| Gdy śliczna Panna | https://prostenuty.pl/gdy-sliczna-panna-proste-nuty/ | 4/4 | 72 | 12 |
+| Cicha noc | https://prostenuty.pl/cicha-noc-jak-zagrac-na-keyboardzie/ | 3/4 | 80 | 20 |
+| Lulajże Jezuniu | https://prostenuty.pl/lulajze-jezuniu-nuty-na-keyboard/ | 3/4 | 84 | 20 |
 
-- Melody: traditional Polish carol. Public domain.
-- Score: M. M. Mioduszewski, "Pastorałki i kolędy z melodyjami", Kraków 1843, carol 42 (Wikimedia Commons scan, public domain). Used to check the meter (3/4), the four lines and the line ends.
-- Pitches and rhythm: Wikimedia Commons CC0 MIDI "Lulajże, Jezuniu (kołysanka).mid" (soprano line, D major), transposed down 2 semitones to C major.
-- Open point: the last note of each line is 1.5 beats plus a 0.5 beat rest, as in the MIDI. The 1843 scan shows a half note. A person who reads the scan again can confirm the length.
-
-## Dzisiaj w Betlejem, Przybieżeli do Betlejem, Gdy śliczna Panna
-
-- Melodies: traditional Polish carols. Public domain.
-- Data: our own transcription of the traditional tunes (issue #11): first verse and refrain, right hand, C major, white keys only. No sheet music was copied.
-- Open point: no score or recording was available when the data was written. The pitches and lengths are a first draft. Tomasz must check them by ear (label needs-validation) and correct the data where the tune differs.
+- The melodies are traditional (Cicha noc: Franz Xaver Gruber, 1818). They are public domain.
+- Przybieżeli do Betlejem: the written score has B3 (59), below the lowest key of the app (60). The data are the score transposed up 12 semitones.
+- No song has a rest. The score of Lulajże Jezuniu has no rests at the line ends.
+- Cicha noc has no extra closing run after the last bar.
