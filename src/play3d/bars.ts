@@ -133,13 +133,11 @@ export function createBarPool(labels: LabelSet): BarPool {
 
   const placeAll = (frame: BarFrame): number => {
     let used = 0;
-    for (let at = 0; at < frame.notes.length; at += 1) {
-      const note = frame.notes[at];
+    for (const note of frame.notes) {
+      const x = keyX(note.pitch);
+      if (x === null || !isOnTrack(note, frame.songSec)) continue;
       const slot = slots[used];
       if (slot === undefined) break;
-      const x = note === undefined ? null : keyX(note.pitch);
-      if (note === undefined || x === null) continue;
-      if (!isOnTrack(note, frame.songSec)) continue;
       place(slot, note, x, frame);
       used += 1;
     }
