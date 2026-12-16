@@ -28,3 +28,5 @@ Issue 41 replaces the 3D band of the hand view (ADR 0006) with one full-window 3
 ## E2E timeout
 
 The 3D scene loads in 3 to 7 seconds on software WebGL. The Playwright `expect` timeout is 20 seconds, so a slow CI runner does not fail the ready checks.
+
+The test timeout is 90 seconds. On software WebGL the 3D tests take 10 to 30 seconds each, and the click test with two screenshots hit the 30 second default on a slow runner.
