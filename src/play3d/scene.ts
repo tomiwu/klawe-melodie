@@ -22,7 +22,11 @@ import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeom
 import { KEY_COLOURS, colourOf, isMiddleC } from "../notes/colours";
 import { BLACK_PITCHES, WHITE_PITCHES, keyX } from "../hand/layout";
 import type { KeyboardView, Mark } from "../ui/keyboard";
+import type { GameScene } from "../render/blocks";
+import { createBarPool, type BarInfo } from "./bars";
 import { FOV, KEYBOARD_BACK_Z, fitCamera } from "./camera";
+import { NO_LABELS, createLabels, type LabelSet } from "./labels";
+import { createTrack, type Track } from "./track";
 
 export const KEY_LENGTH = 6;
 export const KEY_HEIGHT = 0.5;
@@ -55,6 +59,8 @@ export interface PlayScene {
   keys: ReadonlyMap<number, Mesh>;
   lanes: ReadonlyMap<number, Mesh>;
   mark: KeyboardView["mark"];
+  update: (game: GameScene | null) => void;
+  bars: () => BarInfo[];
   fit: (aspect: number) => void;
   pick: (x: number, y: number) => number | null;
 }
@@ -68,10 +74,12 @@ interface Shared {
   dotGeometry: CircleGeometry;
   dot: MeshBasicMaterial;
   strips: Map<string, MeshBasicMaterial>;
+  track: Track;
 }
 
 function createShared(): Shared {
   return {
+    track: createTrack(-KEY_LENGTH / 2),
     white: new MeshPhysicalMaterial({
       color: KEY_COLOURS.white,
       roughness: 0.28,
@@ -144,17 +152,18 @@ function shadowed(mesh: Mesh): Mesh {
 function whiteKey(shared: Shared, pitch: number): Mesh {
   const key = shadowed(new Mesh(shared.whiteGeometry, shared.white));
   key.position.set(keyX(pitch) ?? 0, homeY(pitch), 0);
-  key.add(sticker(shared, pitch));
+  key.add(
+    sticker(shared, pitch),
+    shared.track.pad(pitch, { centreZ: 0, topY: KEY_HEIGHT / 2 }),
+  );
   return key;
 }
 
 function blackKey(shared: Shared, pitch: number): Mesh {
   const key = shadowed(new Mesh(shared.blackGeometry, shared.black));
-  key.position.set(
-    keyX(pitch) ?? 0,
-    homeY(pitch),
-    -(KEY_LENGTH - BLACK_LENGTH) / 2,
-  );
+  const centreZ = -(KEY_LENGTH - BLACK_LENGTH) / 2;
+  key.position.set(keyX(pitch) ?? 0, homeY(pitch), centreZ);
+  key.add(shared.track.pad(pitch, { centreZ, topY: BLACK_HEIGHT / 2 }));
   return key;
 }
 
@@ -301,12 +310,29 @@ function markKey(key: Mesh | undefined, pitch: number, on: boolean): void {
   if (key) key.position.y = homeY(pitch) - (on ? KEY_TRAVEL : 0);
 }
 
-export function createPlayScene(): PlayScene {
+export interface PlayOptions {
+  makeCanvas?: () => HTMLCanvasElement;
+}
+
+export function createPlayScene(options: PlayOptions = {}): PlayScene {
   const scene = new Scene();
   scene.background = new Color(BACKGROUND);
-  const keyboard = buildKeys(createShared());
+  const shared = createShared();
+  const keyboard = buildKeys(shared);
   const lanes = buildLanes();
-  scene.add(keyboard.group, buildBody(), lanes.group, ...buildLights());
+  const labels: LabelSet =
+    options.makeCanvas === undefined
+      ? NO_LABELS
+      : createLabels(options.makeCanvas);
+  const pool = createBarPool(labels);
+  scene.add(
+    keyboard.group,
+    buildBody(),
+    lanes.group,
+    shared.track.hitLine,
+    pool.group,
+    ...buildLights(),
+  );
   const camera = new PerspectiveCamera(FOV, 1, 1, 600);
   const raycaster = new Raycaster();
 
@@ -339,6 +365,8 @@ export function createPlayScene(): PlayScene {
     keys: keyboard.keys,
     lanes: lanes.lanes,
     mark,
+    update: pool.update,
+    bars: pool.snapshot,
     fit,
     pick,
   };

@@ -5,6 +5,7 @@ declare global {
   interface Window {
     __midiOut: number[][];
     __midiOutStamps: (number | null)[];
+    __playBars?: () => { pitch: number; frontZ: number; backZ: number }[];
     __midiReplay: (recording: Recording, factor?: number) => Promise<void>;
   }
 }

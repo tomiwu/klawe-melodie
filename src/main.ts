@@ -164,6 +164,7 @@ interface HandStage {
 async function loadPlayView(
   container: HTMLElement,
   input: KeyboardInput,
+  sceneAt: (nowMs: number) => GameScene | null,
   onLost: () => void,
 ): Promise<StageView | null> {
   try {
@@ -176,7 +177,13 @@ async function loadPlayView(
     renderer.setPixelRatio(cappedPixelRatio(window.devicePixelRatio));
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = three.PCFShadowMap;
-    const scene = createPlayScene();
+    const scene = createPlayScene({
+      makeCanvas: () => document.createElement("canvas"),
+    });
+    Object.defineProperty(window, "__playBars", {
+      value: scene.bars,
+      configurable: true,
+    });
     const environment = new three.PMREMGenerator(renderer);
     scene.scene.environment = environment.fromScene(
       new RoomEnvironment(),
@@ -193,6 +200,7 @@ async function loadPlayView(
     container.replaceChildren(canvas);
     const view = createPlayView({
       scene,
+      sceneAt,
       renderer,
       surface: {
         cssSize: () => ({
@@ -247,10 +255,11 @@ async function loadPlayView(
 function buildHandStage(
   container: HTMLElement,
   input: KeyboardInput,
+  sceneAt: (nowMs: number) => GameScene | null,
   onVisible: (visible: boolean) => void,
 ): HandStage {
   const stage = createStage({
-    load: (onLost) => loadPlayView(container, input, onLost),
+    load: (onLost) => loadPlayView(container, input, sceneAt, onLost),
     render: (visible, state) => {
       container.hidden = !visible;
       if (state === null) delete container.dataset["state"];
@@ -572,10 +581,15 @@ function start(
     keyboard.hidden = !keyboardShown(keyboardWanted, handVisible);
     stage.show(playing && !handVisible);
   };
-  const handStage = buildHandStage(handBox, input, (visible) => {
-    handVisible = visible;
-    applyKeyboard();
-  });
+  const handStage = buildHandStage(
+    handBox,
+    input,
+    (nowMs) => app.frame(nowMs),
+    (visible) => {
+      handVisible = visible;
+      applyKeyboard();
+    },
+  );
   const link = connectKeyboard(bus, {
     mark: (pitch, mark, on) => {
       keyboardView.mark(pitch, mark, on);

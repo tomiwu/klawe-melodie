@@ -1,5 +1,6 @@
 import type { Camera, Scene } from "three";
 import { describe, expect, it } from "vitest";
+import type { GameScene } from "../render/blocks";
 import type { PlayScene } from "./scene";
 import { MAX_PIXEL_RATIO, cappedPixelRatio, createPlayView } from "./view";
 
@@ -10,18 +11,32 @@ function setup() {
   const rendered: [Scene, Camera][] = [];
   const resized: { width: number; height: number }[] = [];
   const marks: string[] = [];
+  const updates: (GameScene | null)[] = [];
+  const game = { songSec: 1 } as unknown as GameScene;
+  const order: string[] = [];
   const cancelled: number[] = [];
   const scene = {
     scene: {},
     camera: {},
     fit: (aspect: number) => fits.push(aspect),
+    update: (next: GameScene | null) => {
+      order.push("update");
+      updates.push(next);
+    },
+    bars: () => [],
     mark: (pitch: number, kind: string, on: boolean) =>
       marks.push(`${String(pitch)} ${kind} ${String(on)}`),
     pick: () => 64,
   } as unknown as PlayScene;
   const view = createPlayView({
     scene,
-    renderer: { render: (s, c) => rendered.push([s, c]) },
+    sceneAt: (nowMs) => (nowMs > 16 ? null : game),
+    renderer: {
+      render: (s, c) => {
+        order.push("render");
+        rendered.push([s, c]);
+      },
+    },
     surface: {
       cssSize: () => ({ width: 900, height: 300 }),
       pixelRatio: () => 2,
@@ -40,7 +55,19 @@ function setup() {
     callback = null;
     next?.();
   };
-  return { view, frame, fits, rendered, resized, marks, cancelled, scene };
+  return {
+    view,
+    frame,
+    fits,
+    rendered,
+    resized,
+    marks,
+    cancelled,
+    scene,
+    updates,
+    game,
+    order,
+  };
 }
 
 describe("play view", () => {
@@ -59,6 +86,15 @@ describe("play view", () => {
     expect(rendered[0]?.[0]).toBe(scene.scene);
     expect(rendered[0]?.[1]).toBe(scene.camera);
     expect(resized).toEqual([{ width: 1800, height: 600 }]);
+  });
+
+  it("updates the scene from the game before each render", () => {
+    const { view, frame, updates, game, order } = setup();
+    view.start();
+    frame();
+    frame();
+    expect(updates).toEqual([game, null]);
+    expect(order).toEqual(["update", "render", "update", "render"]);
   });
 
   it("stops the loop", () => {
