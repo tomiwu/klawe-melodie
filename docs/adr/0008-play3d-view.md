@@ -24,3 +24,7 @@ Issue 41 replaces the 3D band of the hand view (ADR 0006) with one full-window 3
 
 - Three.js loads only when the option is on, so the start bundle stays small.
 - The 3D play screen has no blocks and no hand yet.
+
+## E2E timeout
+
+The 3D scene loads in 3 to 7 seconds on software WebGL. The Playwright `expect` timeout is 20 seconds, so a slow CI runner does not fail the ready checks.
