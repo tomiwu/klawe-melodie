@@ -25,6 +25,14 @@ const WHITE_KEY_TEXT = [
 // Black-key block colour (PRD D9).
 export const BLACK_KEY_COLOUR = "#37474F";
 
+// Colours of the keys. The on-screen keyboard (CSS in `index.html`) and the
+// 3D hand view use these values, so both keyboards look the same.
+export const KEY_COLOURS = {
+  white: "#fafafa",
+  black: "#000000",
+  target: "#ffd600",
+} as const;
+
 export const MIDDLE_C = 60;
 
 const PITCH_CLASS_COUNT = 12;

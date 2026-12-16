@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
+  KEY_COLOURS,
   WHITE_KEYS_FROM_MIDDLE_C,
   colourOf,
   isBlackKey,
@@ -76,5 +78,24 @@ describe("isBlackKey", () => {
         expect(isBlackKey(base + pc)).toBe(blackClasses.includes(pc));
       }
     }
+  });
+});
+
+describe("key colours shared by both keyboards", () => {
+  it("has the white key, black key and target colours", () => {
+    expect(KEY_COLOURS).toEqual({
+      white: "#fafafa",
+      black: "#000000",
+      target: "#ffd600",
+    });
+  });
+
+  it("uses the same values in the CSS of the on-screen keyboard", () => {
+    const css = readFileSync("index.html", "utf8").toLowerCase();
+    const background = (selector: string, colour: string): RegExp =>
+      new RegExp(`${selector} \\{[^}]*background: ${colour};`);
+    expect(css).toMatch(background("#keyboard \\.white", KEY_COLOURS.white));
+    expect(css).toMatch(background("#keyboard \\.black", KEY_COLOURS.black));
+    expect(css).toContain(`outline: 4px solid ${KEY_COLOURS.target};`);
   });
 });
