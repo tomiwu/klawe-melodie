@@ -455,3 +455,72 @@ describe("drawGame pads", () => {
     expect(flashing.of("roundRect")).toEqual(plain.of("roundRect"));
   });
 });
+
+describe("finger badge (issue 34)", () => {
+  const frame: Frame = {
+    nowMs: 5000,
+    size: { width: 1500, height: 800 },
+    pixelRatio: 1,
+  };
+  const notes: FallingNote[] = [
+    { pitch: 60, startSec: 1, durationSec: 1 },
+    { pitch: 64, startSec: 1, durationSec: 1 },
+  ];
+  const scene = {
+    notes,
+    songSec: 1,
+    hints: true,
+    large: false,
+    shake: null,
+    pads: NO_FEEDBACK,
+  };
+
+  it("draws a white badge with the finger number at the bottom of a block", () => {
+    const canvas = createFakeCanvas();
+    drawBlock(canvas, lane(72), rect, 72, false, false, 3);
+    const [circle] = canvas.of("arc");
+    expect(circle?.fillStyle).toBe("white");
+    expect(Number(circle?.args[1])).toBeGreaterThan(530 + 100);
+    expect(Number(circle?.args[1])).toBeLessThan(680);
+    const [text] = canvas.of("fillText");
+    expect(text?.args[0]).toBe("3");
+  });
+
+  it("moves the label above the badge", () => {
+    const plain = createFakeCanvas();
+    drawBlock(plain, lane(72), rect, 72, true);
+    const badge = createFakeCanvas();
+    drawBlock(badge, lane(72), rect, 72, true, false, 2);
+    const plainY = Number(plain.of("fillText")[0]?.args[2]);
+    const label = badge.of("fillText")[0];
+    expect(label?.args[0]).toBe("do");
+    expect(Number(label?.args[2])).toBeLessThan(plainY);
+  });
+
+  it("draws no badge on a block that is too short for it", () => {
+    const canvas = createFakeCanvas();
+    drawBlock(canvas, lane(72), { y: 660, height: 20 }, 72, false, false, 3);
+    expect(canvas.of("arc")).toHaveLength(0);
+  });
+
+  it("draws the badge on the block of the finger index only", () => {
+    const canvas = createFakeCanvas();
+    drawGame(canvas, frame, { ...scene, finger: { index: 1, number: 4 } });
+    const numbers = canvas
+      .of("fillText")
+      .map((call) => String(call.args[0]))
+      .filter((text) => /^\d$/.test(text));
+    expect(numbers).toEqual(["4"]);
+  });
+
+  it("draws no badge without a finger", () => {
+    const absent = createFakeCanvas();
+    drawGame(absent, frame, scene);
+    const none = createFakeCanvas();
+    drawGame(none, frame, { ...scene, finger: null });
+    expect(none.calls).toEqual(absent.calls);
+    const badge = createFakeCanvas();
+    drawGame(badge, frame, { ...scene, finger: { index: 1, number: 4 } });
+    expect(badge.of("arc").length).toBe(absent.of("arc").length + 1);
+  });
+});

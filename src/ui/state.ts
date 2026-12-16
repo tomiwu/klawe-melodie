@@ -63,3 +63,7 @@ export function setHints(state: UiState, hints: boolean): UiState {
 export function setProgram(state: UiState, program: number): UiState {
   return isProgram(program) ? withOptions(state, { program }) : state;
 }
+
+export function setHandView(state: UiState, handView: boolean): UiState {
+  return withOptions(state, { handView });
+}

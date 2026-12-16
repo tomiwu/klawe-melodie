@@ -1,6 +1,7 @@
 // One game of the mode "Posłuchaj". It joins the pure schedule of
 // `listen-mode` to a clock and to a MIDI sink (the Roland or the synth).
 // No DOM. The blocks and the sound use the same song time.
+import { blockFinger, createHandGuide, type HandCue } from "../hand/guide";
 import type { MidiSink } from "../midi/types";
 import type { GameScene } from "../render/blocks";
 import type { Song } from "../songs/types";
@@ -20,6 +21,8 @@ import { songSeconds, toFallingNotes } from "./wait-mode";
 
 export interface ListenSessionOptions extends ListenOptions {
   hints?: boolean;
+  // Show the finger of the current note (issue 34).
+  handView?: boolean;
 }
 
 export function createListenSession(
@@ -30,6 +33,7 @@ export function createListenSession(
   onDone: () => void,
 ): Game {
   const notes = toFallingNotes(song);
+  const guide = options.handView === true ? createHandGuide(song) : null;
   const schedule = buildSchedule(song, options);
   const lastMs = endMs(schedule);
   let songMs = 0;
@@ -48,6 +52,10 @@ export function createListenSession(
       if (startsNote(message)) started += 1;
     }
   };
+
+  // The note that sounds now. Before the first note: the first note.
+  const current = (): number => Math.max(started - 1, 0);
+  const hand = (): HandCue | null => guide?.cue(current()) ?? null;
 
   const finish = (): void => {
     if (over || cursor < schedule.length || songMs < lastMs) return;
@@ -77,10 +85,12 @@ export function createListenSession(
         large: false,
         shake: null,
         pads: { pulse: [], cues: [], flashOnStart: true },
+        finger: blockFinger(hand()),
       } satisfies GameScene;
     },
     targets: () => [],
     index: () => started,
+    hand,
     tick: advanceTo,
     stop: () => {
       if (stopped) return;

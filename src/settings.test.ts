@@ -112,6 +112,7 @@ describe("game options (PRD D6, D11, D12)", () => {
       speed: 60,
       hints: true,
       program: 0,
+      handView: false,
     });
     expect(loadOptions(fakeStorage())).toEqual(DEFAULT_OPTIONS);
   });
@@ -123,6 +124,7 @@ describe("game options (PRD D6, D11, D12)", () => {
       speed: 50,
       hints: false,
       program: 73,
+      handView: true,
     } as const;
     saveOptions(storage, options);
     expect(JSON.parse(storage.data[OPTIONS_KEY] ?? "")).toEqual(options);
@@ -152,7 +154,17 @@ describe("game options (PRD D6, D11, D12)", () => {
       speed: 60,
       hints: false,
       program: 0,
+      handView: false,
     });
+  });
+
+  it("keeps a stored hand view choice and replaces a bad one", () => {
+    const on = JSON.stringify({ handView: true });
+    expect(loadOptions(fakeStorage({ [OPTIONS_KEY]: on })).handView).toBe(true);
+    const bad = JSON.stringify({ handView: "yes" });
+    expect(loadOptions(fakeStorage({ [OPTIONS_KEY]: bad })).handView).toBe(
+      false,
+    );
   });
 
   it("lists the four sounds of the setting Brzmienie (PRD D17)", () => {

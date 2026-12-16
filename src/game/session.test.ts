@@ -255,3 +255,44 @@ describe("pad feedback", () => {
     ]);
   });
 });
+
+describe("hand cue (issue 34)", () => {
+  function handSession(handView: boolean | undefined) {
+    return createWaitSession(
+      song,
+      { speed: 100, hints: true, rule: "exact", handView },
+      () => undefined,
+    );
+  }
+
+  it("gives no cue and no badge when the hand view is off", () => {
+    for (const flag of [undefined, false]) {
+      const session = handSession(flag);
+      expect(session.hand()).toBeNull();
+      expect(session.frame(0).finger).toBeNull();
+    }
+  });
+
+  it("gives the position and the finger of the current note", () => {
+    const session = handSession(true);
+    expect(session.hand()).toEqual({
+      index: 0,
+      pitch: 60,
+      position: 0,
+      finger: 1,
+    });
+    expect(session.frame(0).finger).toEqual({ index: 0, number: 1 });
+  });
+
+  it("keeps the expected finger after a wrong key and moves on after a right key", () => {
+    const session = handSession(true);
+    session.onNote(on(65), 0);
+    expect(session.hand()?.finger).toBe(1);
+    expect(session.frame(0).finger).toEqual({ index: 0, number: 1 });
+    session.onNote(on(60), 10);
+    expect(session.hand()).toMatchObject({ index: 1, pitch: 62, finger: 2 });
+    session.onNote(on(62), 20);
+    expect(session.hand()).toBeNull();
+    expect(session.frame(30).finger).toBeNull();
+  });
+});

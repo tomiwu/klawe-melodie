@@ -2,6 +2,7 @@
 // `wait-mode` to a clock and to the notes of the input bus. No DOM.
 import type { NoteEvent } from "../input/bus";
 import type { GameScene, Shake } from "../render/blocks";
+import { blockFinger, createHandGuide, type HandCue } from "../hand/guide";
 import { pruneCues, type PadCue } from "../render/pads";
 import type { Song } from "../songs/types";
 import { targetPitches, type MatchRule } from "./match";
@@ -27,6 +28,8 @@ export interface SessionOptions {
   hints: boolean;
   // What counts as a right key.
   rule: MatchRule;
+  // Show the finger of the current note (issue 34).
+  handView?: boolean;
 }
 
 // What the app needs from the game of any mode.
@@ -39,6 +42,9 @@ export interface Game {
   targets: () => number[];
   // Index of the current note. A test hook.
   index: () => number;
+  // The hand cue of the current note. Null when the hand view is off or the
+  // song is over.
+  hand: () => HandCue | null;
   // The app calls this on a timer, also when no frame is drawn.
   tick: (nowMs: number) => void;
   // The screen is left: end every sound that the game started.
@@ -51,6 +57,7 @@ export function createWaitSession(
   onDone: () => void,
 ): Game {
   const notes = toFallingNotes(song);
+  const guide = options.handView === true ? createHandGuide(song) : null;
   let state: WaitState = startWait(song);
   let shake: Shake | null = null;
   let lastMs: number | null = null;
@@ -61,6 +68,8 @@ export function createWaitSession(
     const note = currentNote(state);
     return note === null ? [] : targetPitches(options.rule, note.pitch);
   };
+
+  const hand = (): HandCue | null => guide?.cue(state.index) ?? null;
 
   const handleNoteOn = (pitch: number, nowMs: number): void => {
     const wasOver = isDone(state);
@@ -97,10 +106,12 @@ export function createWaitSession(
           cues,
           flashOnStart: false,
         },
+        finger: blockFinger(hand()),
       };
     },
     targets,
     index: () => state.index,
+    hand,
     tick: () => undefined,
     stop: () => undefined,
   };

@@ -21,6 +21,7 @@ game/mode "Posłuchaj" -> midi/output -> Web MIDI output -> Roland sound
 | `src/game/` | Timeline, speed, mode rules (Posłuchaj, Znajdź kolor, Poczekaj na mnie). Pure code. |
 | `src/render/` | Canvas 2D drawing of lanes, blocks, target row (pads) and hit line. |
 | `src/ui/` | Screens (home, probe, play, done), on-screen keyboard, computer keys, MIDI monitor. |
+| `src/hand/` | Optional 3D view of the right hand (issue 34). Pure parts: positions P1 to P4, the finger of each note, the key layout, the motion. `scene.ts` builds the Three.js objects and runs in Node. `view.ts` is the frame loop with a renderer behind a small interface. Three.js loads lazily, only when the option "Pokaż ułożenie rąk" is on. |
 | `src/audio/` | Web Audio fallback synth. |
 | `src/i18n/pl.ts` | All Polish UI strings. |
 | `test/fixtures/midi/` | Recorded MIDI sequences (JSON). |

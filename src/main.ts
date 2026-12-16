@@ -8,6 +8,8 @@ import {
   type AudioContextLike,
   type Synth,
 } from "./audio/synth";
+import type { HandCue } from "./hand/guide";
+import type { HandView } from "./hand/view";
 import { DEMO_NOTES, DEMO_SPEED } from "./demo";
 import type { MidiAccessLike } from "./midi/types";
 import {
@@ -159,6 +161,117 @@ function buildGameStage(
   };
 }
 
+// The 3D hand view (issue 34). Three.js loads at the first use, so the start
+// bundle stays small. Without WebGL the view stays hidden and the app works.
+interface HandStage {
+  show: (on: boolean) => void;
+  setCue: (cue: HandCue | null) => void;
+}
+
+// A white round badge with the finger number, drawn on a canvas.
+function badgeCanvas(finger: number): HTMLCanvasElement {
+  const size = 128;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const context = canvas.getContext("2d");
+  if (context === null) return canvas;
+  context.fillStyle = "#ffffff";
+  context.beginPath();
+  context.arc(size / 2, size / 2, size / 2 - 4, 0, Math.PI * 2);
+  context.fill();
+  context.lineWidth = 6;
+  context.strokeStyle = "#212121";
+  context.stroke();
+  context.fillStyle = "#212121";
+  context.font = `bold ${String(size * 0.62)}px sans-serif`;
+  context.textAlign = "center";
+  context.textBaseline = "middle";
+  context.fillText(String(finger), size / 2, size / 2 + 4);
+  return canvas;
+}
+
+async function loadHandView(container: HTMLElement): Promise<HandView | null> {
+  try {
+    const three = await import("three");
+    const { createHandScene } = await import("./hand/scene");
+    const { createHandView } = await import("./hand/view");
+    const renderer = new three.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(window.devicePixelRatio);
+    renderer.domElement.setAttribute("aria-label", pl.hand.label);
+    container.replaceChildren(renderer.domElement);
+    const scene = createHandScene(
+      (finger) => new three.CanvasTexture(badgeCanvas(finger)),
+    );
+    return createHandView({
+      scene,
+      renderer,
+      surface: {
+        cssSize: () => ({
+          width: container.clientWidth,
+          height: container.clientHeight,
+        }),
+        pixelRatio: () => window.devicePixelRatio,
+        resize: () => {
+          renderer.setSize(
+            container.clientWidth,
+            container.clientHeight,
+            false,
+          );
+        },
+      },
+      clock: { now: () => performance.now() },
+      requestFrame: (callback) => requestAnimationFrame(callback),
+      cancelFrame: (id) => {
+        cancelAnimationFrame(id);
+      },
+    });
+  } catch (error) {
+    console.error("Hand view off. WebGL is not available.", error);
+    return null;
+  }
+}
+
+function buildHandStage(container: HTMLElement): HandStage {
+  let wanted = false;
+  let running = false;
+  let cue: HandCue | null = null;
+  let view: HandView | null = null;
+  let loading = false;
+  const update = (): void => {
+    const visible = wanted && view !== null;
+    container.hidden = !visible;
+    document.body.classList.toggle("hand-on", visible);
+    if (visible === running) return;
+    running = visible;
+    if (visible) view?.start();
+    else view?.stop();
+  };
+  return {
+    show: (on) => {
+      wanted = on;
+      if (on && view === null && !loading) {
+        loading = true;
+        void loadHandView(container).then((loaded) => {
+          view = loaded;
+          // Test hook (hidden attribute): the state of the hand view.
+          container.dataset["state"] = loaded ? "ready" : "unavailable";
+          view?.setCue(cue);
+          update();
+        });
+      }
+      update();
+    },
+    setCue: (next) => {
+      cue = next;
+      view?.setCue(next);
+      // Test hooks (hidden attributes): the finger and the position.
+      container.dataset["finger"] = String(next?.finger ?? "");
+      container.dataset["position"] = String(next?.position ?? "");
+    },
+  };
+}
+
 function makeDemoButton(onClick: () => void): HTMLElement {
   const button = makeText("button", "demo", pl.demo);
   button.addEventListener("click", onClick);
@@ -190,6 +303,7 @@ interface HomeHandlers {
   onMode: (mode: Mode) => void;
   onSpeed: (percent: number) => void;
   onHints: (on: boolean) => void;
+  onHandView: (on: boolean) => void;
   onSound: (program: number) => void;
   onAction: (action: AppAction) => void;
 }
@@ -253,6 +367,7 @@ function makeHomeForm(form: HomeForm, on: HomeHandlers): HTMLElement[] {
     }),
     makeSlider(form.speed, on.onSpeed),
     makeSwitch("hints", form.hints, on.onHints),
+    makeSwitch("hand-view", form.handView, on.onHandView),
     makeText("span", "sound-label", form.soundLabel),
     makeChoices("sound", form.sounds, (id) => {
       on.onSound(Number(id));
@@ -457,6 +572,7 @@ function start(
   canvas: HTMLCanvasElement,
   keyboard: HTMLElement,
   monitorBox: HTMLElement,
+  handBox: HTMLElement,
   songs: readonly Song[],
 ): void {
   const bus = createBus();
@@ -464,6 +580,7 @@ function start(
   const input = createKeyboardInput(bus.emit);
   const link = connectKeyboard(bus, buildKeyboard(keyboard, input));
   const stage = buildGameStage(canvas, (nowMs) => app.frame(nowMs));
+  const handStage = buildHandStage(handBox);
   wireComputerKeys(bus);
   window.addEventListener("blur", input.releaseAll);
   const panel = buildPanel(monitorBox, (action) => {
@@ -484,12 +601,14 @@ function start(
       root.dataset["midiIn"] = String(count);
     },
     onTarget: link.setTargets,
+    onHand: handStage.setCue,
     // Test hook (hidden attribute): the index of the current note.
     onNoteIndex: (index) => {
       root.dataset["noteIndex"] = String(index);
     },
     render: (view) => {
       stage.show(view.screen === "play");
+      handStage.show(view.handView);
       keyboard.hidden = !view.keyboardVisible;
       drawView(
         root,
@@ -513,6 +632,9 @@ function start(
           onHints: (on) => {
             app.setHints(on);
           },
+          onHandView: (on) => {
+            app.setHandView(on);
+          },
           onSound: (program) => {
             app.setProgram(program);
           },
@@ -534,6 +656,7 @@ const root = document.getElementById("app");
 const stage = document.getElementById("stage");
 const keyboard = document.getElementById("keyboard");
 const monitorBox = document.getElementById("monitor");
+const handBox = document.getElementById("hand");
 
 async function fetchText(url: string): Promise<string> {
   const response = await fetch(url);
@@ -557,6 +680,7 @@ async function boot(
   canvas: HTMLCanvasElement,
   keyboard: HTMLElement,
   monitorBox: HTMLElement,
+  handBox: HTMLElement,
 ): Promise<void> {
   const { songs, errors } = await loadSongs(
     fetchText,
@@ -564,9 +688,15 @@ async function boot(
   );
   for (const error of errors) console.error(`Song skipped. ${error}`);
   if (songs.length === 0) showNoSongs(root);
-  else start(root, canvas, keyboard, monitorBox, songs);
+  else start(root, canvas, keyboard, monitorBox, handBox, songs);
 }
 
-if (root && keyboard && monitorBox && stage instanceof HTMLCanvasElement) {
-  void boot(root, stage, keyboard, monitorBox);
+if (
+  root &&
+  keyboard &&
+  monitorBox &&
+  handBox &&
+  stage instanceof HTMLCanvasElement
+) {
+  void boot(root, stage, keyboard, monitorBox, handBox);
 }

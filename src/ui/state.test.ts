@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_OPTIONS } from "../settings";
 import {
   initialState,
+  setHandView,
   setHints,
   setProgram,
   setMode,
@@ -88,6 +89,10 @@ describe("option changes on the home screen", () => {
     expect(setHints(home, false).options.hints).toBe(false);
   });
 
+  it("sets the hand view", () => {
+    expect(setHandView(home, true).options.handView).toBe(true);
+  });
+
   it("sets the program", () => {
     expect(setProgram(home, 73).options.program).toBe(73);
   });
@@ -110,5 +115,6 @@ describe("option changes on the home screen", () => {
     expect(setProgram(state, 8)).toBe(state);
     expect(setSpeed(state, 30)).toBe(state);
     expect(setHints(state, false)).toBe(state);
+    expect(setHandView(state, true)).toBe(state);
   });
 });

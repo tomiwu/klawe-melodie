@@ -48,7 +48,9 @@ test("the options survive a reload", async ({ page }) => {
   await page.getByRole("switch", { name: "Podpowiedzi" }).uncheck();
   expect(
     await page.evaluate((key) => localStorage.getItem(key), OPTIONS_KEY),
-  ).toBe('{"mode":"listen","speed":35,"hints":false,"program":0}');
+  ).toBe(
+    '{"mode":"listen","speed":35,"hints":false,"program":0,"handView":false}',
+  );
   await page.reload();
   await expect(page.getByRole("button", { name: "Posłuchaj" })).toHaveAttribute(
     "aria-pressed",

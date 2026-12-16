@@ -54,6 +54,8 @@ export interface HomeForm {
   modes: Choice[];
   speed: SpeedSlider;
   hints: KeyboardSwitch;
+  // The option "Pokaż ułożenie rąk" (issue 34).
+  handView: KeyboardSwitch;
   // The setting "Brzmienie": the sound of the Roland in "Posłuchaj".
   soundLabel: string;
   sounds: Choice[];
@@ -83,6 +85,8 @@ export interface View {
   home: HomeForm | null;
   // The song title on the play screen. Null on other screens.
   title: string | null;
+  // Whether the 3D view of the hand is shown: the play screen, option on.
+  handView: boolean;
 }
 
 export interface AppModel {
@@ -133,6 +137,7 @@ function homeForm(model: AppModel): HomeForm {
       text: pl.home.tempoValue(options.speed),
     },
     hints: { label: pl.home.hints, checked: options.hints },
+    handView: { label: pl.home.handView, checked: options.handView },
     soundLabel: pl.home.sound,
     sounds: PROGRAMS.map((program) => ({
       id: String(program),
@@ -156,6 +161,7 @@ function plainView(model: AppModel, extra: Partial<View>): View {
     keyboardSwitch: null,
     home: null,
     title: null,
+    handView: false,
     ...extra,
   };
 }
@@ -225,6 +231,7 @@ function playView(model: AppModel): View {
   const song = model.songs.find((item) => item.id === model.songId);
   return plainView(model, {
     title: song?.title ?? null,
+    handView: model.options.handView,
     buttons: buttons(["back"]),
   });
 }
