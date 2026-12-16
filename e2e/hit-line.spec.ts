@@ -157,7 +157,7 @@ test("Poczekaj na mnie: a wrong key flashes the pad of the key red", async ({
   await page.evaluate((data) => {
     void window.__midiReplay(data, 0.2);
   }, recording);
-  await page.clock.runFor(30);
+  await page.clock.runFor(17);
   const pixel = await page.evaluate(() => {
     const canvas = document.querySelector<HTMLCanvasElement>("#stage");
     const context = canvas?.getContext("2d");

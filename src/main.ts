@@ -30,6 +30,7 @@ import {
   connectKeyboard,
   createKeyboardInput,
   keyModels,
+  keyboardShown,
   type KeyboardInput,
   type KeyboardView,
   type KeyModel,
@@ -232,7 +233,10 @@ async function loadHandView(container: HTMLElement): Promise<HandView | null> {
   }
 }
 
-function buildHandStage(container: HTMLElement): HandStage {
+function buildHandStage(
+  container: HTMLElement,
+  onVisible: (visible: boolean) => void,
+): HandStage {
   let wanted = false;
   let running = false;
   let cue: HandCue | null = null;
@@ -242,6 +246,7 @@ function buildHandStage(container: HTMLElement): HandStage {
     const visible = wanted && view !== null;
     container.hidden = !visible;
     document.body.classList.toggle("hand-on", visible);
+    onVisible(visible);
     if (visible === running) return;
     running = visible;
     if (visible) view?.start();
@@ -265,9 +270,10 @@ function buildHandStage(container: HTMLElement): HandStage {
     setCue: (next) => {
       cue = next;
       view?.setCue(next);
-      // Test hooks (hidden attributes): the finger and the position.
+      // Test hooks (hidden attributes): the finger, the position and the key.
       container.dataset["finger"] = String(next?.finger ?? "");
       container.dataset["position"] = String(next?.position ?? "");
+      container.dataset["pitch"] = String(next?.pitch ?? "");
     },
   };
 }
@@ -580,7 +586,17 @@ function start(
   const input = createKeyboardInput(bus.emit);
   const link = connectKeyboard(bus, buildKeyboard(keyboard, input));
   const stage = buildGameStage(canvas, (nowMs) => app.frame(nowMs));
-  const handStage = buildHandStage(handBox);
+  // The on-screen keyboard follows the saved choice, but not while the 3D
+  // hand view is visible. The hand view can get ready after the render.
+  let keyboardWanted = false;
+  let handVisible = false;
+  const applyKeyboard = (): void => {
+    keyboard.hidden = !keyboardShown(keyboardWanted, handVisible);
+  };
+  const handStage = buildHandStage(handBox, (visible) => {
+    handVisible = visible;
+    applyKeyboard();
+  });
   wireComputerKeys(bus);
   window.addEventListener("blur", input.releaseAll);
   const panel = buildPanel(monitorBox, (action) => {
@@ -609,7 +625,8 @@ function start(
     render: (view) => {
       stage.show(view.screen === "play");
       handStage.show(view.handView);
-      keyboard.hidden = !view.keyboardVisible;
+      keyboardWanted = view.keyboardVisible;
+      applyKeyboard();
       drawView(
         root,
         view,

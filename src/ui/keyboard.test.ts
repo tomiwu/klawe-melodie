@@ -5,6 +5,7 @@ import {
   connectKeyboard,
   createKeyboardInput,
   keyModels,
+  keyboardShown,
   pitchLabel,
   type KeyboardView,
 } from "./keyboard";
@@ -154,5 +155,17 @@ describe("connectKeyboard", () => {
     keyboard.disconnect();
     bus.emit({ type: "noteOn", note: 60, velocity: 90 });
     expect(calls).toEqual([]);
+  });
+});
+
+describe("keyboardShown", () => {
+  it("follows the saved choice while the hand view is hidden", () => {
+    expect(keyboardShown(true, false)).toBe(true);
+    expect(keyboardShown(false, false)).toBe(false);
+  });
+
+  it("hides the keyboard while the hand view is visible", () => {
+    expect(keyboardShown(true, true)).toBe(false);
+    expect(keyboardShown(false, true)).toBe(false);
   });
 });

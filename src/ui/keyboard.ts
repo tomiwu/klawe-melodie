@@ -30,6 +30,12 @@ const OCTAVE = 12;
 const OCTAVE_OFFSET = 1;
 const PERCENT = 100;
 
+// The 3D hand view shows a keyboard already (issue 39): the child must not see
+// two keyboards. The saved choice of the user does not change.
+export function keyboardShown(wanted: boolean, handVisible: boolean): boolean {
+  return wanted && !handVisible;
+}
+
 // Note name with octave, for example "C4" or "C#4".
 export function pitchLabel(pitch: number): string {
   const octave = Math.floor(pitch / OCTAVE) - OCTAVE_OFFSET;
