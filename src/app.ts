@@ -1,5 +1,3 @@
-// App controller: joins Web MIDI, the probe, the settings and the views.
-// It knows no DOM. The browser entry gives `render` and calls `tick`.
 import type { HandCue } from "./hand/guide";
 import type { MatchRule } from "./game/match";
 import { createListenSession } from "./game/listen-session";
@@ -47,58 +45,40 @@ import {
 } from "./ui/monitor-panel";
 import { buildView, type Action, type View } from "./ui/views";
 
-// The name of the downloaded recording. It is also the name inside the file.
-export const RECORDING_NAME = "monitor-recording";
+const RECORDING_NAME = "monitor-recording";
 
-export interface AppDeps {
-  // Null when the browser has no Web MIDI.
+interface AppDeps {
   requestMidi: (() => Promise<MidiAccessLike>) | null;
   storage: StorageLike;
-  // The songs of the home screen, in menu order. Not empty.
   songs: readonly Song[];
-  // Plays the song when no MIDI output is connected (PRD D19).
   synth: Synth;
   clock: Clock;
-  // MIDI input notes go to this bus.
   bus: NoteBus;
   render: (view: View) => void;
-  // Called with the running count of MIDI messages from the input.
   onMidiIn: (count: number) => void;
-  // The keys to highlight, or none (hints off, no game).
   onTarget: (pitches: readonly number[]) => void;
-  // Index of the current note of the game (0 when there is no game).
   onNoteIndex: (index: number) => void;
-  // The hand cue of the current note, or null (hand view off, no game).
   onHand: (cue: HandCue | null) => void;
-  // True when the URL has `?debug=1`: the MIDI monitor starts open.
   debug: boolean;
-  // Null hides the MIDI monitor panel.
   renderMonitor: (view: MonitorView | null) => void;
-  // Saves a text file for the user.
   download: (filename: string, text: string) => void;
 }
 
-// "finish" ends the song. The game will send it; no button has it.
 export type AppAction = Action | MonitorAction | "toggleMonitor" | "finish";
 
 export interface App {
   start: () => Promise<void>;
   dispatch: (action: AppAction) => void;
   tick: () => void;
-  // The scene to draw at the wall clock time `nowMs`. Null when no game runs.
   frame: (nowMs: number) => GameScene | null;
-  // The choices of the home screen.
   selectSong: (songId: string) => void;
   setMode: (mode: Mode) => void;
   setSpeed: (percent: number) => void;
   setHints: (on: boolean) => void;
-  // The 3D view of the right hand (issue 34).
   setHandView: (on: boolean) => void;
-  // The sound of the Roland: a Program Change number.
   setProgram: (program: number) => void;
 }
 
-// The match rule of each waiting mode. "Posłuchaj" has no rule: no key counts.
 const RULES: Partial<Record<Mode, MatchRule>> = {
   waitForMe: "exact",
   findColour: "colour",
@@ -119,7 +99,6 @@ export function createApp(deps: AppDeps): App {
   let lastPanel = "";
   let monitorOpen = deps.debug;
   const monitor = createMonitor();
-  // The choice of the user for the on-screen keyboard. Null: no choice yet.
   let keyboardChoice = loadShowKeyboard(deps.storage);
   const bindInput = createInputBinder((data) => {
     monitor.add("in", deps.clock.now(), data);
@@ -151,7 +130,6 @@ export function createApp(deps: AppDeps): App {
     deps.render(view);
   };
 
-  // The output that also tells the monitor about each message.
   const loggedSink = (output: MidiSink): MidiSink => ({
     send: (data, timestamp) => {
       monitor.add("out", deps.clock.now(), data);
@@ -177,7 +155,6 @@ export function createApp(deps: AppDeps): App {
     deps.renderMonitor(view);
   };
 
-  // "Posłuchaj" plays on the Roland, or on the synth when no output exists.
   const synthSink = createSynthSink(deps.synth, deps.clock);
   const listenSink = (): MidiSink =>
     selection.output ? loggedSink(selection.output) : synthSink;
@@ -205,8 +182,6 @@ export function createApp(deps: AppDeps): App {
     runner.start();
   };
 
-  // The note index that the last publish told. The frames of the canvas also
-  // move the game of "Posłuchaj", so the timer compares with this value.
   let published = 0;
 
   const publishGame = (): void => {
@@ -234,7 +209,6 @@ export function createApp(deps: AppDeps): App {
       finishGame,
     );
 
-  // Every mode has a game: the waiting modes and "Posłuchaj".
   const newGame = (): Game | null => {
     const song = deps.songs.find((item) => item.id === ui.songId);
     if (!song) return null;
@@ -243,7 +217,6 @@ export function createApp(deps: AppDeps): App {
     return createWaitSession(song, { ...ui.options, rule }, finishGame);
   };
 
-  // A game lives while the play screen is open. It ends its sound first.
   const syncGame = (before: Screen): void => {
     if (ui.screen === before) return;
     game?.stop();
@@ -264,7 +237,6 @@ export function createApp(deps: AppDeps): App {
     publishGame();
   });
 
-  // The game of "Posłuchaj" sends its messages from the timer as well.
   const tickGame = (): void => {
     const current = game;
     if (current === null) return;
@@ -282,7 +254,6 @@ export function createApp(deps: AppDeps): App {
     }
   };
 
-  // Apply a change of the home screen. Save the options when they change.
   const change = (next: UiState): void => {
     const optionsChanged = next.options !== ui.options;
     ui = next;
@@ -354,7 +325,7 @@ export function createApp(deps: AppDeps): App {
         drawMonitor();
       });
     } catch {
-      // No access: the home screen keeps showing "no keyboard".
+      return;
     }
   };
 

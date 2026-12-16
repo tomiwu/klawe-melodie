@@ -114,7 +114,6 @@ describe("createLazySynth", () => {
   });
 });
 
-// A Web Audio context that records the calls.
 function fakeContext() {
   const log: string[] = [];
   const oscillators: { type: string; frequency: { value: number } }[] = [];

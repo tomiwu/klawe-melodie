@@ -1,10 +1,7 @@
-// Computer keys as note input (PRD D20). Pure code: the browser entry passes
-// the key events. Key repeat is ignored.
 import { DEFAULT_VELOCITY } from "../midi/output";
 import type { NoteListener } from "../input/bus";
 import { noteForCode } from "./keymap";
 
-// The part of `KeyboardEvent` that the handler reads.
 export interface KeyInput {
   code: string;
   repeat: boolean;
@@ -13,10 +10,9 @@ export interface KeyInput {
   altKey: boolean;
 }
 
-export interface ComputerKeys {
+interface ComputerKeys {
   down: (key: KeyInput) => void;
   up: (key: Pick<KeyInput, "code">) => void;
-  // For example when the window loses focus: no note may stay on.
   releaseAll: () => void;
 }
 
@@ -25,7 +21,6 @@ function hasModifier(key: KeyInput): boolean {
 }
 
 export function createComputerKeys(emit: NoteListener): ComputerKeys {
-  // Key code to the note that it started.
   const held = new Map<string, number>();
 
   const release = (code: string): void => {

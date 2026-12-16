@@ -1,16 +1,13 @@
-// MIDI monitor state (ADR 0002 point 8, PRD D21). Pure code: a ring buffer
-// of the last messages and a recorder for the input.
 import { noteNameOf } from "../notes/colours";
 import { parseMessage } from "./parse";
 import type { Recording, RecordedEvent } from "./recording";
 
 export const MONITOR_SIZE = 50;
 
-export type Direction = "in" | "out";
+type Direction = "in" | "out";
 
 export interface MonitorEntry {
   direction: Direction;
-  // Milliseconds on the clock of the app.
   t: number;
   text: string;
 }
@@ -21,7 +18,6 @@ export interface Monitor {
   startRecording: (t: number) => void;
   stopRecording: () => void;
   isRecording: () => boolean;
-  // Null when no recording was started yet.
   exportRecording: (name: string) => Recording | null;
 }
 
@@ -50,7 +46,6 @@ function noteText(data: ArrayLike<number>): string {
   return `${name} ch${String(message.channel)} ${pitch} v${String(message.velocity)}`;
 }
 
-// The text after the channel, for each message type: [length, text].
 type Format = readonly [number, (data: ArrayLike<number>) => string];
 
 const FORMATS: Record<number, Format> = {
@@ -73,7 +68,6 @@ function bendOf(data: ArrayLike<number>): number {
   return ((data[2] ?? 0) << BEND_SHIFT) | (data[1] ?? 0);
 }
 
-// A short English text for one raw message, for example "Note On ch1 C4 v90".
 export function describeMessage(data: ArrayLike<number>): string {
   const status = data[0];
   if (status === undefined) return "Empty message";

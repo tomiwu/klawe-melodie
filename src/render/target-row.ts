@@ -1,6 +1,3 @@
-// Canvas 2D drawing of the target row: one pad per lane, below the hit line
-// (issue 30). A white-key pad has the sticker colour of its note. A black-key
-// pad is dark, as the key. The pads line up with the on-screen keyboard.
 import { BLACK_KEY_COLOUR, colourOf } from "../notes/colours";
 import type { CanvasLike } from "./blocks";
 import { padRect, type Layout, type PadRect } from "./layout";
@@ -14,11 +11,9 @@ const PAD_BORDER = 5;
 const WHITE = "#FFFFFF";
 const RED = "#FF0000";
 
-export interface PadLook {
+interface PadLook {
   fill: string;
-  // Colour of the frame, or null for no frame.
   border: string | null;
-  // Translucent layers over the fill, from the bottom one up.
   overlays: string[];
 }
 
@@ -47,7 +42,6 @@ function fillOf(pitch: number, black: boolean, glow: boolean): string {
   return glow ? BLACK_KEY_COLOUR : DARK_PAD;
 }
 
-// The colours of one pad. Pure code, so tests need no canvas.
 export function padLook(
   pitch: number,
   black: boolean,
@@ -98,14 +92,11 @@ function drawPads(
   }
 }
 
-// The hit line: the bright top edge of the target row. A block that starts
-// now has its bottom edge on the line.
 function drawHitLine(canvas: CanvasLike, layout: Layout): void {
   canvas.fillStyle = HIT_LINE;
   canvas.fillRect(0, layout.hitY, layout.width, HIT_LINE_THICKNESS);
 }
 
-// The row, the pads (white keys first, black keys over them), the hit line.
 export function drawTargetRow(
   canvas: CanvasLike,
   layout: Layout,

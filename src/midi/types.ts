@@ -1,6 +1,3 @@
-// The subset of Web MIDI that the app uses (ADR 0002 point 1).
-// Real `MIDIAccess` objects and the test fakes both fit these interfaces.
-
 export interface MidiPortLike {
   readonly id: string;
   readonly name: string | null;
@@ -16,12 +13,10 @@ export interface MidiInputLike extends MidiPortLike {
 }
 
 export interface MidiOutputLike extends MidiPortLike {
-  // `timestamp` is in the `performance.now()` time base. A time in the past
-  // (or none) means: send now.
   send: (data: readonly number[], timestamp?: number) => void;
 }
 
-export interface MidiPortMapLike<T> {
+interface MidiPortMapLike<T> {
   values: () => Iterable<T>;
 }
 
@@ -31,5 +26,4 @@ export interface MidiAccessLike {
   onstatechange: (() => void) | null;
 }
 
-// Only the part of an output that the encoders need.
 export type MidiSink = Pick<MidiOutputLike, "send">;

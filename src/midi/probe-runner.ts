@@ -1,4 +1,3 @@
-// Run the pure probe state machine against a clock and a note sender.
 import { answer, hear, IDLE, startProbe, stopProbe, tick } from "./probe";
 import type { ProbeEffect, ProbeState, ProbeStep } from "./probe";
 
@@ -6,14 +5,14 @@ export interface Clock {
   now: () => number;
 }
 
-export interface ProbeRunnerDeps {
+interface ProbeRunnerDeps {
   clock: Clock;
   send: (effect: ProbeEffect) => void;
   onChange: (state: ProbeState) => void;
   onSaved: (channel: number) => void;
 }
 
-export interface ProbeRunner {
+interface ProbeRunner {
   state: () => ProbeState;
   start: () => void;
   hear: () => void;

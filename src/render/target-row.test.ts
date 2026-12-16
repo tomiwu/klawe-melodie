@@ -49,7 +49,6 @@ describe("drawTargetRow", () => {
     const canvas = createFakeCanvas();
     drawTargetRow(canvas, layout, new Map());
     const rects = canvas.of("fillRect");
-    // The row background, 25 pads and the hit line.
     expect(rects).toHaveLength(1 + layout.lanes.length + 1);
     for (const call of rects) {
       const [, y, , height] = call.args as number[];

@@ -11,8 +11,6 @@ import {
   takeDue,
 } from "./listen-mode";
 
-// 120 bpm: one beat is 500 ms at 100 % speed. The song time starts
-// 3 beats before the first note (the lead-in of the falling blocks).
 const song: Song = {
   id: "test",
   title: "Test",

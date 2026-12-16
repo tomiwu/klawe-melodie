@@ -1,10 +1,7 @@
-// Listen to the MIDI input that the port choice picked. Thin glue.
 import type { MidiInputLike } from "./types";
 
-export type InputBinder = (input: MidiInputLike | null) => void;
+type InputBinder = (input: MidiInputLike | null) => void;
 
-// Returns a function that moves the listener to a new input (or to none).
-// Only one input has the listener at a time.
 export function createInputBinder(
   onData: (data: Uint8Array) => void,
 ): InputBinder {

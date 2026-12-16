@@ -1,9 +1,6 @@
 import type { CanvasLike } from "../../src/render/blocks";
 
-// Recording fake of the canvas context. Each call keeps a snapshot of the
-// style properties, so tests can check the colour that a fill used.
-
-export interface DrawCall {
+interface DrawCall {
   op: string;
   args: readonly unknown[];
   fillStyle: string;
@@ -11,7 +8,7 @@ export interface DrawCall {
   font: string;
 }
 
-export interface FakeCanvas extends CanvasLike {
+interface FakeCanvas extends CanvasLike {
   readonly calls: DrawCall[];
   of: (op: string) => DrawCall[];
 }

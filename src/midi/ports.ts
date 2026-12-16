@@ -1,4 +1,3 @@
-// Port choice (ADR 0002 point 3). Pure code plus one event hook.
 import type {
   MidiAccessLike,
   MidiInputLike,
@@ -18,8 +17,6 @@ function isPreferred(port: MidiPortLike): boolean {
   return PREFERRED_NAMES.some((preferred) => name.includes(preferred));
 }
 
-// The first connected port that looks like the Roland, else the first
-// connected port, else null.
 export function choosePort<T extends MidiPortLike>(
   ports: Iterable<T>,
 ): T | null {
@@ -34,8 +31,6 @@ export function selectPorts(access: MidiAccessLike): PortSelection {
   };
 }
 
-// Report the selection now and after each `statechange`.
-// Returns a function that stops the reports.
 export function watchPorts(
   access: MidiAccessLike,
   onChange: (selection: PortSelection) => void,

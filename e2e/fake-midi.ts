@@ -1,21 +1,15 @@
 import type { Page } from "@playwright/test";
 import type { Recording } from "../src/midi/recording";
 
-// Fake Web MIDI for Playwright. No real device. The fake has one input and
-// one output with the same name. The output records every message in
-// `window.__midiOut`. `window.__midiReplay` sends a recording to the input.
 declare global {
   interface Window {
     __midiOut: number[][];
-    // The timestamp argument of each `send`, or null when there was none.
     __midiOutStamps: (number | null)[];
-    // Resolves after the last event. `factor` scales the event times
-    // (0.1 is ten times faster). The default is 1.
     __midiReplay: (recording: Recording, factor?: number) => Promise<void>;
   }
 }
 
-export const DEFAULT_PORT_NAME = "GO:KEYS";
+const DEFAULT_PORT_NAME = "GO:KEYS";
 
 export async function installFakeMidi(
   page: Page,

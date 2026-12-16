@@ -1,14 +1,8 @@
-// Web Audio fallback synth (PRD D19): a triangle wave, no samples.
-// It plays the melody when no MIDI output is connected.
 import type { MidiSink } from "../midi/types";
 
-// A voice at a time, in the units of the clock of the Web Audio context.
 export interface Synth {
-  // Start a note `delayMs` from now.
   noteOn: (pitch: number, delayMs: number) => void;
-  // End a note `delayMs` from now.
   noteOff: (pitch: number, delayMs: number) => void;
-  // Silence every voice at once, also the voices that have not started.
   stopAll: () => void;
 }
 
@@ -30,8 +24,6 @@ function delayTo(timestamp: number | undefined, nowMs: number): number {
   return Math.max(0, (timestamp ?? nowMs) - nowMs);
 }
 
-// A MIDI sink that plays on the synth. It reads the messages that the
-// listen mode sends, so the mode has one code path for both outputs.
 export function createSynthSink(
   synth: Synth,
   clock: { now: () => number },
@@ -51,8 +43,6 @@ export function createSynthSink(
   };
 }
 
-// The browser makes the audio context at the first note, after the click
-// on "Graj". Before that the synth has nothing to stop.
 export function createLazySynth(make: () => Synth): Synth {
   let synth: Synth | null = null;
   return {
@@ -69,22 +59,21 @@ export function createLazySynth(make: () => Synth): Synth {
   };
 }
 
-// The part of the Web Audio API that the synth uses.
-export interface AudioParamLike {
+interface AudioParamLike {
   setValueAtTime: (value: number, time: number) => void;
   linearRampToValueAtTime: (value: number, time: number) => void;
 }
 
-export interface AudioNodeLike {
+interface AudioNodeLike {
   connect: (destination: unknown) => void;
   disconnect: () => void;
 }
 
-export interface GainLike extends AudioNodeLike {
+interface GainLike extends AudioNodeLike {
   gain: AudioParamLike;
 }
 
-export interface OscillatorLike extends AudioNodeLike {
+interface OscillatorLike extends AudioNodeLike {
   type: string;
   frequency: { value: number };
   start: (time: number) => void;

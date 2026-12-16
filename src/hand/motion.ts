@@ -1,21 +1,14 @@
-// Motion of the hand in the hand view (issue 34). Pure code.
-// The pose eases toward the cue: the hand slides to a new position and the
-// finger of the current note goes down onto its key.
 import type { HandCue } from "./guide";
 import { handX } from "./layout";
 
-// Time constants of the easing, in ms. The slide is slower than the press.
 const SLIDE_TAU_MS = 140;
 const PRESS_TAU_MS = 60;
 
 const FINGERS = 5;
 
 export interface HandPose {
-  // The x of the thumb, in white-key units.
   x: number;
-  // How far each finger is down, from 0 (up) to 1 (on the key).
   down: readonly number[];
-  // Index of the note of the last cue. -1 before the first one.
   index: number;
 }
 
@@ -27,7 +20,6 @@ export function initialPose(cue: HandCue | null): HandPose {
   };
 }
 
-// The share of the distance that one step covers.
 function share(stepMs: number, tauMs: number): number {
   return 1 - Math.exp(-stepMs / tauMs);
 }
@@ -36,7 +28,6 @@ function ease(from: number, to: number, amount: number): number {
   return from + (to - from) * amount;
 }
 
-// A new note starts a new press: the finger of that note starts from up.
 function released(pose: HandPose, cue: HandCue | null): readonly number[] {
   if (cue === null || cue.index === pose.index) return pose.down;
   return pose.down.map((value, at) => (at + 1 === cue.finger ? 0 : value));

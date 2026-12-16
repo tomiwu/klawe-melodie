@@ -2,13 +2,10 @@ import { songFromJson } from "./parse";
 import type { Song } from "./types";
 import { ID_PATTERN } from "./validate";
 
-// Load the songs of the menu from JSON files (ADR 0004).
-// `fetchText` returns the body of a URL. It rejects on any failure.
 export type FetchText = (url: string) => Promise<string>;
 
-export interface LoadResult {
+interface LoadResult {
   songs: Song[];
-  // One text per skipped song or failed list. For the console.
   errors: string[];
 }
 
@@ -58,7 +55,6 @@ async function loadOne(
   }
 }
 
-// Keep the first song of each id. Report every later one.
 function dropDuplicates(entries: readonly Entry[]): LoadResult {
   const seen = new Set<string>();
   const result: LoadResult = { songs: [], errors: [] };
@@ -78,7 +74,6 @@ async function loadIds(fetchText: FetchText, base: string): Promise<unknown[]> {
   return ids as unknown[];
 }
 
-// `base` is the base URL of the app with a final slash, for example "/klawe-melodie/".
 export async function loadSongs(
   fetchText: FetchText,
   base: string,

@@ -1,21 +1,16 @@
-// The loop of the hand view (issue 34). It joins the scene, the motion and a
-// renderer. The renderer is behind a small interface, so tests need no WebGL.
 import type { Camera, Scene } from "three";
 import { createLoop, type Surface } from "../render/loop";
 import type { HandCue } from "./guide";
 import { initialPose, stepPose, type HandPose } from "./motion";
 import type { HandScene } from "./scene";
 
-// One step of the motion is at most this long. A hidden tab can pause the
-// frames, and the hand must not jump afterwards.
 export const MAX_STEP_MS = 100;
 
-// What the view needs from the Three.js renderer.
 export interface RendererLike {
   render: (scene: Scene, camera: Camera) => void;
 }
 
-export interface HandViewDeps {
+interface HandViewDeps {
   scene: HandScene;
   renderer: RendererLike;
   surface: Surface;
@@ -25,7 +20,6 @@ export interface HandViewDeps {
 }
 
 export interface HandView {
-  // The cue of the current note. Null: no cue, the hand rests.
   setCue: (cue: HandCue | null) => void;
   start: () => void;
   stop: () => void;
@@ -60,7 +54,6 @@ export function createHandView(deps: HandViewDeps): HandView {
       cue = next;
     },
     start: () => {
-      // The hand starts over the first cue after a pause.
       pose = null;
       lastMs = null;
       loop.start();

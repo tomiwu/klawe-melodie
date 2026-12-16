@@ -18,7 +18,6 @@ function setup() {
     sent,
     states,
     saved,
-    // Tick every 50 ms, as the browser timer does.
     advance: (ms: number) => {
       for (let spent = 0; spent < ms; spent += 50) {
         time += 50;

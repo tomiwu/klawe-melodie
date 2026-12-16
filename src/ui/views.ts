@@ -1,5 +1,3 @@
-// View model of the screens. Pure code: state in, plain data out.
-// The browser entry draws the data. All texts come from `pl`.
 import { pl } from "../i18n/pl";
 import type { ProbeState } from "../midi/probe";
 import {
@@ -11,7 +9,7 @@ import {
   type Options,
 } from "../settings";
 
-export type ButtonAction =
+type ButtonAction =
   | "openProbe"
   | "heard"
   | "yes"
@@ -22,7 +20,7 @@ export type ButtonAction =
   | "otherSong";
 export type Action = ButtonAction | "toggleKeyboard";
 
-export interface ViewButton {
+interface ViewButton {
   action: ButtonAction;
   label: string;
 }
@@ -32,7 +30,6 @@ export interface KeyboardSwitch {
   checked: boolean;
 }
 
-// One button of a group of choices, for example one song or one mode.
 export interface Choice {
   id: string;
   label: string;
@@ -45,7 +42,6 @@ export interface SpeedSlider {
   min: number;
   max: number;
   step: number;
-  // The value as text, for example "60 %".
   text: string;
 }
 
@@ -54,38 +50,30 @@ export interface HomeForm {
   modes: Choice[];
   speed: SpeedSlider;
   hints: KeyboardSwitch;
-  // The option "Pokaż ułożenie rąk" (issue 34).
   handView: KeyboardSwitch;
-  // The setting "Brzmienie": the sound of the Roland in "Posłuchaj".
   soundLabel: string;
   sounds: Choice[];
   play: ViewButton;
 }
 
-export interface SongRef {
+interface SongRef {
   id: string;
   title: string;
 }
 
-export type ScreenName = "home" | "probe" | "play" | "done";
+type ScreenName = "home" | "probe" | "play" | "done";
 
 export interface View {
   screen: ScreenName;
   chip: string | null;
   message: string | null;
-  // Big channel number on the probe screen.
   big: string | null;
   question: string | null;
   buttons: ViewButton[];
-  // Whether the on-screen keyboard is shown (PRD D22).
   keyboardVisible: boolean;
-  // The settings switch. Null on screens that have none.
   keyboardSwitch: KeyboardSwitch | null;
-  // The song and option form of the home screen. Null on other screens.
   home: HomeForm | null;
-  // The song title on the play screen. Null on other screens.
   title: string | null;
-  // Whether the 3D view of the hand is shown: the play screen, option on.
   handView: boolean;
 }
 
@@ -148,7 +136,6 @@ function homeForm(model: AppModel): HomeForm {
   };
 }
 
-// A screen with no probe, no chip and no settings switch.
 function plainView(model: AppModel, extra: Partial<View>): View {
   return {
     screen: model.screen,

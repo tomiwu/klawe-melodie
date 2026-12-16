@@ -1,6 +1,5 @@
 import { expect, test } from "@playwright/test";
 
-// PRD 4.2 colours as the browser reports them.
 const EXPECTED = [
   { midi: "60", rgb: "rgb(229, 57, 53)" },
   { midi: "62", rgb: "rgb(251, 140, 0)" },

@@ -58,7 +58,6 @@ describe("choose the position", () => {
 
 describe("plan the hand for a melody", () => {
   it("gives a position and a finger for each note, with a move and a stay", () => {
-    // G4 E4 C4 stay in P1. A4 moves to P2. D5 stays in P2. G5 moves to P3.
     const plan = planHand([67, 64, 60, 69, 74, 79]);
     expect(plan).toEqual([
       { position: 0, finger: 5 },

@@ -15,7 +15,6 @@ const song = (id: string, extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 
-// A fake server: URL to body. A missing URL fails like a network error.
 function fakeFetch(files: Record<string, string>): {
   fetchText: FetchText;
   urls: string[];

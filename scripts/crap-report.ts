@@ -1,5 +1,3 @@
-// Read the crap4ts JSON report and decide if the CRAP gate passes.
-// Usage: node scripts/crap-report.ts <output-file> <limit>
 import { readFileSync } from "node:fs";
 
 interface Entry {
@@ -15,8 +13,6 @@ export interface Verdict {
   lines: string[];
 }
 
-// crap4ts prints the test runner output first. The JSON starts at the first
-// line that holds only "{" and ends the output.
 export function extractJson(text: string): string {
   const start = text.search(/^\{$/m);
   return start < 0 ? "" : text.slice(start).trim();
@@ -55,7 +51,6 @@ export function checkReport(text: string, limit: number): Verdict {
   return { ok: false, lines: [...lines, ...reasons] };
 }
 
-// Command line glue.
 if (import.meta.main) {
   const [file, limit] = process.argv.slice(2);
   const verdict = checkReport(readFileSync(file ?? "", "utf8"), Number(limit));

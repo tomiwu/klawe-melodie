@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { REDACTED, redact } from "../scripts/redact";
 
-// Fake values only. Build them from parts, so no scanner sees a token shape.
 const fakePat = [
   "github",
   "pat",

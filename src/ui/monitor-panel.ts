@@ -1,11 +1,9 @@
-// View model of the hidden MIDI monitor panel (PRD D21). Pure code.
-// The browser entry draws the data. All texts come from `pl`.
 import { pl } from "../i18n/pl";
 import type { MonitorEntry } from "../midi/monitor";
 
 export type MonitorAction = "record" | "stop" | "download";
 
-export interface MonitorButton {
+interface MonitorButton {
   action: MonitorAction;
   label: string;
   enabled: boolean;
@@ -15,7 +13,6 @@ export interface MonitorView {
   title: string;
   ports: string;
   channel: string;
-  // Newest first.
   lines: string[];
   status: string | null;
   buttons: MonitorButton[];
@@ -70,8 +67,7 @@ export function buildMonitorView(model: MonitorModel): MonitorView {
   };
 }
 
-// The part of `KeyboardEvent` that the shortcut test reads.
-export interface ShortcutKey {
+interface ShortcutKey {
   code: string;
   ctrlKey: boolean;
   shiftKey: boolean;
@@ -79,8 +75,6 @@ export interface ShortcutKey {
   metaKey: boolean;
 }
 
-// Ctrl+Shift+M opens and closes the panel. `code` does not depend on the
-// keyboard layout.
 export function isMonitorShortcut(key: ShortcutKey): boolean {
   const modifiers = key.ctrlKey && key.shiftKey && !key.altKey && !key.metaKey;
   return modifiers && key.code === "KeyM";

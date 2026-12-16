@@ -1,10 +1,6 @@
-// Secret redaction for text that leaves the loop (blueprint A3.4).
-// Pure functions. No file access.
-
 export const REDACTED = "[REDACTED]";
 
-// Names of environment variables whose values are secrets.
-export const SECRET_ENV_NAMES = [
+const SECRET_ENV_NAMES = [
   "GH_TOKEN",
   "CLAUDE_CODE_OAUTH_TOKEN",
   "CURSOR_API_KEY",
@@ -19,10 +15,9 @@ const TOKEN_SHAPES: RegExp[] = [
   /\bsk-ant-[A-Za-z0-9_-]{20,}/g,
 ];
 
-export type Env = Record<string, string | undefined>;
+type Env = Record<string, string | undefined>;
 
-// Values of the secret variables that are set and long enough to be a secret.
-export function secretValues(env: Env): string[] {
+function secretValues(env: Env): string[] {
   return SECRET_ENV_NAMES.map((name) => env[name] ?? "").filter(
     (value) => value.length >= MIN_SECRET_LENGTH,
   );

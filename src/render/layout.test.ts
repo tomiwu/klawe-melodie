@@ -11,7 +11,6 @@ import {
   songTime,
 } from "./layout";
 
-// Default range 60-84: 15 white keys. Width 1500 gives 100 px per white lane.
 const layout = createLayout(1500, 800);
 
 function noLane(): never {
@@ -36,13 +35,11 @@ describe("createLayout", () => {
   });
 
   it("centres a black lane on the border of its white neighbours", () => {
-    // C# sits between C (0-100) and D (100-200): border at 100.
     const lane = laneOf(layout, 61);
     expect(lane).toEqual({ x: 70, width: 60, black: true });
   });
 
   it("leaves no black lane between E and F", () => {
-    // F (65) follows E (64) directly: lane edges meet at 300.
     const e = laneOf(layout, 64);
     const f = laneOf(layout, 65);
     expect(e?.x).toBe(200);
@@ -50,7 +47,6 @@ describe("createLayout", () => {
   });
 
   it("puts A# (70) at the border of A and H", () => {
-    // A is 69 (index 5, x 500-600), H is 71 (index 6, x 600-700).
     expect(laneOf(layout, 70)).toEqual({ x: 570, width: 60, black: true });
   });
 

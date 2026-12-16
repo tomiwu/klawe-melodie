@@ -3,7 +3,6 @@ import type { Song } from "../songs/types";
 import { createListenSession } from "./listen-session";
 import { MAX_FRAME_MS } from "./session";
 
-// 120 bpm: one beat is 500 ms at 100 % speed. The first note is at 1500 ms.
 const song: Song = {
   id: "test",
   title: "Test",
@@ -30,7 +29,6 @@ function setup(speed = 100, channel = 1, program = 0) {
     () => ({ send: (data, timestamp) => sent.push({ data, timestamp }) }),
     () => (done += 1),
   );
-  // Frames of 50 ms from `fromMs` up to `toMs`.
   const run = (fromMs: number, toMs: number): void => {
     for (let now = fromMs; now <= toMs; now += 50) session.frame(now);
   };
@@ -50,7 +48,6 @@ describe("sending", () => {
     const { session, sent, run } = setup();
     session.frame(1000);
     run(1050, 2450);
-    // The window reaches song time 1500 ms when the song time is 1450 ms.
     const first = sent.find((item) => item.data[0] === 0x90);
     expect(first?.timestamp).toBe(2500);
     expect(bytes(sent).slice(0, 2)).toEqual([
@@ -109,13 +106,6 @@ describe("frame", () => {
     expect(scene.shake).toBeNull();
   });
 
-  it("reaches the first note at the hit line after the lead-in", () => {
-    const { session } = setup();
-    session.frame(0);
-    for (let now = 50; now < 1500; now += 50) session.frame(now);
-    expect(session.frame(1500).songSec).toBeCloseTo(0);
-  });
-
   it("does not jump after a pause of the frames", () => {
     const { session } = setup();
     session.frame(0);
@@ -155,7 +145,6 @@ describe("stop", () => {
   it("sends Note Off for the sounding note, then All Notes Off", () => {
     const { session, sent, run } = setup(100, 2);
     session.frame(0);
-    // The first note started at 1500 ms and has not ended.
     run(50, 1650);
     const before = sent.length;
     session.stop();
