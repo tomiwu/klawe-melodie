@@ -62,10 +62,8 @@ test("option on: a wrong key keeps the expected finger and key", async ({
   await replay(page, "wrong-notes", 0.2);
   await expect(page.locator("#app")).toHaveAttribute("data-midi-in", "10");
   await expect(page.locator(HAND)).toHaveAttribute("data-finger", "5");
-  await expect(page.locator("#keyboard .key[data-midi='67']")).toHaveAttribute(
-    "data-target",
-    "",
-  );
+  // The bottom keyboard is hidden: the target key is in the hand view data.
+  await expect(page.locator(HAND)).toHaveAttribute("data-pitch", "67");
 });
 
 test("option on: the replayed song still ends with Brawo!", async ({
@@ -100,4 +98,77 @@ test("no WebGL: the hand view stays hidden and the app works", async ({
   await expect(page.locator(HAND)).toBeHidden();
   await replay(page, "cicha-noc-correct", 0.1);
   await expect(page.getByText("Brawo!")).toBeVisible();
+});
+
+async function showKeyboardOption(page: Page, on: boolean): Promise<void> {
+  const option = page.getByRole("switch", {
+    name: "Pokaż klawiaturę na ekranie",
+  });
+  await option.setChecked(on);
+}
+
+for (const saved of [true, false]) {
+  test(`3D view ready, saved keyboard choice ${String(saved)}: the bottom keyboard is hidden`, async ({
+    page,
+  }) => {
+    await installFakeMidi(page);
+    await page.goto("./");
+    await expect(
+      page.getByText("Klawiatura podłączona: GO:KEYS"),
+    ).toBeVisible();
+    await showKeyboardOption(page, saved);
+    await page.getByRole("switch", { name: OPTION }).check();
+    await page.getByRole("button", { name: "Cicha noc", exact: true }).click();
+    await page.getByRole("button", { name: "Graj" }).click();
+    await expect(page.locator(HAND)).toHaveAttribute("data-state", "ready");
+    await expect(page.locator("#keyboard")).toBeHidden();
+    // The target row stays at the bottom edge of the canvas.
+    const box = await page.locator("#stage").boundingBox();
+    const height = page.viewportSize()?.height ?? 0;
+    expect((box?.y ?? 0) + (box?.height ?? 0)).toBeCloseTo(height, 0);
+    // MIDI input keeps working with no bottom keyboard.
+    await replay(page, "wrong-notes", 0.2);
+    await expect(page.locator("#app")).toHaveAttribute("data-midi-in", "10");
+    // The saved choice is not changed: back on the home screen it applies.
+    await page.getByRole("button", { name: "Wróć" }).click();
+    await expect(page.locator("#keyboard")).toBeVisible({ visible: saved });
+  });
+}
+
+test("3D view off: the bottom keyboard stays on the play screen", async ({
+  page,
+}) => {
+  await installFakeMidi(page);
+  await page.goto("./");
+  await expect(page.getByText("Klawiatura podłączona: GO:KEYS")).toBeVisible();
+  await showKeyboardOption(page, true);
+  await page.getByRole("button", { name: "Cicha noc", exact: true }).click();
+  await page.getByRole("button", { name: "Graj" }).click();
+  await expect(page.locator("#keyboard")).toBeVisible();
+});
+
+test("no WebGL: the bottom keyboard stays as chosen", async ({ page }) => {
+  await page.addInitScript(() => {
+    // eslint-disable-next-line @typescript-eslint/unbound-method
+    const original = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (
+      this: HTMLCanvasElement,
+      type: string,
+      ...rest: unknown[]
+    ) {
+      if (/webgl/.test(type)) return null;
+      return (
+        original as (this: HTMLCanvasElement, ...args: unknown[]) => unknown
+      ).call(this, type, ...rest);
+    } as typeof original;
+  });
+  await installFakeMidi(page);
+  await page.goto("./");
+  await expect(page.getByText("Klawiatura podłączona: GO:KEYS")).toBeVisible();
+  await showKeyboardOption(page, true);
+  await page.getByRole("switch", { name: OPTION }).check();
+  await page.getByRole("button", { name: "Cicha noc", exact: true }).click();
+  await page.getByRole("button", { name: "Graj" }).click();
+  await expect(page.locator(HAND)).toHaveAttribute("data-state", "unavailable");
+  await expect(page.locator("#keyboard")).toBeVisible();
 });
