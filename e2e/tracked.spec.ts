@@ -44,6 +44,20 @@ test("synthetic tracking runs without the model or remote requests", async ({
     .poll(() => page.evaluate(() => window.__trackedHands()[1]?.state))
     .toBe("tracked");
   await page.screenshot({ path: "astra-out/tracked.png" });
+  const send = (status: number) =>
+    page.evaluate(
+      (on) =>
+        window.__midiReplay({
+          name: "press",
+          events: [{ t: 0, data: [on, 84, 90] }],
+        }),
+      status,
+    );
+  const finger = () => page.evaluate(() => window.__trackedHands()[1]?.finger);
+  await send(144);
+  await expect.poll(finger).toBe(3);
+  await send(128);
+  await expect.poll(finger).toBeNull();
   expect(
     requests.filter(
       (url) =>

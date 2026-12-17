@@ -26,6 +26,9 @@ import {
 import { toHandFrame } from "./camera/landmarks";
 import type { HandFrame } from "./camera/types";
 import { fixtureFrame } from "./camera/fixture";
+import { presses, selectFinger } from "./hands3d/press";
+import { expectedOf } from "./camera/expected";
+const held = presses();
 import { follower, keyboardMap, type Pose } from "./hands3d/retarget";
 let mapping = keyboardMap(null, null);
 
@@ -244,6 +247,9 @@ async function loadPlayView(
           mapping,
           now,
         );
+        const press = held.current(pose.side);
+        pose.finger = press?.finger ?? null;
+        pose.key = press?.x ?? null;
         rig.root.visible = true;
         rig.apply(pose);
         return pose;
@@ -858,6 +864,7 @@ function buildFingerCheck(container: HTMLElement): FingerCheck {
     ...check,
     stop: () => {
       check.stop();
+      held.clear();
       latest = null;
       mapping = keyboardMap(null, null);
     },
@@ -982,6 +989,19 @@ function start(
     app.dispatch(action);
   });
   const check = buildFingerCheck(cameraBox);
+  let cue: HandCue | null = null;
+  bus.subscribe((event) => {
+    if (!handVisible || !trackHands()) return;
+    if (event.type === "noteOff") {
+      held.release(event.note);
+      return;
+    }
+    const frame = check.closest?.(performance.now()) ?? null;
+    held.press(
+      event.note,
+      selectFinger(event.note, expectedOf(cue), frame, mapping),
+    );
+  });
   const app = createApp({
     debug: new URLSearchParams(location.search).get("debug") === "1",
     renderMonitor: panel.show,
@@ -996,7 +1016,10 @@ function start(
       root.dataset["midiIn"] = String(count);
     },
     onTarget: link.setTargets,
-    onHand: handStage.setCue,
+    onHand: (next) => {
+      cue = next;
+      handStage.setCue(next);
+    },
     check,
     trackHands,
     onNoteIndex: (index) => {

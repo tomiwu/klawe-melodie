@@ -29,16 +29,23 @@ function chain(bones: Bone[], finger: number) {
     };
   });
   const delta = new Quaternion();
+  const bend = new Quaternion(),
+    axisX = new Vector3(0, 0, 1);
+  let curl = 0;
   const target = new Vector3(),
     turn = new Quaternion(),
     temp = new Vector3();
   return (pose: Pose) => {
+    curl += ((pose.finger === finger + 1 ? 1 : 0) - curl) * 0.45;
     links.forEach(({ bone, end, axis, rotation }, i) => {
       const v = pose.bones.at(finger * 3 + i);
       if (!v) return;
       target.set(v.y, v.z, v.x).normalize();
       turn.setFromUnitVectors(temp.copy(axis).normalize(), target);
       delta.identity().slerp(turn, pose.weight * (finger === 0 ? 0.27 : 0.58));
+      delta.premultiply(
+        bend.setFromAxisAngle(axisX, -curl * (0.17 + i * 0.095)),
+      );
       bone.quaternion.copy(rotation).premultiply(delta);
       end.position
         .copy(bone.position)
@@ -61,7 +68,10 @@ export function bind(model: Object3D) {
   const origin = bones[0]?.getWorldPosition(new Vector3()) ?? new Vector3();
   model.position.sub(origin);
   pivot.quaternion.set(0.5, 0.5, 0.5, 0.5);
-  pivot.scale.setScalar(28);
+  pivot.scale.setScalar(25);
+  let shift = 0,
+    lift = 0;
+  const tip = new Vector3();
   const fingers = Array.from({ length: 5 }, (_, i) => chain(bones, i));
   return {
     root,
@@ -69,6 +79,15 @@ export function bind(model: Object3D) {
       root.position.copy(pose.position);
       root.rotation.set(-0.035, -pose.yaw * 0.45, pose.roll * 0.5);
       for (const move of fingers) move(pose);
+      const end = pose.finger ? bones[pose.finger * 5 - 1] : null;
+      end?.getWorldPosition(tip);
+      const dx = pose.key === null ? 0 : pose.key - tip.x;
+      const dy = end ? Math.max(-0.5, Math.min(0.45, 0.05 - tip.y)) : 0;
+      shift += Math.max(-0.35, Math.min(0.35, (dx - shift) * 0.45));
+      lift += (dy - lift) * 0.45;
+      root.position.x += shift;
+      root.position.y += lift;
+      Object.assign(pose.position, root.position);
     },
   };
 }

@@ -99,13 +99,14 @@ export function follower(side: Side) {
     });
     return {
       side,
-      position: { x, y: 1.12, z: 6.1 + depth * 0.62 },
+      position: { x, y: 1.12, z: 5.35 + depth * 0.45 },
       yaw,
       roll,
       bones,
       weight,
       state: tracked ? "tracked" : "rest",
-      finger: null,
+      finger: null as number | null,
+      key: null as number | null,
       visible: true,
     };
   };
