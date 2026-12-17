@@ -4,11 +4,16 @@ export interface Point {
 }
 
 export type Side = "L" | "R";
+export interface Joint extends Point {
+  readonly z: number;
+}
 
 export interface TrackedHand {
   readonly side: Side;
   readonly score: number;
   readonly tips: readonly Point[];
+  readonly image?: readonly Joint[];
+  readonly world?: readonly Joint[];
 }
 
 export interface HandFrame {

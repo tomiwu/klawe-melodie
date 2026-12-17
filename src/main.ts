@@ -24,6 +24,15 @@ import {
   type GameScene,
 } from "./render/blocks";
 import { toHandFrame } from "./camera/landmarks";
+import type { HandFrame } from "./camera/types";
+import { fixtureFrame } from "./camera/fixture";
+
+const synthetic =
+  new URLSearchParams(location.search).get("hands") === "fixture";
+const trackHands = () =>
+  synthetic || localStorage.getItem("klawe-melodie.track") === "true";
+let latest: HandFrame | null = null;
+Object.assign(window, { __handFrame: () => latest });
 import { detectKeyboard, type Detection } from "./camera/detect";
 import {
   createFingerCheck,
@@ -400,6 +409,17 @@ function makeHomeForm(form: HomeForm, on: HomeHandlers): HTMLElement[] {
     makeSlider(form.speed, on.onSpeed),
     makeSwitch("hints", form.hints, on.onHints),
     makeSwitch("hand-view", form.handView, on.onHandView),
+    ...(form.cameraCheck && form.handView.checked
+      ? [
+          makeSwitch(
+            "track",
+            { label: pl.camera.track, checked: trackHands() },
+            (on) => {
+              localStorage.setItem("klawe-melodie.track", String(on));
+            },
+          ),
+        ]
+      : []),
     ...(form.cameraCheck
       ? [makeSwitch("camera-check", form.cameraCheck, on.onCameraCheck)]
       : []),
@@ -591,6 +611,13 @@ function stopStream(stream: MediaStream): void {
 }
 
 async function openSource(video: HTMLVideoElement): Promise<Source> {
+  if (synthetic) {
+    const start = performance.now();
+    return {
+      detect: (now) => fixtureFrame(now, now - start),
+      close: () => undefined,
+    };
+  }
   const stream = await openStream();
   try {
     video.srcObject = stream;
@@ -765,7 +792,16 @@ function buildCameraPanel(container: HTMLElement): CameraPanel {
 function buildFingerCheck(container: HTMLElement): FingerCheck {
   const panel = buildCameraPanel(container);
   const check = createFingerCheck({
-    open: () => openSource(panel.video),
+    open: async () => {
+      const source = await openSource(panel.video);
+      return {
+        ...source,
+        detect: (now) => {
+          latest = source.detect(now);
+          return latest;
+        },
+      };
+    },
     clock: { now: () => performance.now() },
     schedule: (run, ms) => {
       const id = setTimeout(run, ms);
@@ -777,6 +813,10 @@ function buildFingerCheck(container: HTMLElement): FingerCheck {
   });
   return {
     ...check,
+    stop: () => {
+      check.stop();
+      latest = null;
+    },
     press: (...args) => {
       if (!panel.settingUp()) check.press(...args);
     },
@@ -908,6 +948,7 @@ function start(
     onTarget: link.setTargets,
     onHand: handStage.setCue,
     check: buildFingerCheck(cameraBox),
+    trackHands,
     onNoteIndex: (index) => {
       root.dataset["noteIndex"] = String(index);
     },

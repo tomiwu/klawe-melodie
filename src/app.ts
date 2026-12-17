@@ -71,6 +71,7 @@ interface AppDeps {
   onNoteIndex: (index: number) => void;
   onHand: (cue: HandCue | null) => void;
   check: FingerCheck;
+  trackHands?: () => boolean;
   debug: boolean;
   renderMonitor: (view: MonitorView | null) => void;
   download: (filename: string, text: string) => void;
@@ -217,7 +218,9 @@ export function createApp(deps: AppDeps): App {
 
   const planWanted = (): boolean => ui.options.handView || cameraWanted();
 
-  const checkWanted = (): boolean => ui.screen === "play" && cameraWanted();
+  const tracking = () => ui.options.handView && deps.trackHands?.();
+  const checkWanted = (): boolean =>
+    ui.screen === "play" && (cameraWanted() || !!tracking());
 
   const syncCheck = (): void => {
     deps.check.stop();
@@ -270,7 +273,11 @@ export function createApp(deps: AppDeps): App {
   deps.bus.subscribe((event) => {
     if (game === null) return;
     if (event.type === "noteOn") {
-      deps.check.press(event.note, expectedOf(game.hand()), deps.clock.now());
+      deps.check.press(
+        event.note,
+        cameraWanted() ? expectedOf(game.hand()) : null,
+        deps.clock.now(),
+      );
     }
     game.onNote(event, deps.clock.now());
     publishGame();

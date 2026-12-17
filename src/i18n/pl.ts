@@ -53,6 +53,7 @@ export const pl = {
     fingerLabel: (finger: number) => `Palec ${String(finger)}`,
   },
   camera: {
+    track: "Śledź dłonie w 3D",
     setup: "Ustaw kamerę",
     skip: "Pomiń",
     next: "Dalej",

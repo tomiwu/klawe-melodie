@@ -1,6 +1,30 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { toHandFrame, type RawResult } from "./landmarks";
+import { fixtureFrame } from "./fixture";
+
+it("preserves all joints in mirrored image and world space", () => {
+  const input = raw("raw-two-hands");
+  const points = Array.from({ length: 21 }, () => ({
+    x: 0.2,
+    y: 0.3,
+    z: -0.1,
+  }));
+  const hand = toHandFrame(
+    { ...input, landmarks: [points], worldLandmarks: [points] },
+    42,
+  ).hands[0];
+  expect(hand?.image).toHaveLength(21);
+  expect(hand?.image?.[4]).toEqual({ x: 0.8, y: 0.3, z: -0.1 });
+  expect(hand?.world?.[20]).toEqual({ x: -0.2, y: 0.3, z: -0.1 });
+});
+
+it("replays two hands, motion and loss on the source clock", () => {
+  const frame = fixtureFrame(123, 0);
+  expect(frame.hands[0]?.world).toHaveLength(21);
+  expect(fixtureFrame(3123, 3000).hands[1]?.image?.[0]?.x).toBeGreaterThan(0.8);
+  expect(fixtureFrame(5123, 5000).hands).toEqual([]);
+});
 
 function raw(name: string): RawResult {
   const url = new URL(
