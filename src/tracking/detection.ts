@@ -70,7 +70,13 @@ function calibration() {
     if (value) return pending ? 72 : null;
     return low ? 84 : 60;
   }
-  return { tap, value: () => value, drift: () => drift, next };
+  return {
+    tap,
+    low: () => low ?? null,
+    value: () => value,
+    drift: () => drift,
+    next,
+  };
 }
 
 function candidate(tip: Tip, pitch: number, previous: Tip[]) {
@@ -249,6 +255,8 @@ export function detector({
       hands: track(hands(latest), latest.atMs, e.receivedMs),
       held: [...held.values()],
       ...result,
+      lowAnchor: cal.low(),
+      transform: model.transform(),
       calibration: anchors
         ? { ...anchors, transform: model.transform() }
         : null,

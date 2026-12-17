@@ -41,9 +41,11 @@ it("steps on recorded renders and sends only inputs on the virtual clock", () =>
     (e) => inputs.push(e.seq),
     (e) => shown.push(e),
   );
+  expect(clock.time()).toBe(0);
   clock.advance(5);
   expect(inputs).toEqual([1, 2]);
   clock.frame();
+  expect(clock.time()).toBe(7);
   expect(clock.peek()?.seq).toBe(5);
   clock.frame();
   clock.step();

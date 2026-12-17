@@ -42,5 +42,6 @@ export function replay(
       if (!renders || entry?.kind === "render") return;
     }
   }
-  return { advance, step, frame, peek };
+  const time = () => session.entries[index - 1]?.receivedMs ?? 0;
+  return { advance, step, frame, peek, time };
 }

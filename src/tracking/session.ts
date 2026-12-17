@@ -1,4 +1,9 @@
 import type { Detection } from "../camera/detect";
+import type { RawResult } from "../camera/landmarks";
+import type { Homography } from "../camera/homography";
+import type { Pose } from "../hands3d/retarget";
+import type { NoteEvent } from "../input/bus";
+import type { parseMessage } from "../midi/parse";
 import type { Calibration } from "../camera/mapping";
 import type { HandFrame, Joint, Side } from "../camera/types";
 import type { RecordedEvent } from "../midi/recording";
@@ -31,27 +36,67 @@ export type Output = {
   held: Decision[];
   changes: Decision[];
   calibration: Calibration | null;
+  transform?: Homography;
+  lowAnchor?: Calibration["low"] | null;
   refinement?: Refinement;
   nextAnchor?: number | null;
   drift: boolean;
 };
 export type Input =
-  | { kind: "camera"; frame: HandFrame; estimatedTime: boolean }
+  | {
+      kind: "camera";
+      frame: HandFrame;
+      estimatedTime: boolean;
+      raw?: RawResult;
+      inferenceMs?: number;
+      presentedFrames?: number;
+    }
   | { kind: "keyboard"; t: number; result: Detection; mirrored?: boolean }
-  | { kind: "midi"; event: RecordedEvent };
+  | {
+      kind: "midi";
+      event: RecordedEvent;
+      message?: ReturnType<typeof parseMessage>;
+    };
 export type Sample =
   | Input
+  | { kind: "midiRaw"; event: RecordedEvent }
+  | {
+      kind: "videoFrame";
+      t: number;
+      mediaTime: number;
+      presentedFrames: number;
+      presentationMs: number;
+      estimatedTime: boolean;
+    }
+  | { kind: "sound"; t: number; source: "bus"; event: NoteEvent }
+  | {
+      kind: "sound";
+      t: number;
+      source: "midi" | "synth";
+      data: readonly number[];
+      message: ReturnType<typeof parseMessage>;
+    }
+  | { kind: "calibration"; t: number; value: Calibration | null }
   | { kind: "output"; value: Output }
   | {
       kind: "render";
       t: number;
       pads: (Id & Joint & { unreachable?: boolean })[];
+      poses?: Pose[];
     }
   | { kind: "label"; onSeq: number; actual: Id | null }
   | { kind: "mark"; t: number; text: string; onSeq?: number };
 export type Entry = { seq: number; receivedMs: number } & Sample;
 export type Session = {
-  version: 1;
+  version: 1 | 2;
+  sessionStartMs?: number;
+  sessionEndMs?: number;
+  videoStartMs?: number;
+  videoMimeType?: string;
+  videoStartedEventMs?: number;
+  videoFirstDataMs?: number;
+  videoFirstTimecode?: number;
+  videoStopMs?: number;
   build: string;
   model: string;
   mirrored: boolean;
@@ -68,7 +113,7 @@ export function recorder(
   meta: Omit<Session, "version" | "entries">,
   now: () => number,
 ) {
-  const empty = (): Session => ({ ...meta, version: 1, entries: [] });
+  const empty = (): Session => ({ ...meta, version: 2, entries: [] });
   let session = empty();
   let origin = 0;
   let active = false;
@@ -80,9 +125,11 @@ export function recorder(
       origin = now();
       seq = 0;
       session = empty();
+      session.sessionStartMs = origin;
       active = true;
     },
     stop() {
+      if (active) session.sessionEndMs = now();
       active = false;
     },
     active: () => active,
@@ -105,7 +152,7 @@ function ordered(entry: Entry, index: number, entries: Entry[]) {
 export function readSession(text: string): Session {
   const session = JSON.parse(text) as Partial<Session>;
   if (
-    session.version !== 1 ||
+    (session.version !== 1 && session.version !== 2) ||
     !Array.isArray(session.entries) ||
     !session.entries.every(ordered)
   )

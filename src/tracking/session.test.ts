@@ -32,6 +32,12 @@ it("preserves arrival order, empty frames, landmarks and original note bytes", (
   log.add({ kind: "mark", t: log.time(), text: "after" });
   expect(log.active()).toBe(false);
   const copy = readSession(JSON.stringify(log.session()));
+  expect(copy).toMatchObject({
+    version: 2,
+    sessionStartMs: 1000,
+    sessionEndMs: 1033,
+  });
+  expect(readSession('{"version":1,"entries":[]}').entries).toEqual([]);
   expect(copy).toEqual(log.session());
   expect(copy.entries).toEqual([
     {

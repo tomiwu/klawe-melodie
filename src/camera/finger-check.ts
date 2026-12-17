@@ -23,6 +23,7 @@ export class CameraFailure extends Error {
 const PROBLEMS: readonly CameraProblem[] = ["noCamera", "denied", "model"];
 
 export interface Source {
+  schedule?: CheckDeps["schedule"];
   sampleOnDemand?: boolean;
   detect: (nowMs: number) => HandFrame;
   close: () => void;
@@ -132,7 +133,7 @@ export function createFingerCheck(deps: CheckDeps): FingerCheck {
     pacer.record(deps.clock.now() - startMs);
     buffer.push(frame);
     show({ dots: dotsOf(frame) });
-    current.cancel = deps.schedule(() => {
+    current.cancel = (source.schedule ?? deps.schedule)(() => {
       tick(current, source);
     }, pacer.interval());
   };

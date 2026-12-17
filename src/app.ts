@@ -74,6 +74,11 @@ interface AppDeps {
   render: (view: View) => void;
   onMidiIn: (count: number) => void;
   onRawNote?: (data: Uint8Array, stamp: number) => void;
+  onSound?: (
+    source: "midi" | "synth",
+    data: readonly number[],
+    stamp: number,
+  ) => void;
   onTarget: (pitches: readonly number[]) => void;
   onNoteIndex: (index: number) => void;
   onHand: (cue: HandCue | null) => void;
@@ -133,7 +138,7 @@ export function createApp(deps: AppDeps): App {
   let keyboardChoice = loadShowKeyboard(deps.storage);
   const bindInput = createInputBinder((data, stamp) => {
     const event = midiToNoteEvent(data);
-    if (event) deps.onRawNote?.(data, stamp ?? deps.clock.now());
+    deps.onRawNote?.(data, stamp ?? deps.clock.now());
     monitor.add("in", deps.clock.now(), data);
     drawMonitor();
     received += 1;
@@ -178,9 +183,13 @@ export function createApp(deps: AppDeps): App {
   });
   const fireworks = createFireworks({ tree, schedule: deps.schedule });
 
-  const loggedSink = (output: MidiSink): MidiSink => ({
+  const loggedSink = (
+    output: MidiSink,
+    source: "midi" | "synth" = "midi",
+  ): MidiSink => ({
     send: (data, timestamp) => {
-      monitor.add("out", deps.clock.now(), data);
+      deps.onSound?.(source, data, timestamp ?? deps.clock.now());
+      if (source === "midi") monitor.add("out", deps.clock.now(), data);
       output.send(data, timestamp);
       drawMonitor();
     },
@@ -203,7 +212,10 @@ export function createApp(deps: AppDeps): App {
     deps.renderMonitor(view);
   };
 
-  const synthSink = createSynthSink(deps.synth, deps.clock);
+  const synthSink = loggedSink(
+    createSynthSink(deps.synth, deps.clock),
+    "synth",
+  );
   const listenSink = (): MidiSink =>
     selection.output ? loggedSink(selection.output) : synthSink;
 

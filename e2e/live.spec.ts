@@ -54,6 +54,23 @@ test("reopens a marked disagreement at the same note without the camera", async 
   await click("Zapisz sesję");
   const path = await (await download).path();
   const session = readSession(readFileSync(path, "utf8"));
+  expect(session.entries.find((e) => e.kind === "midi")?.message).toMatchObject(
+    { kind: "noteOn", channel: 1, note: 65, velocity: 95 },
+  );
+  expect(session.entries).toContainEqual(
+    expect.objectContaining({
+      kind: "sound",
+      source: "bus",
+      event: { type: "noteOff", note: 65, velocity: 95 },
+    }),
+  );
+  expect(
+    session.entries.some(
+      (e) =>
+        e.kind === "render" &&
+        e.poses?.some((p) => p.visible && p.bones.length === 15),
+    ),
+  ).toBe(true);
   const onSeq = session.entries.find((e) => e.kind === "midi")?.seq;
   expect(
     session.entries.flatMap((e) =>

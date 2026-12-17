@@ -2,6 +2,7 @@ dist
 coverage
 package-lock.json
 playwright-report
+.playwright-mcp
 test-results
 # Protected by the repo rules: the loop owns these. Do not reformat.
 .sandcastle

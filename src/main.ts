@@ -23,7 +23,8 @@ import {
   type CanvasLike,
   type GameScene,
 } from "./render/blocks";
-import { toHandFrame } from "./camera/landmarks";
+import { toHandFrame, type RawResult } from "./camera/landmarks";
+import { parseMessage } from "./midi/parse";
 import type { HandFrame } from "./camera/types";
 import { fixtureFrame } from "./camera/fixture";
 import {
@@ -38,6 +39,12 @@ import {
   type Decision,
 } from "./tracking/session";
 import { isInput, noteRow, replay } from "./tracking/replay";
+import {
+  sessionName,
+  videoName,
+  videoSeconds,
+  videoType,
+} from "./tracking/video";
 import { atRender, detector, proposed } from "./tracking/detection";
 import { guide, protocols, type Task } from "./tracking/protocol";
 import { keyboardMap, type Pose } from "./hands3d/retarget";
@@ -85,9 +92,11 @@ const synthetic =
 const offline = new URLSearchParams(location.search).get("offline") === "1";
 const trackKey = "klawe-melodie.track";
 let cameraFound = false;
-type Lab = "live" | "review" | null;
+type Lab = "live" | "free" | "review" | null;
 let lab: Lab = null;
-let cameraReady: (() => void) | undefined;
+let cameraStream: MediaStream | undefined;
+let attachVideo: ((stream: MediaStream) => void) | undefined;
+let cameraReady: ((available: boolean) => void) | undefined;
 const trackHands = () =>
   lab !== null ||
   synthetic ||
@@ -297,10 +306,17 @@ async function loadPlayView(
           },
           visible: root.visible,
           state: root.visible ? "tracked" : "rest",
+          trackingState:
+            output?.hands.find((h) => h.side === side)?.state ?? "lost",
         };
       });
       if (lab !== "review" && !playbackOutput && (log.active() || observe))
-        publish({ kind: "render", t: log.time(now), pads });
+        publish({
+          kind: "render",
+          t: log.time(now),
+          pads,
+          poses: log.active() ? poses.map((p) => ({ ...p })) : [],
+        });
     }
     const environment = new three.PMREMGenerator(renderer);
     scene.scene.environment = environment.fromScene(
@@ -664,11 +680,13 @@ function buildKeyboard(
 
 const MAX_LOGGED_NOTES = 200;
 function logNotes(bus: NoteBus): void {
-  const log: NoteEvent[] = [];
-  Object.defineProperty(window, "__noteEvents", { value: log });
+  const notes: NoteEvent[] = [];
+  Object.defineProperty(window, "__noteEvents", { value: notes });
   bus.subscribe((event) => {
-    log.push(event);
-    if (log.length > MAX_LOGGED_NOTES) log.shift();
+    if (log.active())
+      log.add({ kind: "sound", source: "bus", t: log.time(), event });
+    notes.push(event);
+    if (notes.length > MAX_LOGGED_NOTES) notes.shift();
   });
 }
 
@@ -702,7 +720,7 @@ const CAMERA_WIDTH = 320;
 const CAMERA_HEIGHT = 240;
 const log = recorder(
   {
-    build: "astra-hands-12",
+    build: "astra-hands-13",
     model: synthetic ? "fixture" : "hand_landmarker.task",
     mirrored: !synthetic,
     imageSize: [CAMERA_WIDTH, CAMERA_HEIGHT],
@@ -1025,13 +1043,97 @@ function guided(box: HTMLElement, index: number) {
     } else run.receive(row);
     draw();
   }
-  cameraReady = () => {
+  cameraReady = (available) => {
+    if (!available) anchor = null;
     configuring = false;
     draw();
   };
   mark(ui.sessions[index] ?? ui.title);
   draw();
   return { receive, mark: run.mark };
+}
+
+function captureVideo(
+  stream: MediaStream,
+  session: Session,
+  finish: (blob?: Blob) => void,
+) {
+  if (
+    typeof MediaRecorder === "undefined" ||
+    !stream
+      .getVideoTracks()
+      .some((track) => track.enabled && track.readyState === "live")
+  )
+    return;
+  try {
+    const mimeType = videoType((m) => MediaRecorder.isTypeSupported(m));
+    if (!mimeType) return;
+    const encoder = new MediaRecorder(stream, { mimeType });
+    const chunks: Blob[] = [];
+    encoder.onstart = () => {
+      session.videoStartedEventMs = performance.now();
+    };
+    encoder.ondataavailable = (e) => {
+      if (!e.data.size) return;
+      session.videoFirstDataMs ??= performance.now();
+      if (Number.isFinite(e.timecode))
+        session.videoFirstTimecode ??= e.timecode;
+      chunks.push(e.data);
+    };
+    encoder.onstop = () => {
+      session.videoStopMs ??= performance.now();
+      finish(chunks.length ? new Blob(chunks, { type: mimeType }) : undefined);
+    };
+    const start = performance.now();
+    encoder.start(250);
+    session.videoStartMs = start;
+    session.videoMimeType = mimeType;
+    return () => {
+      if (encoder.state !== "inactive") {
+        session.videoStopMs = performance.now();
+        encoder.stop();
+      }
+    };
+  } catch {
+    return;
+  }
+}
+
+function replayVideo(section: HTMLElement) {
+  const video = document.createElement("video");
+  video.hidden = true;
+  video.muted = video.playsInline = true;
+  video.style.width = "100%";
+  video.setAttribute("aria-label", pl.tracking.video);
+  section.append(video);
+  let position = 0;
+  function clear() {
+    video.pause();
+    if (video.src) URL.revokeObjectURL(video.src);
+    video.removeAttribute("src");
+    video.hidden = true;
+    position = 0;
+  }
+  function load(file: Blob) {
+    const t = position;
+    clear();
+    position = t;
+    video.src = URL.createObjectURL(file);
+    video.hidden = false;
+    video.onloadedmetadata = () => {
+      video.currentTime = Math.max(0, position);
+    };
+  }
+  function sync(session: Session, elapsed: number, play = false) {
+    position = videoSeconds(session, elapsed);
+    if (video.hidden || !video.readyState) return;
+    const t = Math.max(0, position);
+    if (!play || position < 0 || t >= video.duration) video.pause();
+    if (!play || Math.abs(video.currentTime - t) > 0.08) video.currentTime = t;
+    if (play && position >= 0 && t < video.duration && video.paused)
+      void video.play().catch(() => undefined);
+  }
+  return { video, clear, load, sync };
 }
 
 function sessionControls(
@@ -1071,6 +1173,26 @@ function sessionControls(
   let capture: ReturnType<typeof guided> | undefined;
   let lastOn: number | undefined;
   const notice = document.createElement("output");
+  const videoStatus = document.createElement("output");
+  section.append(videoStatus);
+  let base = sessionName(new Date());
+  let recording: Blob | undefined;
+  let stopVideo: (() => void) | undefined;
+  function connect(stream: MediaStream) {
+    if (stopVideo || recording || !log.active()) return;
+    const session = log.session();
+    stopVideo = captureVideo(stream, session, (blob) => {
+      if (session !== log.session() || loaded) return;
+      stopVideo = undefined;
+      recording = blob;
+      videoStatus.textContent = blob
+        ? pl.tracking.videoReady
+        : pl.tracking.noVideo;
+      saveVideo.hidden = !recording || log.active();
+      save.disabled = log.active();
+    });
+    if (stopVideo) videoStatus.textContent = pl.tracking.recordingVideo;
+  }
   const button = (label: string, click: () => void) => {
     const el = document.createElement("button");
     el.textContent = label;
@@ -1083,6 +1205,15 @@ function sessionControls(
     reset();
     loaded = undefined;
     log.start();
+    base = sessionName(new Date());
+    recording = stopVideo = undefined;
+    movie.clear();
+    save.disabled = saveVideo.hidden = true;
+    videoStatus.textContent = pl.tracking.noVideo;
+    attachVideo = connect;
+    if (cameraStream) connect(cameraStream);
+    else if (!lab && (synthetic || (cameraFound && trackHands())))
+      setLab("free");
     log.session().offsetMs = Number(offset.value) || 0;
     panel.clear(log.session().offsetMs);
     markIndex = 0;
@@ -1106,8 +1237,13 @@ function sessionControls(
   };
   const stop = button(pl.tracking.stop, () => {
     cancelAnimationFrame(animation);
+    movie.video.pause();
+    attachVideo = undefined;
     log.stop();
-    if (lab === "live") setLab(null);
+    stopVideo?.();
+    save.disabled = !!stopVideo;
+    saveVideo.hidden = !recording;
+    if (lab === "live" || lab === "free") setLab(null);
     cameraReady = capture = undefined;
     guideBox.replaceChildren();
     offset.disabled = launch.disabled = select.disabled = false;
@@ -1116,9 +1252,13 @@ function sessionControls(
     stop.disabled = true;
   });
   stop.disabled = true;
-  button(pl.tracking.save, () => {
-    downloadText("hands.json", JSON.stringify(loaded ?? log.session()));
+  const save = button(pl.tracking.save, () => {
+    downloadText(`${base}.json`, JSON.stringify(loaded ?? log.session()));
   });
+  const saveVideo = button(pl.tracking.saveVideo, () => {
+    if (recording) downloadBlob(videoName(base, recording.type), recording);
+  });
+  saveVideo.hidden = true;
   let loaded: Session | undefined;
   let clock: ReturnType<typeof replay> | undefined;
   let animation = 0;
@@ -1133,6 +1273,8 @@ function sessionControls(
     stop.click();
     reset();
     const session = loaded ?? log.session();
+    if (recording && movie.video.hidden) movie.load(recording);
+    movie.sync(session, 0);
     panel.clear(session.offsetMs);
     if (
       session.entries.some(
@@ -1176,12 +1318,23 @@ function sessionControls(
   file.accept = ".json";
   file.hidden = true;
   file.onchange = () => {
-    void file.files?.[0]
-      ?.text()
+    const selected = file.files?.[0];
+    if (!selected) return;
+    void selected
+      .text()
       .then((text) => {
         loaded = readSession(text);
+        stop.click();
+        base = selected.name.replace(/\.json$/i, "");
+        recording = stopVideo = undefined;
+        saveVideo.hidden = true;
+        save.disabled = false;
+        videoStatus.textContent = "";
+        movie.clear();
         markIndex = 0;
-        playback().frame();
+        const player = playback();
+        player.frame();
+        movie.sync(loaded, player.time());
         title.textContent = pl.tracking.title;
       })
       .catch(() => {
@@ -1190,15 +1343,33 @@ function sessionControls(
   };
   section.append(file);
   button(pl.tracking.load, () => {
+    file.value = "";
     file.click();
+  });
+  const videoFile = document.createElement("input");
+  videoFile.type = "file";
+  videoFile.accept = "video/webm,video/mp4";
+  videoFile.onchange = () => {
+    const selected = videoFile.files?.[0];
+    if (selected) movie.load(selected);
+  };
+  button(pl.tracking.loadVideo, () => {
+    videoFile.value = "";
+    videoFile.click();
   });
   function play(saved: boolean) {
     const player = playback(saved);
     stop.disabled = false;
     const origin = performance.now();
     function tick() {
-      player.advance(performance.now() - origin);
-      if (player.peek()) animation = requestAnimationFrame(tick);
+      const session = loaded ?? log.session();
+      const elapsed = performance.now() - origin;
+      player.advance(elapsed);
+      const running =
+        !!player.peek() ||
+        elapsed < (session.sessionEndMs ?? 0) - (session.sessionStartMs ?? 0);
+      movie.sync(session, elapsed, running);
+      if (running) animation = requestAnimationFrame(tick);
       else stop.disabled = true;
     }
     tick();
@@ -1211,7 +1382,9 @@ function sessionControls(
   });
   button(pl.tracking.step, () => {
     cancelAnimationFrame(animation);
-    (clock ?? playback()).frame();
+    const player = clock ?? playback();
+    player.frame();
+    movie.sync(loaded ?? log.session(), player.time());
   });
   button(pl.tracking.mark, () => {
     if (!log.active()) return;
@@ -1241,6 +1414,7 @@ function sessionControls(
     const player = playback();
     const id = mark.onSeq ?? mark.seq;
     while ((player.peek()?.seq ?? Infinity) <= id) player.step();
+    movie.sync(session, player.time());
     if (mark.onSeq) {
       const label = session.entries.findLast(
         (e) => e.kind === "label" && e.onSeq === id,
@@ -1254,11 +1428,16 @@ function sessionControls(
   const close = button(pl.live.back, () => {
     stop.click();
     reset();
+    movie.clear();
     setLab(null);
     close.hidden = true;
   });
   close.hidden = true;
   section.append(notice);
+  const movie = replayVideo(section);
+  movie.video.onerror = () => {
+    notice.textContent = pl.tracking.videoError;
+  };
   const panel = diagnostics(section);
   observe = (e) => {
     if (log.active() && e.kind === "midi") {
@@ -1339,6 +1518,7 @@ async function openSource(
   }
   const stream = await openStream();
   const release = () => {
+    if (cameraStream === stream) cameraStream = undefined;
     stopStream(stream);
     if (video.srcObject === stream) video.srcObject = null;
   };
@@ -1346,24 +1526,69 @@ async function openSource(
     signal.throwIfAborted();
     signal.addEventListener("abort", release, { once: true });
     video.srcObject = stream;
+    cameraStream = stream;
+    attachVideo?.(stream);
     await video.play();
     signal.throwIfAborted();
-    const landmarker = await createLandmarker();
-    let capture: number | undefined;
+    let metadata: VideoFrameCallbackMetadata | undefined;
+    let next: (() => void) | undefined;
     const timestamp: VideoFrameRequestCallback = (_, metadata) => {
-      capture = metadata.captureTime;
-      if (!signal.aborted) video.requestVideoFrameCallback(timestamp);
-    };
-    if (typeof video.requestVideoFrameCallback === "function")
+      if (signal.aborted || video.srcObject !== stream) return;
       video.requestVideoFrameCallback(timestamp);
+      recordFrame(metadata);
+      if (log.active()) next?.();
+    };
+    function recordFrame(frame: VideoFrameCallbackMetadata) {
+      metadata = frame;
+      if (log.active())
+        log.add({
+          kind: "videoFrame",
+          t: log.time(frame.captureTime ?? frame.presentationTime),
+          estimatedTime: frame.captureTime === undefined,
+          presentationMs: log.time(frame.presentationTime),
+          mediaTime: frame.mediaTime,
+          presentedFrames: frame.presentedFrames,
+        });
+    }
+    const callbacks = typeof video.requestVideoFrameCallback === "function";
+    if (callbacks) video.requestVideoFrameCallback(timestamp);
+    const landmarker = await createLandmarker();
     return {
+      schedule: callbacks
+        ? (run, delay) => {
+            const cancel = browserSchedule(
+              run,
+              log.active() ? Math.max(500, delay) : delay,
+            );
+            next = () => {
+              cancel();
+              run();
+            };
+            return () => {
+              cancel();
+              next = undefined;
+            };
+          }
+        : browserSchedule,
       detect: (nowMs) => {
-        const frame = toHandFrame(
+        const raw: RawResult =
           video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA
             ? { landmarks: [], handedness: [] }
-            : landmarker.detectForVideo(video, nowMs),
-          capture ?? nowMs,
+            : landmarker.detectForVideo(video, nowMs);
+        const frame = toHandFrame(
+          raw,
+          metadata?.captureTime ?? metadata?.presentationTime ?? nowMs,
         );
+        if (log.active())
+          log.session().imageSize = [video.videoWidth, video.videoHeight];
+        publish({
+          kind: "camera",
+          frame: { ...frame, atMs: log.time(frame.atMs) },
+          raw,
+          inferenceMs: log.time(nowMs),
+          estimatedTime: metadata?.captureTime === undefined,
+          ...(metadata && { presentedFrames: metadata.presentedFrames }),
+        });
         video.dataset["frameMs"] = String(
           Math.round(performance.now() - nowMs),
         );
@@ -1475,7 +1700,7 @@ function buildCameraPanel(container: HTMLElement): CameraPanel {
     baseline = last?.found ? last : null;
     due = performance.now() + 3000;
     controls(false);
-    cameraReady?.();
+    cameraReady?.(true);
     message.textContent = prompt;
     context?.clearRect(0, 0, CAMERA_WIDTH, CAMERA_HEIGHT);
   }
@@ -1565,6 +1790,7 @@ function buildCameraPanel(container: HTMLElement): CameraPanel {
       prompt = view.message ?? "";
       if (lab === "live" && prompt === pl.camera.calibrateLow) prompt = "";
       if (Object.values(pl.camera.errors).some((text) => text === prompt)) {
+        cameraReady?.(false);
         controls(false);
         showPreview(false);
         toggle.hidden = true;
@@ -1624,6 +1850,8 @@ function buildFingerCheck(container: HTMLElement): FingerCheck {
     assigned: (pitch) =>
       detected?.held.find((d) => d.pitch === pitch)?.chosen ?? null,
     onCalibration: (cal) => {
+      if (log.active())
+        log.add({ kind: "calibration", t: log.time(), value: cal });
       panel.calibrated(cal !== null);
       mapping = keyboardMap(detected?.calibration ?? cal, panel.detection());
     },
@@ -1634,16 +1862,12 @@ function buildFingerCheck(container: HTMLElement): FingerCheck {
         ...source,
         detect: (now) => {
           latest = source.detect(now);
-          if (panel.video.videoWidth)
-            log.session().imageSize = [
-              panel.video.videoWidth,
-              panel.video.videoHeight,
-            ];
-          publish({
-            kind: "camera",
-            frame: { ...latest, atMs: log.time(latest.atMs) },
-            estimatedTime: !synthetic && latest.atMs === now,
-          });
+          if (synthetic)
+            publish({
+              kind: "camera",
+              frame: { ...latest, atMs: log.time(latest.atMs) },
+              estimatedTime: false,
+            });
           return latest;
         },
       };
@@ -1720,14 +1944,18 @@ function buildPanel(
 }
 
 function downloadText(filename: string, text: string): void {
-  const url = URL.createObjectURL(
-    new Blob([text], { type: "application/json" }),
-  );
+  downloadBlob(filename, new Blob([text], { type: "application/json" }));
+}
+
+function downloadBlob(filename: string, blob: Blob): void {
+  const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
   link.download = filename;
   link.click();
-  URL.revokeObjectURL(url);
+  setTimeout(() => {
+    URL.revokeObjectURL(url);
+  }, 1000);
 }
 
 function wireMonitorShortcut(app: { dispatch: (a: AppAction) => void }): void {
@@ -1797,13 +2025,13 @@ function start(
   }
   function setLab(mode: Lab) {
     if (playing) return false;
-    if (lab === "live") check.stop();
+    if (lab === "live" || lab === "free") check.stop();
     reviewKeys([]);
     lab = mode;
     root.hidden = lab !== null;
     handStage.setCue(null);
     handStage.show(lab !== null);
-    if (lab === "live") check.start({ low: 60, high: 84 });
+    if (lab === "live" || lab === "free") check.start({ low: 60, high: 84 });
     return true;
   }
   if (new URLSearchParams(location.search).get("debug") === "1")
@@ -1825,11 +2053,31 @@ function start(
     },
     onRawNote: (bytes, stamp) => {
       if (lab === "review") return;
+      const message = parseMessage(bytes);
+      if (message.kind === "other") {
+        if (log.active())
+          log.add({
+            kind: "midiRaw",
+            event: { t: log.time(stamp), data: [...bytes] },
+          });
+        return;
+      }
       if (synthetic) check.closest?.(stamp);
       publish({
         kind: "midi",
+        message,
         event: { t: log.time(stamp), data: [...bytes] },
       });
+    },
+    onSound: (source, data, stamp) => {
+      if (log.active())
+        log.add({
+          kind: "sound",
+          source,
+          t: log.time(stamp),
+          data: [...data],
+          message: parseMessage(data),
+        });
     },
     onTarget: link.setTargets,
     onHand: (next) => {
@@ -1900,6 +2148,8 @@ function start(
     void hasCamera().then((found) => {
       cameraFound = found;
       app.setCameraAvailable(found);
+      if (found && log.active() && !lab && !cameraStream && trackHands())
+        setLab("free");
     });
   setInterval(() => {
     app.tick();
