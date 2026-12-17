@@ -1,4 +1,7 @@
 import type { HandCue } from "./hand/guide";
+import { expectedOf } from "./camera/expected";
+import type { Range } from "./camera/types";
+import type { FingerCheck } from "./camera/finger-check";
 import type { MatchRule } from "./game/match";
 import { createListenSession } from "./game/listen-session";
 import { createWaitSession, type Game } from "./game/session";
@@ -28,6 +31,7 @@ import {
 import type { Song } from "./songs/types";
 import {
   initialState,
+  setCameraCheck,
   setFingering,
   setHandView,
   setHints,
@@ -47,6 +51,11 @@ import {
 } from "./ui/monitor-panel";
 import { buildView, type Action, type View } from "./ui/views";
 
+function songRange(song: Song): Range {
+  const pitches = song.notes.map((note) => note.pitch);
+  return { low: Math.min(...pitches), high: Math.max(...pitches) };
+}
+
 const RECORDING_NAME = "monitor-recording";
 
 interface AppDeps {
@@ -61,6 +70,7 @@ interface AppDeps {
   onTarget: (pitches: readonly number[]) => void;
   onNoteIndex: (index: number) => void;
   onHand: (cue: HandCue | null) => void;
+  check: FingerCheck;
   debug: boolean;
   renderMonitor: (view: MonitorView | null) => void;
   download: (filename: string, text: string) => void;
@@ -79,6 +89,8 @@ export interface App {
   setHints: (on: boolean) => void;
   setHandView: (on: boolean) => void;
   setFingering: (method: FingeringMethod) => void;
+  setCameraCheck: (on: boolean) => void;
+  setCameraAvailable: (available: boolean) => void;
   setProgram: (program: number) => void;
 }
 
@@ -101,6 +113,7 @@ export function createApp(deps: AppDeps): App {
   let received = 0;
   let lastPanel = "";
   let monitorOpen = deps.debug;
+  let cameraAvailable = false;
   const monitor = createMonitor();
   let keyboardChoice = loadShowKeyboard(deps.storage);
   const bindInput = createInputBinder((data) => {
@@ -125,6 +138,7 @@ export function createApp(deps: AppDeps): App {
       inputName: selection.input ? (selection.input.name ?? "") : null,
       outputName: selection.output ? (selection.output.name ?? "") : null,
       keyboardVisible: keyboardVisible(),
+      cameraAvailable,
       probe: runner.state(),
     });
     const key = JSON.stringify(view);
@@ -198,13 +212,26 @@ export function createApp(deps: AppDeps): App {
     go("finish");
   };
 
+  const cameraWanted = (): boolean =>
+    cameraAvailable && ui.options.cameraCheck && ui.options.mode !== "listen";
+
+  const planWanted = (): boolean => ui.options.handView || cameraWanted();
+
+  const checkWanted = (): boolean => ui.screen === "play" && cameraWanted();
+
+  const syncCheck = (): void => {
+    deps.check.stop();
+    const song = deps.songs.find((item) => item.id === ui.songId);
+    if (checkWanted() && song) deps.check.start(songRange(song));
+  };
+
   const newListenGame = (song: Song): Game =>
     createListenSession(
       song,
       {
         speed: ui.options.speed,
         hints: ui.options.hints,
-        handView: ui.options.handView,
+        handView: planWanted(),
         fingering: ui.options.fingering,
         channel: loadOutChannel(deps.storage),
         program: ui.options.program,
@@ -218,7 +245,11 @@ export function createApp(deps: AppDeps): App {
     if (!song) return null;
     const rule = RULES[ui.options.mode];
     if (rule === undefined) return newListenGame(song);
-    return createWaitSession(song, { ...ui.options, rule }, finishGame);
+    return createWaitSession(
+      song,
+      { ...ui.options, handView: planWanted(), rule },
+      finishGame,
+    );
   };
 
   const syncGame = (before: Screen): void => {
@@ -226,6 +257,7 @@ export function createApp(deps: AppDeps): App {
     game?.stop();
     game = ui.screen === "play" ? newGame() : null;
     publishGame();
+    syncCheck();
   };
 
   const go = (nav: Nav): void => {
@@ -237,6 +269,9 @@ export function createApp(deps: AppDeps): App {
 
   deps.bus.subscribe((event) => {
     if (game === null) return;
+    if (event.type === "noteOn") {
+      deps.check.press(event.note, expectedOf(game.hand()), deps.clock.now());
+    }
     game.onNote(event, deps.clock.now());
     publishGame();
   });
@@ -366,6 +401,13 @@ export function createApp(deps: AppDeps): App {
     },
     setFingering: (method) => {
       change(setFingering(ui, method));
+    },
+    setCameraCheck: (on) => {
+      change(setCameraCheck(ui, on));
+    },
+    setCameraAvailable: (available) => {
+      cameraAvailable = available;
+      draw();
     },
     setProgram: (program) => {
       change(setProgram(ui, program));

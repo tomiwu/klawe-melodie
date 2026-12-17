@@ -114,6 +114,7 @@ describe("game options (PRD D6, D11, D12)", () => {
       program: 0,
       handView: false,
       fingering: "oneHand",
+      cameraCheck: false,
     });
     expect(loadOptions(fakeStorage())).toEqual(DEFAULT_OPTIONS);
   });
@@ -127,6 +128,7 @@ describe("game options (PRD D6, D11, D12)", () => {
       program: 73,
       handView: true,
       fingering: "twoHands",
+      cameraCheck: true,
     } as const;
     saveOptions(storage, options);
     expect(JSON.parse(storage.data[OPTIONS_KEY] ?? "")).toEqual(options);
@@ -158,6 +160,7 @@ describe("game options (PRD D6, D11, D12)", () => {
       program: 0,
       handView: false,
       fingering: "oneHand",
+      cameraCheck: false,
     });
   });
 
@@ -166,6 +169,17 @@ describe("game options (PRD D6, D11, D12)", () => {
     expect(loadOptions(fakeStorage({ [OPTIONS_KEY]: on })).handView).toBe(true);
     const bad = JSON.stringify({ handView: "yes" });
     expect(loadOptions(fakeStorage({ [OPTIONS_KEY]: bad })).handView).toBe(
+      false,
+    );
+  });
+
+  it("keeps a stored camera check choice and replaces a bad one", () => {
+    const on = JSON.stringify({ cameraCheck: true });
+    expect(loadOptions(fakeStorage({ [OPTIONS_KEY]: on })).cameraCheck).toBe(
+      true,
+    );
+    const bad = JSON.stringify({ cameraCheck: "yes" });
+    expect(loadOptions(fakeStorage({ [OPTIONS_KEY]: bad })).cameraCheck).toBe(
       false,
     );
   });

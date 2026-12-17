@@ -23,6 +23,14 @@ import {
   type CanvasLike,
   type GameScene,
 } from "./render/blocks";
+import { toHandFrame } from "./camera/landmarks";
+import {
+  createFingerCheck,
+  CameraFailure,
+  type CheckView,
+  type FingerCheck,
+  type Source,
+} from "./camera/finger-check";
 import { createPointerKeys, toNdc } from "./play3d/pointer";
 import type { PlayScene } from "./play3d/scene";
 import { createStage, type StageView } from "./play3d/stage";
@@ -328,6 +336,7 @@ interface HomeHandlers {
   onHints: (on: boolean) => void;
   onHandView: (on: boolean) => void;
   onFingering: (method: FingeringMethod) => void;
+  onCameraCheck: (on: boolean) => void;
   onSound: (program: number) => void;
   onAction: (action: AppAction) => void;
 }
@@ -390,6 +399,9 @@ function makeHomeForm(form: HomeForm, on: HomeHandlers): HTMLElement[] {
     makeSlider(form.speed, on.onSpeed),
     makeSwitch("hints", form.hints, on.onHints),
     makeSwitch("hand-view", form.handView, on.onHandView),
+    ...(form.cameraCheck
+      ? [makeSwitch("camera-check", form.cameraCheck, on.onCameraCheck)]
+      : []),
     makeText("span", "fingering-label", form.fingeringLabel),
     makeChoices("fingering", form.fingerings, (id) => {
       on.onFingering(id as FingeringMethod);
@@ -521,6 +533,167 @@ function midiRequester(): (() => Promise<MidiAccessLike>) | null {
     })) as unknown as MidiAccessLike;
 }
 
+const CAMERA_WIDTH = 320;
+const CAMERA_HEIGHT = 240;
+const DOT_RADIUS = 4;
+const FINGER_COLOURS = ["#e53935", "#fb8c00", "#fdd835", "#43a047", "#1e88e5"];
+
+async function hasCamera(): Promise<boolean> {
+  try {
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    return devices.some((device) => device.kind === "videoinput");
+  } catch {
+    return false;
+  }
+}
+
+async function openStream(): Promise<MediaStream> {
+  try {
+    return await navigator.mediaDevices.getUserMedia({
+      video: {
+        width: CAMERA_WIDTH,
+        height: CAMERA_HEIGHT,
+        facingMode: "user",
+      },
+      audio: false,
+    });
+  } catch (error) {
+    const denied =
+      error instanceof DOMException && error.name === "NotAllowedError";
+    throw new CameraFailure(denied ? "denied" : "noCamera");
+  }
+}
+
+async function createLandmarker(): Promise<
+  import("@mediapipe/tasks-vision").HandLandmarker
+> {
+  const vision = await import("@mediapipe/tasks-vision");
+  const base = `${import.meta.env.BASE_URL}camera/`;
+  const fileset = await vision.FilesetResolver.forVisionTasks(`${base}wasm`);
+  const options = (delegate: "GPU" | "CPU") => ({
+    baseOptions: { modelAssetPath: `${base}hand_landmarker.task`, delegate },
+    runningMode: "VIDEO" as const,
+    numHands: 2,
+  });
+  try {
+    return await vision.HandLandmarker.createFromOptions(
+      fileset,
+      options("GPU"),
+    );
+  } catch {
+    return vision.HandLandmarker.createFromOptions(fileset, options("CPU"));
+  }
+}
+
+function stopStream(stream: MediaStream): void {
+  for (const track of stream.getTracks()) track.stop();
+}
+
+async function openSource(video: HTMLVideoElement): Promise<Source> {
+  const stream = await openStream();
+  try {
+    video.srcObject = stream;
+    await video.play();
+    const landmarker = await createLandmarker();
+    return {
+      detect: (nowMs) => {
+        const frame = toHandFrame(
+          video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA
+            ? { landmarks: [], handedness: [] }
+            : landmarker.detectForVideo(video, nowMs),
+          nowMs,
+        );
+        video.dataset["frameMs"] = String(
+          Math.round(performance.now() - nowMs),
+        );
+        return frame;
+      },
+      close: () => {
+        landmarker.close();
+        stopStream(stream);
+        video.srcObject = null;
+      },
+    };
+  } catch {
+    stopStream(stream);
+    throw new CameraFailure("model");
+  }
+}
+
+interface CameraPanel {
+  render: (view: CheckView) => void;
+  video: HTMLVideoElement;
+}
+
+function buildCameraPanel(container: HTMLElement): CameraPanel {
+  const video = document.createElement("video");
+  video.muted = true;
+  video.playsInline = true;
+  video.width = CAMERA_WIDTH;
+  video.height = CAMERA_HEIGHT;
+  video.setAttribute("aria-label", pl.camera.previewLabel);
+  const dots = document.createElement("canvas");
+  dots.width = CAMERA_WIDTH;
+  dots.height = CAMERA_HEIGHT;
+  const preview = document.createElement("div");
+  preview.className = "preview";
+  preview.append(video, dots);
+  const toggle = document.createElement("button");
+  toggle.dataset["id"] = "camera-toggle";
+  toggle.textContent = pl.camera.hidePreview;
+  toggle.addEventListener("click", () => {
+    preview.hidden = !preview.hidden;
+    toggle.textContent = preview.hidden
+      ? pl.camera.showPreview
+      : pl.camera.hidePreview;
+  });
+  const message = document.createElement("p");
+  message.dataset["id"] = "camera-message";
+  const feedback = document.createElement("p");
+  feedback.dataset["id"] = "camera-feedback";
+  container.replaceChildren(preview, toggle, message, feedback);
+  const context = dots.getContext("2d");
+  return {
+    video,
+    render: (view) => {
+      container.hidden = !view.visible;
+      message.textContent = view.message ?? "";
+      feedback.textContent = view.feedback?.text ?? "";
+      if (view.feedback) feedback.dataset["kind"] = view.feedback.kind;
+      else delete feedback.dataset["kind"];
+      if (context === null) return;
+      context.clearRect(0, 0, CAMERA_WIDTH, CAMERA_HEIGHT);
+      for (const dot of view.dots) {
+        context.fillStyle = FINGER_COLOURS[dot.finger - 1] ?? "#fff";
+        context.beginPath();
+        context.arc(
+          dot.x * CAMERA_WIDTH,
+          dot.y * CAMERA_HEIGHT,
+          DOT_RADIUS,
+          0,
+          Math.PI * 2,
+        );
+        context.fill();
+      }
+    },
+  };
+}
+
+function buildFingerCheck(container: HTMLElement): FingerCheck {
+  const panel = buildCameraPanel(container);
+  return createFingerCheck({
+    open: () => openSource(panel.video),
+    clock: { now: () => performance.now() },
+    schedule: (run, ms) => {
+      const id = setTimeout(run, ms);
+      return () => {
+        clearTimeout(id);
+      };
+    },
+    render: panel.render,
+  });
+}
+
 interface Panel {
   show: (view: MonitorView | null) => void;
 }
@@ -595,6 +768,7 @@ function start(
   keyboard: HTMLElement,
   monitorBox: HTMLElement,
   handBox: HTMLElement,
+  cameraBox: HTMLElement,
   songs: readonly Song[],
 ): void {
   const bus = createBus();
@@ -644,6 +818,7 @@ function start(
     },
     onTarget: link.setTargets,
     onHand: handStage.setCue,
+    check: buildFingerCheck(cameraBox),
     onNoteIndex: (index) => {
       root.dataset["noteIndex"] = String(index);
     },
@@ -680,6 +855,9 @@ function start(
           onFingering: (method) => {
             app.setFingering(method);
           },
+          onCameraCheck: (on) => {
+            app.setCameraCheck(on);
+          },
           onSound: (program) => {
             app.setProgram(program);
           },
@@ -691,6 +869,7 @@ function start(
     },
   });
   wireMonitorShortcut(app);
+  void hasCamera().then(app.setCameraAvailable);
   setInterval(() => {
     app.tick();
   }, TICK_MS);
@@ -702,6 +881,7 @@ const stage = document.getElementById("stage");
 const keyboard = document.getElementById("keyboard");
 const monitorBox = document.getElementById("monitor");
 const handBox = document.getElementById("hand");
+const cameraBox = document.getElementById("camera");
 
 async function fetchText(url: string): Promise<string> {
   const response = await fetch(url);
@@ -725,6 +905,7 @@ async function boot(
   keyboard: HTMLElement,
   monitorBox: HTMLElement,
   handBox: HTMLElement,
+  cameraBox: HTMLElement,
 ): Promise<void> {
   const { songs, errors } = await loadSongs(
     fetchText,
@@ -732,7 +913,7 @@ async function boot(
   );
   for (const error of errors) console.error(`Song skipped. ${error}`);
   if (songs.length === 0) showNoSongs(root);
-  else start(root, canvas, keyboard, monitorBox, handBox, songs);
+  else start(root, canvas, keyboard, monitorBox, handBox, cameraBox, songs);
 }
 
 if (
@@ -740,7 +921,8 @@ if (
   keyboard &&
   monitorBox &&
   handBox &&
+  cameraBox &&
   stage instanceof HTMLCanvasElement
 ) {
-  void boot(root, stage, keyboard, monitorBox, handBox);
+  void boot(root, stage, keyboard, monitorBox, handBox, cameraBox);
 }

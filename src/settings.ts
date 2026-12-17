@@ -61,6 +61,7 @@ export interface Options {
   program: Program;
   handView: boolean;
   fingering: FingeringMethod;
+  cameraCheck: boolean;
 }
 
 export const DEFAULT_OPTIONS: Options = {
@@ -70,6 +71,7 @@ export const DEFAULT_OPTIONS: Options = {
   program: 0,
   handView: false,
   fingering: "oneHand",
+  cameraCheck: false,
 };
 
 export function normaliseSpeed(value: unknown): number {
@@ -119,7 +121,8 @@ function valid<T>(
 
 export function loadOptions(storage: StorageLike): Options {
   const stored = parseObject(storage.getItem(OPTIONS_KEY));
-  const { mode, hints, program, handView, fingering } = DEFAULT_OPTIONS;
+  const { mode, hints, program, handView, fingering, cameraCheck } =
+    DEFAULT_OPTIONS;
   return {
     mode: valid(stored["mode"], isMode, mode),
     speed: normaliseSpeed(stored["speed"]),
@@ -127,6 +130,7 @@ export function loadOptions(storage: StorageLike): Options {
     program: valid(stored["program"], isProgram, program),
     handView: valid(stored["handView"], isBoolean, handView),
     fingering: valid(stored["fingering"], isFingering, fingering),
+    cameraCheck: valid(stored["cameraCheck"], isBoolean, cameraCheck),
   };
 }
 

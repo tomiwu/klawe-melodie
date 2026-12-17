@@ -7,6 +7,7 @@ export default defineConfig(
   {
     ignores: [
       "dist",
+      "public/camera/wasm",
       "coverage",
       "playwright-report",
       "test-results",
