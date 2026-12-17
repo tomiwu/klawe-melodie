@@ -1,5 +1,6 @@
 import { test, expect } from "vitest";
 import { readFileSync } from "node:fs";
+import { Vector3 } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { fixtureFrame } from "../camera/fixture";
 import { detectKeyboard } from "../camera/detect";
@@ -98,6 +99,38 @@ test("a distant cue cannot pull the wrist a key away and release restores it", a
   };
   expect(play(14.5) - x).toBeLessThan(1);
   expect(play(null)).toBeCloseTo(x);
+});
+
+test("each playing pad descends without pushing another tip through the keyboard", async () => {
+  const names = [
+    "thumb",
+    "index-finger",
+    "middle-finger",
+    "ring-finger",
+    "pinky-finger",
+  ];
+  for (const name of ["left", "right"]) {
+    const data = new Uint8Array(readFileSync(`public/hands/${name}.glb`));
+    const { scene } = await new GLTFLoader().parseAsync(data.buffer, "");
+    const rig = bind(scene);
+    const pose = follower(name === "left" ? "L" : "R")(
+      fixtureFrame(0, 0),
+      keyboardMap(null, null),
+      0,
+    );
+    const height = (joint: string) =>
+      scene.getObjectByName(joint)?.getWorldPosition(new Vector3()).y ?? -1;
+    rig.apply(pose);
+    expect(height("index-finger-phalanx-distal")).toBeGreaterThan(
+      height("index-finger-tip"),
+    );
+    for (const [i, finger] of names.entries()) {
+      for (let j = 0; j < 20; j++)
+        rig.apply({ ...pose, finger: i + 1, position: { ...pose.position } });
+      for (const f of names) expect(height(`${f}-tip`)).toBeGreaterThan(0.12);
+      expect(height(`${finger}-tip`)).toBeLessThan(0.19);
+    }
+  }
 });
 
 test("both local skins deform from the fixture", async () => {

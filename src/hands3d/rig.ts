@@ -16,6 +16,34 @@ const skin = new MeshStandardMaterial({
   roughness: 0.52,
   side: DoubleSide,
 });
+function fingerDirection(
+  target: Vector3,
+  pose: Pose,
+  finger: number,
+  i: number,
+  sign: number,
+  curl: number,
+) {
+  const v = pose.bones[finger * 3 + i];
+  const down = Math.max(0, -(v?.y ?? 0)) * pose.weight;
+  const lateral = (v?.x ?? 0) * pose.weight * sign;
+  if (finger === 0) {
+    return target
+      .set(
+        -sign * (0.24 + curl * 0.21 + down * 0.09),
+        -0.83,
+        -0.53 + lateral * 0.25,
+      )
+      .normalize();
+  }
+  const pitch = [0.09, 0.48, 0.82][i] ?? 0;
+  const angle = pitch + down * 0.28 + curl * 0.2;
+  const spread = (finger - 2.35) * 0.15 + lateral * 0.24;
+  return target
+    .set(-sign * Math.sin(angle), -Math.cos(angle), spread * Math.cos(angle))
+    .normalize();
+}
+
 function chain(bones: Bone[], finger: number, sign: number) {
   const start = finger * 5 + 1;
   const joints = bones.slice(start, start + 4);
@@ -29,23 +57,14 @@ function chain(bones: Bone[], finger: number, sign: number) {
     };
   });
   const delta = new Quaternion();
-  const bend = new Quaternion(),
-    axisX = new Vector3(0, 0, sign);
   let curl = 0;
   const target = new Vector3(),
-    turn = new Quaternion(),
     temp = new Vector3();
   return (pose: Pose) => {
     curl += ((pose.finger === finger + 1 ? 1 : 0) - curl) * 0.45;
     links.forEach(({ bone, end, axis, rotation }, i) => {
-      const v = pose.bones.at(finger * 3 + i);
-      if (!v) return;
-      target.set(sign * v.y, v.z, sign * v.x).normalize();
-      turn.setFromUnitVectors(temp.copy(axis).normalize(), target);
-      delta.identity().slerp(turn, pose.weight * (finger === 0 ? 0.27 : 0.58));
-      delta.premultiply(
-        bend.setFromAxisAngle(axisX, -curl * (0.17 + i * 0.095)),
-      );
+      fingerDirection(target, pose, finger, i, sign, curl);
+      delta.setFromUnitVectors(temp.copy(axis).normalize(), target);
       bone.quaternion.copy(rotation).premultiply(delta);
       end.position
         .copy(bone.position)
@@ -75,8 +94,8 @@ export function bind(model: Object3D) {
   mesh.castShadow = true;
   mesh.frustumCulled = false;
   const { bones, left } = orient(mesh.skeleton.bones, pivot, model);
-  let shift = 0,
-    lift = 0;
+  let shift = 0;
+  const tips = bones.filter((b) => b.name.endsWith("-tip"));
   const tip = new Vector3();
   const fingers = Array.from({ length: 5 }, (_, i) =>
     chain(bones, i, left ? -1 : 1),
@@ -91,11 +110,10 @@ export function bind(model: Object3D) {
       end?.getWorldPosition(tip);
       const dx =
         pose.key === null ? 0 : Math.max(-0.8, Math.min(0.8, pose.key - tip.x));
-      const dy = end ? Math.max(-0.5, Math.min(0.45, 0.05 - tip.y)) : 0;
+      const lowest = Math.min(...tips.map((b) => b.getWorldPosition(tip).y));
       shift += Math.max(-0.35, Math.min(0.35, (dx - shift) * 0.45));
-      lift += (dy - lift) * 0.45;
       root.position.x += shift;
-      root.position.y += lift;
+      root.position.y += (end ? 0.13 : 0.26) - lowest;
       Object.assign(pose.position, root.position);
     },
   };

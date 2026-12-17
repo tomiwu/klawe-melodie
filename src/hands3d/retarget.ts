@@ -73,7 +73,11 @@ export function solve(hand: TrackedHand, map: KeyboardMap) {
   const bones = Array.from({ length: 15 }, (_, i) => {
     const j = 1 + i + Math.floor(i / 3);
     const v = direction(at(j), at(j + 1));
-    return { x: v.x, y: clamp(-v.z, 0.7), z: -Math.abs(v.y) };
+    return {
+      x: Math.sign(map.step) * clamp(v.x, 0.35),
+      y: clamp(-v.z, 0.7),
+      z: -Math.abs(v.y),
+    };
   });
   const center =
     hand.tips
@@ -129,7 +133,7 @@ export function follower(side: Side) {
     });
     return {
       side,
-      position: { x, y: 1.25, z: 4.94 + depth * 0.35 },
+      position: { x, y: 1.25, z: 4.72 + depth * 0.18 },
       yaw,
       roll,
       bones,
