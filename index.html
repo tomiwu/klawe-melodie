@@ -200,12 +200,14 @@
       body:has(#monitor:not([hidden]) section) #hand {
         right: min(420px, 41vw);
       }
+      body[data-lab="live"] #hand {
+        bottom: 120px;
+      }
       #monitor:has(section) {
         width: min(420px, 41vw);
-        max-height: 95vh;
-        padding: 14px;
-        background: #101927f2;
-        border-radius: 0 0 0 14px;
+        height: 100vh;
+        padding: 18px;
+        background: #101927;
         font: 13px/1.5 system-ui;
         font-variant-numeric: tabular-nums;
       }
@@ -215,7 +217,8 @@
         margin: 2px;
         border: 1px solid #456281;
         border-radius: 6px;
-        padding: 6px;
+        padding: 8px 10px;
+        font-weight: 600;
         cursor: pointer;
       }
       #monitor button:disabled {
@@ -226,6 +229,7 @@
         padding-bottom: 12px;
       }
       #monitor h3 {
+        font-size: 19px;
         color: #86e6d1;
         margin: 0 0 8px;
       }
@@ -238,11 +242,12 @@
         overflow: auto;
       }
       #monitor fieldset {
+        min-inline-size: 0;
         border: 1px solid #456281;
         background: #17273b;
         margin: 0 0 8px;
         border-radius: 8px;
-        padding: 8px;
+        padding: 12px;
       }
       #monitor fieldset > button {
         color: #102439;
@@ -250,21 +255,13 @@
         font-weight: bold;
       }
       #monitor select {
-        max-width: 67%;
+        width: 100%;
+        margin-bottom: 6px;
         padding: 6px;
       }
       #monitor input {
         width: 54px;
         margin-left: 8px;
-      }
-      #monitor article:not(:empty) {
-        margin-top: 10px;
-        border-top: 1px solid #456281;
-        padding-top: 8px;
-      }
-      #monitor article p {
-        margin: 6px 0;
-        font-size: 16px;
       }
       #monitor output,
       #monitor [data-marked] {
@@ -358,11 +355,112 @@
         color: #ffca28;
       }
       #keyboard .key[data-target] {
+        background: #ffcb19;
         outline: 4px solid #ffd600;
         outline-offset: -4px;
       }
       #keyboard .key[data-pressed] {
         filter: invert(0.25) brightness(0.8);
+      }
+      body:has(#monitor:not([hidden]) section) #app {
+        margin-right: min(420px, 41vw);
+      }
+      body:has(#monitor:not([hidden]) section):has(#keyboard:not([hidden]))
+        #app {
+        height: calc(100vh - 136px);
+        padding-bottom: 16px;
+        overflow: auto;
+      }
+      body:has(#monitor:not([hidden]) section) #keyboard {
+        right: min(420px, 41vw);
+      }
+      #monitor button:hover:enabled {
+        border-color: #86e6d1;
+      }
+      #monitor article strong {
+        color: #86e6d1;
+        font-size: 17px;
+      }
+      #monitor article p {
+        color: white;
+        font: 650 22px/1.3 system-ui;
+        margin: 8px 0;
+      }
+      #monitor article small:not(:empty) {
+        display: block;
+        color: #ffdc79;
+        font-size: 14px;
+        margin-bottom: 10px;
+      }
+      #monitor fieldset:has(article:not(:empty)) {
+        position: sticky;
+        top: 0;
+        z-index: 1;
+        border-color: #86e6d1;
+        font-size: 0;
+      }
+      #monitor fieldset:has(article:not(:empty)) > :not(article),
+      #monitor fieldset:has(article:empty):has(button:disabled),
+      #monitor:has(.capturing) > :not(section),
+      #monitor .capturing > p,
+      #monitor .capturing > button:not(.during-capture) {
+        display: none;
+      }
+      #monitor .capturing > button.during-capture {
+        margin-top: 8px;
+      }
+      #monitor .capturing > button.during-capture:first-of-type,
+      #monitor .capturing > button:disabled + button.during-capture {
+        background: #9f3947;
+      }
+      #monitor output:not(:empty) {
+        padding: 6px 0;
+      }
+      #monitor aside {
+        margin: 12px 0;
+        overflow-wrap: anywhere;
+      }
+      #monitor:has(section) > pre {
+        max-height: 150px;
+        overflow: auto;
+      }
+      body[data-lab="live"] #camera.setup:not([hidden]) {
+        width: min(54vw, 520px);
+        max-height: calc(50vh - 70px);
+        font-size: 16px;
+      }
+      body[data-lab="live"] #camera.setup .preview {
+        float: left;
+        margin-right: 14px;
+        width: min(48%, 35vh);
+      }
+      body[data-lab="live"] #camera.setup h2 {
+        font-size: 19px;
+        margin-bottom: 4px;
+      }
+      body[data-lab="live"] #camera.setup p:not(:empty) {
+        overflow: hidden;
+        padding: 6px;
+      }
+      body[data-lab="live"] #camera.setup button {
+        padding: 6px 10px;
+        min-height: 34px;
+      }
+      body.fixture[data-lab="live"] #camera.setup {
+        width: fit-content;
+      }
+      body.fixture #camera .preview,
+      body.fixture #camera [data-id="camera-toggle"],
+      body.fixture #camera [data-id="camera-message"],
+      body.fixture #camera h2,
+      body.fixture #camera:not(.setup),
+      body[data-lab="free"].fixture #camera {
+        display: none;
+      }
+      body[data-lab="live"] #camera:not(.setup) {
+        max-width: min(54vw, 30vh);
+        max-height: calc(50vh - 70px);
+        overflow: auto;
       }
     </style>
   </head>

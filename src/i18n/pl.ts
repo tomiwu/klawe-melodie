@@ -9,9 +9,19 @@ export const pl = {
       "5 · Wyjścia i powroty · 2 min",
     ],
     setup:
-      "Ustaw kamerę nad klawiszami 60–84. Sprawdź obrys i zatwierdź ustawienie w podglądzie.",
-    calibrate: (n: number) =>
-      `Pokaż tylko jedną rękę. Naciśnij środek C (${String(n)}) palcem wskazującym i zwolnij.`,
+      "Ustaw kamerę nad klawiszami od C4 (środkowe C) do C6. Sprawdź obrys i wybierz „Dalej” lub „Pomiń”.",
+    fixture: "Podgląd testowy bez kamery. Wybierz „Pomiń”, aby rozpocząć.",
+    step: (n: number, total: number) => `Krok ${String(n)} z ${String(total)}`,
+    calibration: "Kalibracja",
+    calibrate: (key: string) =>
+      `Pokaż tylko prawą rękę. Naciśnij ${key} palcem wskazującym na środku klawisza i zwolnij.`,
+    wrongKey: (key: string) => `Zagrano ${key}. Sprawdź żółte klawisze.`,
+    missingKeys: (keys: string) =>
+      `Trzymaj wciśnięte klawisze. Dociśnij jeszcze: ${keys}.`,
+    releaseFirst: (hand: string) => `Najpierw zwolnij klawisz ${hand} ręki.`,
+    keepHolding: "Trzymaj wszystkie pięć klawiszy przez 2 sekundy.",
+    middleC: "C4 (środkowe C)",
+    highlight: "Żółty kolor wskazuje klawisze do zagrania.",
     retryCalibration: "Sprawdź ustawienie i powtórz kalibrację.",
     recalibrate: "Kalibruj ponownie",
     noFrame: "Brak świeżej klatki z jedną ręką. Spróbuj ponownie.",
@@ -26,13 +36,13 @@ export const pl = {
     side: { R: "Prawa", L: "Lewa" },
     notes: ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "H"],
     tap: (finger: string, hand: string, key: string) =>
-      `Połóż ${finger} ${hand} ręki na ${key} i naciśnij. Zwolnij klawisz.`,
-    hold: (side: string) =>
-      `${side} ręka: połóż palce na C–G (60–67). Naciśnij wszystkie pięć klawiszy na 2 s i zwolnij.`,
+      `${key} · ${finger} ${hand} ręki. Naciśnij klawisz i zwolnij.`,
+    hold: (side: string, key: string, finger: string) =>
+      `${side} ręka: połóż ${finger} na ${key}, a kolejne palce na D4, E4, F4 i G4. Naciśnij wszystkie klawisze razem na 2 sekundy.`,
     shift: (side: string, keys: string) =>
-      `${side} ręka: zagraj ${keys}. Zwolnij klawisze.`,
+      `${side} ręka: zagraj po kolei ${keys}. Po każdym dźwięku zwolnij klawisz i wskaż palec.`,
     pair: (side: string, key: string, other: string) =>
-      `Zagraj jednocześnie ${key} lewą ręką i ${other} prawą. Najpierw zwolnij klawisz ${side} ręki.`,
+      `Naciśnij jednocześnie palcami wskazującymi: ${key} lewą ręką i ${other} prawą. Najpierw zwolnij klawisz ${side} ręki.`,
     exit: (side: string) => `${side} ręka: wysuń ją z kadru i zaznacz wyjście.`,
     return: (side: string) => `${side} ręka: wsuń ją w kadr i zaznacz powrót.`,
     markExit: "Zaznacz wyjście",
@@ -43,7 +53,7 @@ export const pl = {
     repeat: "Powtórz próbę",
     next: "Następna próba",
     finish: "Zakończ test",
-    saved: "Odpowiedź zapisana",
+    saved: "Odpowiedź zapisana. Przejdź dalej lub popraw odpowiedź.",
     release: "Zwolnij wszystkie klawisze.",
     done: "Koniec testu. Zatrzymaj sesję i zapisz plik.",
     leave: "Wróć na ekran główny, aby zacząć test.",
@@ -58,6 +68,11 @@ export const pl = {
   },
   tracking: {
     title: "Sesja dłoni",
+    details: "Szczegóły śledzenia",
+    hideDetails: "Ukryj szczegóły śledzenia",
+    free: "Graj swobodnie. Po zakończeniu zatrzymaj sesję.",
+    captureInfo:
+      "Test i nagranie sesji zapisują dane oraz wideo z dostępnej kamery.",
     start: "Nagraj sesję",
     stop: "Zatrzymaj sesję",
     save: "Zapisz sesję",

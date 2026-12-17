@@ -14,7 +14,26 @@ test("both recording modes export data without a camera", async ({ page }) => {
     await expect
       .poll(() => page.evaluate(() => window.__handFrame()?.hands.length))
       .toBe(2);
+    await expect(page.locator("#hand")).toHaveAttribute("data-state", "ready");
+    await expect
+      .poll(() =>
+        page.evaluate(() => window.__trackedHands().map((p) => p.finger)),
+      )
+      .toEqual([null, null]);
+    if (mode === "Nagraj sesję") {
+      await page.evaluate(() =>
+        window.__midiReplay({
+          name: "held key",
+          events: [{ t: 0, data: [144, 65, 95] }],
+        }),
+      );
+      await expect
+        .poll(() => page.evaluate(() => window.__trackedHands()[0]?.finger))
+        .toBe(3);
+    }
     await button("Zatrzymaj sesję").click();
+    expect(await page.evaluate(() => window.__trackedHands())).toEqual([]);
+    expect(await page.evaluate(() => window.__handFrame())).toBeNull();
     await expect(button("Zapisz wideo")).toBeHidden();
     const download = page.waitForEvent("download");
     await button("Zapisz sesję").click();
@@ -37,8 +56,8 @@ test.use({
     ],
   },
 });
-test.describe("browser camera stream", () => {
-  test("saves matching video and JSON and opens both files offline", async ({
+for (const mode of ["Nagraj sesję", "Test na żywo"]) {
+  test(`${mode}: save matching video and JSON and open both files offline`, async ({
     page,
   }) => {
     await installFakeMidi(page);
@@ -48,23 +67,51 @@ test.describe("browser camera stream", () => {
     await expect(
       page.getByRole("switch", { name: "Sprawdzaj palce kamerą" }),
     ).toBeVisible();
-    await click("Nagraj sesję");
+    await click(mode);
     await expect(page.locator("#monitor")).toContainText("Nagrywam wideo");
     await expect
       .poll(() => page.evaluate(() => window.__handFrame() !== null))
       .toBe(true);
+    if (mode === "Test na żywo") {
+      await click("Pomiń");
+      await expect(page.locator("#monitor article")).toContainText(
+        "Kalibracja · Krok 1 z 3",
+      );
+    } else await expect(page.locator("#camera.setup")).toHaveCount(0);
+    await expect(page.locator("#hand")).toHaveAttribute("data-state", "ready");
+    await expect
+      .poll(() => page.evaluate(() => window.__trackedHands().length))
+      .toBe(2);
+    await page.evaluate(() =>
+      window.__midiReplay({
+        name: "middle C",
+        events: [
+          { t: 0, data: [144, 60, 93] },
+          { t: 50, data: [128, 60, 0] },
+        ],
+      }),
+    );
+    if (mode === "Test na żywo")
+      await expect(page.locator("#monitor article")).toContainText(
+        "Brak świeżej klatki",
+      );
     await click("Zatrzymaj sesję");
+    expect(await page.evaluate(() => window.__handFrame())).toBeNull();
     const save = async (name: string) => {
       const download = page.waitForEvent("download");
       await click(name);
       return download;
     };
     const json = await save("Zapisz sesję");
+    expect(json.suggestedFilename()).toMatch(
+      /^hand-session-\d{8}-\d{6}\.json$/,
+    );
     const movie = await save("Zapisz wideo");
     expect(movie.suggestedFilename()).toBe(
       json.suggestedFilename().replace(".json", ".webm"),
     );
     const session = readSession(readFileSync(await json.path(), "utf8"));
+    expect(session.version).toBe(2);
     expect(session.videoMimeType).toBe("video/webm;codecs=vp8");
     expect(session.videoStartMs).toBeGreaterThanOrEqual(
       session.sessionStartMs ?? Infinity,
@@ -72,10 +119,43 @@ test.describe("browser camera stream", () => {
     expect(session.videoFirstDataMs).toBeGreaterThanOrEqual(
       session.videoStartMs ?? Infinity,
     );
-    expect(session.entries.some((e) => e.kind === "videoFrame")).toBe(true);
-    expect(session.entries.some((e) => e.kind === "camera" && !!e.raw)).toBe(
-      true,
+    expect(session.videoStopMs).toBeGreaterThan(
+      session.videoStartMs ?? Infinity,
     );
+    expect(session.entries.find((e) => e.kind === "videoFrame")).toMatchObject({
+      t: expect.any(Number),
+      mediaTime: expect.any(Number),
+      presentationMs: expect.any(Number),
+      presentedFrames: expect.any(Number),
+    });
+    expect(
+      session.entries.find((e) => e.kind === "camera" && e.raw?.worldLandmarks),
+    ).toMatchObject({
+      raw: { landmarks: [], worldLandmarks: [], handedness: [] },
+      frame: { atMs: expect.any(Number) },
+      inferenceMs: expect.any(Number),
+    });
+    expect(session.entries.find((e) => e.kind === "midi")).toMatchObject({
+      message: { kind: "noteOn", channel: 1, note: 60, velocity: 93 },
+      event: { data: [144, 60, 93] },
+    });
+    expect(
+      session.entries.find((e) => e.kind === "sound" && e.source === "bus"),
+    ).toMatchObject({
+      event: { type: "noteOn", note: 60, velocity: 93 },
+    });
+    const output = session.entries.findLast((e) => e.kind === "output")?.value;
+    expect(output).toMatchObject({
+      calibration: null,
+      nextAnchor: 60,
+      hands: [],
+    });
+    expect(output?.transform?.map((row) => row.length)).toEqual([3, 3, 3]);
+    expect(
+      session.entries.some(
+        (e) => e.kind === "render" && e.poses?.length === 2 && !e.pads.length,
+      ),
+    ).toBe(true);
     await page.goto("./?debug=1&offline=1");
     await page
       .locator("#monitor input[type=file]")
@@ -96,4 +176,4 @@ test.describe("browser camera stream", () => {
       .poll(() => video.evaluate((el: HTMLVideoElement) => el.currentTime))
       .toBeGreaterThan(0);
   });
-});
+}

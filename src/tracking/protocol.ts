@@ -44,10 +44,19 @@ export const protocols: Task[][] = [
 ];
 
 type Note = NonNullable<ReturnType<typeof noteRow>>;
-function count(task: Task) {
-  if (task.kind === "hold") return 5;
-  if (task.kind === "pair") return 2;
-  return task.kind === "shift" ? task.pitches.length : 1;
+export function targetKeys(task: Task) {
+  switch (task.kind) {
+    case "tap":
+      return [task.pitch];
+    case "hold":
+      return keys;
+    case "pair":
+      return [task.pitch, task.pitch + 12];
+    case "shift":
+      return task.pitches;
+    default:
+      return [];
+  }
 }
 
 export function guide(
@@ -98,7 +107,7 @@ export function guide(
   function ready() {
     const task = tasks[index];
     if (!task || answered < queue.length) return false;
-    return answered >= count(task);
+    return answered >= targetKeys(task).length;
   }
   function correct() {
     answered = Math.max(0, answered - 1);
@@ -116,5 +125,7 @@ export function guide(
     task: () => tasks[index],
     answered: () => answered,
     pressed: () => down.size,
+    remaining: (task: Task) =>
+      targetKeys(task).filter((pitch) => !queue.some((n) => n.note === pitch)),
   };
 }

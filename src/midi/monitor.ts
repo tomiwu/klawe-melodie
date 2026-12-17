@@ -89,9 +89,10 @@ export function createMonitor(): Monitor {
 
   return {
     add: (direction, t, data) => {
+      if (direction === "in") record(t, data);
+      if (data[0] === 0xf8) return;
       const text = describeMessage(data);
       entries = [...entries, { direction, t, text }].slice(-MONITOR_SIZE);
-      if (direction === "in") record(t, data);
     },
     entries: () => entries,
     startRecording: (t) => {

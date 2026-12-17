@@ -118,10 +118,16 @@ describe("pressed keys", () => {
     expect(keys.get(61)?.position.y).toBe(BLACK_RISE - BLACK_HEIGHT / 2);
   });
 
-  it("leaves the other keys and ignores the target mark", () => {
+  it("shows a reversible target on black and white keys without depressing them", () => {
     const { keys, mark } = createPlayScene();
     mark(64, "pressed", true);
-    mark(62, "target", true);
+    for (const pitch of [61, 62]) {
+      const before = keys.get(pitch)?.material;
+      mark(pitch, "target", true);
+      expect(keys.get(pitch)?.material).not.toBe(before);
+      mark(pitch, "target", false);
+      expect(keys.get(pitch)?.material).toBe(before);
+    }
     expect(keys.get(62)?.position.y).toBe(-KEY_HEIGHT / 2);
     mark(99, "pressed", true);
     expect(keys.size).toBe(25);

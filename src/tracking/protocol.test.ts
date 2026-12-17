@@ -1,9 +1,12 @@
 import { expect, it } from "vitest";
-import { guide, protocols } from "./protocol";
+import { guide, protocols, targetKeys } from "./protocol";
 import type { Sample } from "./session";
 
 it("covers both hands, black keys, octave pairs and five exits per side", () => {
   expect(protocols.map((tasks) => tasks.length)).toEqual([50, 6, 50, 10, 20]);
+  expect(
+    protocols.map((tasks) => tasks.slice(0, 1).flatMap(targetKeys)),
+  ).toEqual([[60], [60, 62, 64, 65, 67], [60, 62, 64, 65, 67], [60, 72], []]);
   for (const side of ["R", "L"]) {
     expect(protocols[0]?.filter((t) => t.side === side)).toHaveLength(25);
     expect(
@@ -31,7 +34,11 @@ it("retains a corrected answer, a mark and the original chord IDs", () => {
   } as const;
   run.mark("setup");
   run.receive(note);
+  const task = run.task();
+  if (!task) throw new Error("Missing pair");
+  expect(run.remaining(task)).toEqual([72]);
   run.receive({ ...note, note: 72, seq: 9 });
+  expect(run.remaining(task)).toEqual([]);
   run.receive({ ...note, type: "noteOff" });
   expect(run.pressed()).toBe(1);
   expect(run.question()).toBeUndefined();

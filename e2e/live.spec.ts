@@ -5,6 +5,24 @@ import { alignment, readSession } from "../src/tracking/session";
 import { detector } from "../src/tracking/detection";
 import { replay } from "../src/tracking/replay";
 
+test("debug play shows only the two tracked hands", async ({ page }) => {
+  await installFakeMidi(page);
+  await page.goto("./?debug=1&hands=fixture&still");
+  await page.getByRole("button", { name: "Cicha noc", exact: true }).click();
+  await page.getByRole("button", { name: "Graj", exact: true }).click();
+  await expect(page.locator("#camera .preview")).toBeHidden();
+  await page.getByRole("button", { name: "Pomiń", exact: true }).click();
+  await expect(page.locator("#hand")).toHaveAttribute("data-state", "ready");
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => window.__trackedHands().filter((p) => p.visible).length,
+      ),
+    )
+    .toBe(2);
+  expect(await page.evaluate(() => window.__playHand?.().visible)).toBe(false);
+});
+
 test("reopens a marked disagreement at the same note without the camera", async ({
   page,
 }) => {
@@ -13,11 +31,28 @@ test("reopens a marked disagreement at the same note without the camera", async 
   const click = (name: string) =>
     page.getByRole("button", { name, exact: true }).click();
   await click("Test na żywo");
+  await expect(page.locator("#camera .preview")).toBeHidden();
   await click("Pomiń");
+  await expect(page.locator("#monitor article")).toContainText("Krok 1 z 50");
+  await expect(page.locator("#monitor article")).toContainText(
+    "C4 (środkowe C)",
+  );
+  await expect(page.locator('#keyboard [data-midi="60"]')).toHaveAttribute(
+    "data-target",
+    "",
+  );
   await expect(page.locator("#monitor article")).toContainText(
     "kciuk prawej ręki",
   );
   await expect(page.locator("#hand")).toHaveAttribute("data-state", "ready");
+  await expect(page.locator("#keyboard [data-target]")).toBeVisible();
+  const hand = await page.locator("#hand").boundingBox();
+  const keyboard = await page.locator("#keyboard").boundingBox();
+  const panel = await page.locator("#monitor").boundingBox();
+  if (!hand || !keyboard || !panel) throw new Error("Missing test panel");
+  expect(hand.y + hand.height).toBeLessThanOrEqual(keyboard.y);
+  expect(keyboard.x + keyboard.width).toBeLessThanOrEqual(panel.x);
+  expect(hand.x + hand.width).toBeLessThanOrEqual(panel.x);
   await expect
     .poll(() =>
       page.evaluate(
@@ -48,8 +83,14 @@ test("reopens a marked disagreement at the same note without the camera", async 
   await click("Popraw odpowiedź");
   await click("Prawa 4");
   await click("Następna próba");
-  await expect(page.locator("#monitor article")).toContainText("D (62)");
+  await expect(page.locator("#monitor article")).toContainText("D4");
+  await expect(page.locator("#monitor article")).toContainText("Krok 2 z 50");
+  await expect(page.locator('#keyboard [data-midi="62"]')).toHaveAttribute(
+    "data-target",
+    "",
+  );
   await click("Zatrzymaj sesję");
+  await expect(page.locator("#keyboard [data-target]")).toHaveCount(0);
   const download = page.waitForEvent("download");
   await click("Zapisz sesję");
   const path = await (await download).path();

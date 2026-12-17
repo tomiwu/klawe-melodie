@@ -46,7 +46,7 @@ import {
   videoType,
 } from "./tracking/video";
 import { atRender, detector, proposed } from "./tracking/detection";
-import { guide, protocols, type Task } from "./tracking/protocol";
+import { guide, protocols, targetKeys, type Task } from "./tracking/protocol";
 import { keyboardMap, type Pose } from "./hands3d/retarget";
 import type { Detection } from "./camera/detect";
 import { driftMonitor, moved } from "./camera/drift";
@@ -94,6 +94,8 @@ const trackKey = "klawe-melodie.track";
 let cameraFound = false;
 type Lab = "live" | "free" | "review" | null;
 let lab: Lab = null;
+let liveTargets: number[] = [];
+let highlight: (pitches: number[]) => void;
 let cameraStream: MediaStream | undefined;
 let attachVideo: ((stream: MediaStream) => void) | undefined;
 let cameraReady: ((available: boolean) => void) | undefined;
@@ -342,7 +344,7 @@ async function loadPlayView(
         updateHands(now);
         return sceneAt(now);
       },
-      cue: () => (teacher ? cue() : null),
+      cue: () => (teacher && !lab && !(observe && trackHands()) ? cue() : null),
       renderer,
       surface: {
         cssSize: () => ({
@@ -364,6 +366,7 @@ async function loadPlayView(
         cancelAnimationFrame(id);
       },
     });
+    for (const pitch of liveTargets) scene.mark(pitch, "target", true);
     const pointer = createPointerKeys({ pick: view.pick, input });
     const locate = (event: PointerEvent): { x: number; y: number } =>
       toNdc(
@@ -381,7 +384,9 @@ async function loadPlayView(
       });
     }
     return {
-      mark: view.mark,
+      mark: (pitch, mark, on) => {
+        if (mark === "pressed" || lab === "live") view.mark(pitch, mark, on);
+      },
       start: view.start,
       stop: () => {
         view.stop();
@@ -559,7 +564,7 @@ function makeHomeForm(form: HomeForm, on: HomeHandlers): HTMLElement[] {
     makeSlider(form.speed, on.onSpeed),
     makeSwitch("hints", form.hints, on.onHints),
     makeSwitch("hand-view", form.handView, on.onHandView),
-    ...(form.handView.checked
+    ...(form.handView.checked && !(observe && trackHands())
       ? [
           makeSwitch(
             "teacher",
@@ -724,7 +729,7 @@ const CAMERA_WIDTH = 320;
 const CAMERA_HEIGHT = 240;
 const log = recorder(
   {
-    build: "astra-hands-14",
+    build: "astra-hands-15",
     model: synthetic ? "fixture" : "hand_landmarker.task",
     mirrored: !synthetic,
     imageSize: [CAMERA_WIDTH, CAMERA_HEIGHT],
@@ -938,7 +943,9 @@ function diagnostics(section: HTMLElement) {
 }
 
 function keyName(pitch: number) {
-  return `${pl.live.notes[pitch % 12] ?? ""} (${String(pitch)})`;
+  return pitch === 60
+    ? pl.live.middleC
+    : `${pl.live.notes[pitch % 12] ?? ""}${String(Math.floor(pitch / 12) - 1)}`;
 }
 function instruction(task: Task) {
   const ui = pl.live,
@@ -957,7 +964,7 @@ function instruction(task: Task) {
         keyName(task.pitch + 12),
       );
     case "hold":
-      return ui.hold(side);
+      return ui.hold(side, keyName(60), ui.fingers[task.side === "R" ? 0 : 4]);
     case "shift":
       return ui.shift(side, task.pitches.map(keyName).join(", "));
     case "exit":
@@ -980,8 +987,17 @@ function guided(box: HTMLElement, index: number, resetHands: () => void) {
   };
   const status = document.createElement("strong");
   const prompt = document.createElement("p");
+  const hint = document.createElement("small");
+  box.setAttribute("aria-live", "polite");
   const actions = document.createElement("span");
-  box.replaceChildren(status, prompt, actions);
+  box.replaceChildren(status, prompt, hint, actions);
+  let releaseTimer = 0;
+  let holding = false;
+  const calibrationKeys = new Set<number>();
+  function targets(pitches: number[]) {
+    highlight(pitches);
+    hint.textContent = pitches.length ? ui.highlight : "";
+  }
   const choice = (label: string, click: () => void) => {
     const b = document.createElement("button");
     b.textContent = label;
@@ -1005,10 +1021,15 @@ function guided(box: HTMLElement, index: number, resetHands: () => void) {
     });
   }
   function draw() {
-    status.textContent = ui.sessions[index] ?? "";
+    targets([]);
     actions.replaceChildren();
     if (configuring) {
-      prompt.textContent = ui.setup;
+      status.textContent = ui.sessions[index] ?? "";
+      prompt.textContent = synthetic ? ui.fixture : ui.setup;
+      return;
+    }
+    if (calibrationKeys.size) {
+      prompt.textContent = ui.release;
       return;
     }
     if (canCalibrate)
@@ -1019,15 +1040,18 @@ function guided(box: HTMLElement, index: number, resetHands: () => void) {
         warning = "";
       });
     if (anchor !== null) {
-      prompt.textContent = warning + " " + ui.calibrate(anchor);
+      status.textContent = `${ui.calibration} · ${ui.step([60, 84, 72].indexOf(anchor) + 1, 3)}`;
+      targets([anchor]);
+      prompt.textContent = warning + " " + ui.calibrate(keyName(anchor));
       return;
     }
     const task = run.task();
     if (!task) {
+      status.textContent = ui.sessions[index] ?? "";
       prompt.textContent = ui.done;
       return;
     }
-    status.textContent += ` · ${String(run.index() + 1)}/${String(tasks.length)}`;
+    status.textContent = ui.step(run.index() + 1, tasks.length);
     prompt.textContent = instruction(task);
     if (task.kind === "exit" || task.kind === "return") {
       const text = task.kind === "exit" ? ui.markExit : ui.markReturn;
@@ -1038,11 +1062,43 @@ function guided(box: HTMLElement, index: number, resetHands: () => void) {
       return;
     }
     const q = run.question();
-    if (q) ask(q.seq, q.note);
-    else if (run.ready()) {
+    const remaining = run.remaining(task);
+    if (q) {
+      ask(q.seq, q.note);
+      if (!targetKeys(task).includes(q.note)) {
+        targets(remaining);
+        hint.textContent = ui.wrongKey(keyName(q.note));
+      }
+    } else if (run.ready()) {
       prompt.textContent = ui.saved;
       choice(run.index() + 1 === tasks.length ? ui.finish : ui.next, run.next);
-    } else if (run.pressed()) prompt.textContent = ui.release;
+    } else if (run.pressed()) {
+      if ((task.kind === "hold" || task.kind === "pair") && remaining.length) {
+        targets(remaining);
+        prompt.textContent = ui.missingKeys(remaining.map(keyName).join(", "));
+      } else if (task.kind === "hold" && holding)
+        prompt.textContent = ui.keepHolding;
+      else if (task.kind === "pair" && run.pressed() === 2)
+        prompt.textContent = ui.releaseFirst(ui.hands[task.side]);
+      else prompt.textContent = ui.release;
+    } else if (task.kind === "shift" && remaining.length) {
+      targets(remaining.slice(0, 1));
+      const pitch = Number(remaining[0]);
+      const position = task.pitches.indexOf(pitch);
+      const finger =
+        task.pitches.length === 1
+          ? 1
+          : task.side === "R"
+            ? position
+            : 4 - position;
+      prompt.textContent = ui.tap(
+        ui.fingers[finger] ?? "",
+        ui.hands[task.side],
+        keyName(pitch),
+      );
+      if (!run.answered() && task.pitches.length > 1)
+        hint.textContent = instruction(task);
+    } else targets(remaining);
     if (run.answered()) choice(ui.correct, run.correct);
     choice(ui.repeat, () => {
       run.mark(ui.repeat);
@@ -1052,13 +1108,34 @@ function guided(box: HTMLElement, index: number, resetHands: () => void) {
   function receive(e: Entry) {
     const row = noteRow(e);
     if (configuring || !row) return;
-    if (anchor !== null) {
-      if (row.type === "noteOff") return;
+    if (anchor !== null || calibrationKeys.size) {
+      if (row.type === "noteOff") {
+        calibrationKeys.delete(row.note);
+        draw();
+        return;
+      }
+      calibrationKeys.add(row.note);
       const next = detected?.nextAnchor;
-      warning = next === anchor ? ui.noFrame : "";
+      warning =
+        row.note !== anchor
+          ? ui.wrongKey(keyName(row.note))
+          : next === anchor
+            ? ui.noFrame
+            : "";
       if (detected?.drift) warning = ui.retryCalibration;
       if (next !== undefined) anchor = next;
-    } else run.receive(row);
+    } else {
+      run.receive(row);
+      if (run.task()?.kind === "hold") {
+        clearTimeout(releaseTimer);
+        holding = run.pressed() === 5;
+        if (holding)
+          releaseTimer = window.setTimeout(() => {
+            holding = false;
+            if (box.contains(prompt)) draw();
+          }, 2000);
+      }
+    }
     draw();
   }
   cameraReady = (available) => {
@@ -1190,6 +1267,11 @@ function sessionControls(
   );
   live.hidden = offline;
   section.append(live);
+  if (!offline && !synthetic) {
+    const info = document.createElement("p");
+    info.textContent = pl.tracking.captureInfo;
+    section.append(info);
+  }
   let capture: ReturnType<typeof guided> | undefined;
   let lastOn: number | undefined;
   const notice = document.createElement("output");
@@ -1216,6 +1298,12 @@ function sessionControls(
   const button = (label: string, click: () => void) => {
     const el = document.createElement("button");
     el.textContent = label;
+    if (
+      label === pl.tracking.stop ||
+      label === pl.tracking.mark ||
+      label === pl.tracking.details
+    )
+      el.className = "during-capture";
     el.onclick = click;
     section.append(el);
     return el;
@@ -1232,8 +1320,7 @@ function sessionControls(
     videoStatus.textContent = pl.tracking.noVideo;
     attachVideo = connect;
     if (cameraStream) connect(cameraStream);
-    else if (!lab && (synthetic || (cameraFound && trackHands())))
-      setLab("free");
+    else if (!lab && (synthetic || cameraFound)) setLab("free");
     log.session().offsetMs = Number(offset.value) || 0;
     panel.clear(log.session().offsetMs);
     markIndex = 0;
@@ -1244,6 +1331,9 @@ function sessionControls(
     offset.disabled = true;
     launch.disabled = true;
     title.textContent = pl.live.active;
+    if (lab !== "live") notice.textContent = pl.tracking.free;
+    section.classList.add("capturing");
+    container.scrollTop = 0;
     start.disabled = true;
     stop.disabled = false;
   });
@@ -1261,6 +1351,8 @@ function sessionControls(
     movie.video.pause();
     attachVideo = undefined;
     log.stop();
+    section.classList.remove("capturing");
+    if (notice.textContent === pl.tracking.free) notice.textContent = "";
     stopVideo?.();
     save.disabled = !!stopVideo;
     saveVideo.hidden = !recording;
@@ -1276,6 +1368,7 @@ function sessionControls(
   const save = button(pl.tracking.save, () => {
     downloadText(`${base}.json`, JSON.stringify(loaded ?? log.session()));
   });
+  save.disabled = true;
   const saveVideo = button(pl.tracking.saveVideo, () => {
     if (recording) downloadBlob(videoName(base, recording.type), recording);
   });
@@ -1441,6 +1534,7 @@ function sessionControls(
         (e) => e.kind === "label" && e.onSeq === id,
       );
       if (label) panel.show(label);
+      if (extra.hidden) details.click();
       panel.focus(mark.onSeq);
     }
     notice.textContent = `${pl.live.marked} #${String(id)}`;
@@ -1459,7 +1553,17 @@ function sessionControls(
   movie.video.onerror = () => {
     notice.textContent = pl.tracking.videoError;
   };
-  const panel = diagnostics(section);
+  const extra = document.createElement("aside");
+  extra.hidden = true;
+  const details = button(pl.tracking.details, () => {
+    extra.hidden = !extra.hidden;
+    details.textContent = extra.hidden
+      ? pl.tracking.details
+      : pl.tracking.hideDetails;
+    details.setAttribute("aria-expanded", String(!extra.hidden));
+  });
+  section.append(extra);
+  const panel = diagnostics(extra);
   observe = (e) => {
     if (log.active() && e.kind === "midi") {
       if (noteRow(e)?.type === "noteOn") lastOn = e.seq;
@@ -1822,10 +1926,10 @@ function buildCameraPanel(
         accepted = false;
         last = null;
         due = 0;
-        controls(active);
+        controls(active && lab !== "free");
       }
       prompt = view.message ?? "";
-      if (lab === "live" && prompt === pl.camera.calibrateLow) prompt = "";
+      if (lab && prompt === pl.camera.calibrateLow) prompt = "";
       if (Object.values(pl.camera.errors).some((text) => text === prompt)) {
         cameraReady?.(false);
         controls(false);
@@ -2040,7 +2144,8 @@ function start(
   let handVisible = false;
   let playing = false;
   const applyKeyboard = (): void => {
-    keyboard.hidden = !keyboardShown(keyboardWanted, handVisible);
+    keyboard.hidden =
+      lab !== "live" && !keyboardShown(keyboardWanted, handVisible);
     stage.show(playing && !handVisible);
   };
   const handStage = buildHandStage(
@@ -2069,6 +2174,18 @@ function start(
     app.dispatch(action);
   });
   const check = buildFingerCheck(cameraBox);
+  document.body.classList.toggle("fixture", synthetic);
+  highlight = (pitches) => {
+    for (const pitch of liveTargets) {
+      keyboardView.mark(pitch, "target", false);
+      handStage.mark(pitch, "target", false);
+    }
+    liveTargets = pitches;
+    for (const pitch of liveTargets) {
+      keyboardView.mark(pitch, "target", true);
+      handStage.mark(pitch, "target", true);
+    }
+  };
   const reviewed = new Set<number>();
   function reviewKeys(pitches: number[]) {
     if (lab !== "review") return;
@@ -2081,12 +2198,15 @@ function start(
   }
   function setLab(mode: Lab) {
     if (playing) return false;
+    highlight([]);
     if (lab === "live" || lab === "free") check.stop();
     reviewKeys([]);
     lab = mode;
+    document.body.dataset["lab"] = lab ?? "";
     root.hidden = lab !== null;
     handStage.setCue(null);
     handStage.show(lab !== null);
+    applyKeyboard();
     if (lab === "live" || lab === "free") check.start({ low: 60, high: 84 });
     return true;
   }
@@ -2204,8 +2324,7 @@ function start(
     void hasCamera().then((found) => {
       cameraFound = found;
       app.setCameraAvailable(found);
-      if (found && log.active() && !lab && !cameraStream && trackHands())
-        setLab("free");
+      if (found && log.active() && !lab && !cameraStream) setLab("free");
     });
   setInterval(() => {
     app.tick();

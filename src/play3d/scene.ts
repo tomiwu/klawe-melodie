@@ -361,8 +361,16 @@ export function createPlayScene(options: PlayOptions = {}): PlayScene {
   };
   fit(1);
 
+  const target = new MeshBasicMaterial({ color: "#ffcb19" });
   const mark = (pitch: number, kind: Mark, on: boolean): void => {
-    if (kind === "pressed") markKey(keyboard.keys.get(pitch), pitch, on);
+    const key = keyboard.keys.get(pitch);
+    if (kind === "pressed") markKey(key, pitch, on);
+    else if (key)
+      key.material = on
+        ? target
+        : BLACK_PITCHES.includes(pitch)
+          ? shared.black
+          : shared.white;
   };
 
   const noEffects: PadEffects = new Map();
