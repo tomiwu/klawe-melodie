@@ -127,6 +127,16 @@ export function bind(model: Object3D) {
   return {
     root,
     side,
+    directions: () =>
+      Array.from({ length: 15 }, (_, i) => {
+        const start = 1 + i + Math.floor(i / 3) * 2;
+        const at = (n: number) =>
+          (bones[n] as Bone).getWorldPosition(new Vector3());
+        const { x, y, z } = at(start + 1)
+          .sub(at(start))
+          .normalize();
+        return { x, y, z };
+      }),
     apply: (output: Output | undefined) => {
       const hand = output?.hands.find((h) => h.side === side);
       root.visible = hand?.tips.length === 5;

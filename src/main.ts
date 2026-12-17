@@ -27,6 +27,7 @@ import { toHandFrame } from "./camera/landmarks";
 import type { HandFrame } from "./camera/types";
 import { fixtureFrame } from "./camera/fixture";
 import {
+  alignment,
   recorder,
   readSession,
   type Session,
@@ -37,7 +38,8 @@ import {
   type Decision,
 } from "./tracking/session";
 import { isInput, noteRow, replay } from "./tracking/replay";
-import { detector } from "./tracking/detection";
+import { atRender, detector, proposed } from "./tracking/detection";
+import { guide, protocols, type Task } from "./tracking/protocol";
 import { keyboardMap, type Pose } from "./hands3d/retarget";
 import type { Detection } from "./camera/detect";
 import { driftMonitor, moved } from "./camera/drift";
@@ -80,10 +82,16 @@ const TICK_MS = 50;
 let mapping = keyboardMap(null, null);
 const synthetic =
   new URLSearchParams(location.search).get("hands") === "fixture";
+const offline = new URLSearchParams(location.search).get("offline") === "1";
 const trackKey = "klawe-melodie.track";
 let cameraFound = false;
+type Lab = "live" | "review" | null;
+let lab: Lab = null;
+let cameraReady: (() => void) | undefined;
 const trackHands = () =>
-  synthetic || (cameraFound && localStorage.getItem(trackKey) !== "false");
+  lab !== null ||
+  synthetic ||
+  (cameraFound && localStorage.getItem(trackKey) !== "false");
 const teacherKey = "klawe-melodie.teacher";
 let teacher = localStorage.getItem(teacherKey) !== "false";
 let latest: HandFrame | null = null;
@@ -235,10 +243,7 @@ async function loadPlayView(
     exposeForTests(scene);
     let rigs: Awaited<ReturnType<typeof import("./hands3d/rig").loadPair>> = [];
     let requested = false;
-    let poses: Pick<
-      Pose,
-      "side" | "position" | "visible" | "finger" | "state"
-    >[] = [];
+    let poses: Pose[] = [];
     const { GHOST_Z } = await import("./play3d/hand");
     Object.assign(window, {
       __trackedHands: () => {
@@ -271,20 +276,30 @@ async function loadPlayView(
             console.error("Hand models unavailable", error);
           });
       }
-      const output = playbackOutput ?? detected;
+      const output =
+        lab === "review"
+          ? playbackOutput
+          : (playbackOutput ?? atRender(detected, log.time(now)));
       const pads = rigs.flatMap((rig) => rig.apply(output));
-      poses = rigs.map(({ side, root }) => {
+      poses = rigs.map(({ side, root, directions }) => {
         const press = output?.held.findLast((d) => d.chosen?.side === side);
         const { x, y, z } = root.position;
         return {
           side,
           position: { x, y, z },
           finger: press?.chosen?.finger ?? null,
+          key: press?.contact?.x ?? null,
+          weight: root.visible ? 1 : 0,
+          yaw: root.rotation.y,
+          roll: root.rotation.z,
+          get bones() {
+            return directions();
+          },
           visible: root.visible,
           state: root.visible ? "tracked" : "rest",
         };
       });
-      if (!playbackOutput && (log.active() || observe))
+      if (lab !== "review" && !playbackOutput && (log.active() || observe))
         publish({ kind: "render", t: log.time(now), pads });
     }
     const environment = new three.PMREMGenerator(renderer);
@@ -687,7 +702,7 @@ const CAMERA_WIDTH = 320;
 const CAMERA_HEIGHT = 240;
 const log = recorder(
   {
-    build: "astra-hands-9",
+    build: "astra-hands-10",
     model: synthetic ? "fixture" : "hand_landmarker.task",
     mirrored: !synthetic,
     imageSize: [CAMERA_WIDTH, CAMERA_HEIGHT],
@@ -697,21 +712,21 @@ const log = recorder(
 );
 
 let observe: ((e: Entry) => void) | undefined;
-let detect = detector(log.session());
+let detect = detector(alignment(log.session()));
 let detected: Output | undefined;
 let playbackOutput: Output | undefined;
 function resetDetection() {
   detected = undefined;
-  detect = detector(log.session());
+  detect = detector(alignment(log.session()));
 }
 function publish(sample: Sample) {
   const entry = log.add(sample);
-  observe?.(entry);
   if (isInput(entry)) {
     detected = detect(entry);
     const output = log.add({ kind: "output", value: detected });
+    observe?.(entry);
     observe?.(output);
-  }
+  } else observe?.(entry);
 }
 
 function diagnostics(section: HTMLElement) {
@@ -723,7 +738,8 @@ function diagnostics(section: HTMLElement) {
   const ctx = chart.getContext("2d");
   const tips = document.createElement("pre");
   const list = document.createElement("div");
-  section.append(state, ui.chart, chart, ui.tips, tips, ui.notes, list);
+  const marks = document.createElement("div");
+  section.append(state, ui.chart, chart, ui.tips, tips, ui.notes, list, marks);
   let output: Output | undefined;
   let frame: HandFrame | undefined;
   const rows = new Map<number, HTMLDetailsElement>();
@@ -754,23 +770,44 @@ function diagnostics(section: HTMLElement) {
       if (d.contact) point(d.contact, "×", "#d93728");
     for (const pad of pads) point(pad, "○", "#009465");
   }
-  function detail(d: Decision, error = "—") {
+  const errors = new Map<number, string>();
+  const labels = new Map<number, string>();
+  const decisions = new Map<number, Decision>();
+  function detail(d: Decision) {
+    decisions.set(d.onSeq, d);
     const row = rows.get(d.onSeq);
     const summary = row?.querySelector("summary");
     if (!row || !summary) return;
-    summary.textContent = `${summary.dataset["note"] ?? ""} · ${id(d.chosen)}`;
+    summary.textContent = `${summary.dataset["note"] ?? ""} · ${id(d.chosen)}${labels.get(d.onSeq) ?? ""}`;
     const reason =
       (ui.reasons as Record<string, string>)[d.reason] ?? ui.unknown;
     const scores = d.ranked.map(
       (c) => `${id(c)}: ${c.distanceW.toFixed(2)} W · ${c.score.toFixed(2)}`,
     );
     const body = document.createElement("pre");
-    body.textContent = [ui.scores, reason + " · " + error, ...scores].join(
-      "\n",
-    );
+    body.textContent = [
+      ui.scores,
+      reason + " · " + (errors.get(d.onSeq) ?? "—"),
+      ...scores,
+    ].join("\n");
     row.replaceChildren(summary, body);
   }
   function show(e: Entry) {
+    if (e.kind === "label") {
+      labels.set(
+        e.onSeq,
+        ` · ${pl.live.label}: ${e.actual ? id(e.actual) : pl.live.unknown}`,
+      );
+      const d = decisions.get(e.onSeq);
+      if (d) detail(d);
+    }
+    if (e.kind === "mark") {
+      const item = document.createElement("p");
+      item.textContent = `#${String(e.onSeq ?? e.seq)} · ${e.t.toFixed()} ms · ${e.text}`;
+      marks.prepend(item);
+      const row = rows.get(e.onSeq ?? e.seq);
+      if (row) row.dataset["marked"] = "true";
+    }
     if (e.kind === "camera") frame = e.frame;
     if (e.kind === "output") {
       output = e.value;
@@ -784,11 +821,11 @@ function diagnostics(section: HTMLElement) {
         )
         .join("\n");
     }
-    const age = frame ? e.receivedMs - frame.atMs : null;
+    const age = frame ? e.receivedMs - frame.atMs - offset : null;
     const status =
-      !frame?.hands.length || (age ?? 0) > 500
+      !frame?.hands.length || (age ?? 0) >= proposed.hideMs
         ? ui.lost
-        : (age ?? 0) > 100
+        : (age ?? 0) > proposed.gapMs
           ? ui.stale
           : ui.tracked;
     state.textContent = `${ui.tracking}: ${status} · ${ui.age}: ${age?.toFixed() ?? "—"} ms · ${ui.calibration}: ${output?.calibration ? ui.yes : ui.no} · ${ui.drift}: ${output?.drift ? ui.yes : ui.no}`;
@@ -798,11 +835,15 @@ function diagnostics(section: HTMLElement) {
       for (const d of output?.held ?? []) {
         const p = e.pads.find((p) => id(p) === id(d.chosen));
         const c = d.contact;
-        if (p && c)
-          detail(
-            d,
-            Math.hypot(p.x - c.x, p.y - c.y, p.z - c.z).toFixed(3) + " W",
+        if (p && c) {
+          const error =
+            Math.hypot(p.x - c.x, p.y - c.y, p.z - c.z).toFixed(3) + " W";
+          errors.set(
+            d.onSeq,
+            p.unreachable ? `${pl.live.unreachable} · ${error}` : error,
           );
+          detail(d);
+        }
       }
     const note = noteRow(e);
     if (!note) return;
@@ -816,22 +857,192 @@ function diagnostics(section: HTMLElement) {
     rows.set(note.seq, row);
     list.scrollTop = list.scrollHeight;
   }
-  function clear() {
+  let offset = 0;
+  function clear(offsetMs = 0) {
+    offset = offsetMs;
     frame = output = undefined;
     tips.textContent = state.textContent = "";
     rows.clear();
+    labels.clear();
+    errors.clear();
+    decisions.clear();
     list.replaceChildren();
+    marks.replaceChildren();
     plot([]);
   }
   clear();
-  return { show, clear };
+  function focus(seq: number) {
+    const row = rows.get(seq);
+    if (!row) return;
+    row.open = true;
+    row.dataset["marked"] = "true";
+    row.scrollIntoView({ block: "nearest" });
+  }
+  return { show, clear, focus };
 }
 
-function sessionControls(container: HTMLElement) {
+function keyName(pitch: number) {
+  return `${pl.live.notes[pitch % 12] ?? ""} (${String(pitch)})`;
+}
+function instruction(task: Task) {
+  const ui = pl.live,
+    side = ui.side[task.side];
+  switch (task.kind) {
+    case "tap":
+      return ui.tap(
+        ui.fingers[task.finger - 1] ?? "",
+        ui.hands[task.side],
+        keyName(task.pitch),
+      );
+    case "pair":
+      return ui.pair(
+        ui.hands[task.side],
+        keyName(task.pitch),
+        keyName(task.pitch + 12),
+      );
+    case "hold":
+      return ui.hold(side);
+    case "shift":
+      return ui.shift(side, task.pitches.map(keyName).join(", "));
+    case "exit":
+      return ui.exit(side);
+    case "return":
+      return ui.return(side);
+  }
+}
+
+function guided(box: HTMLElement, index: number) {
+  const ui = pl.live;
+  const tasks = protocols[index] ?? [];
+  const run = guide(tasks, publish, log.time);
+  let configuring = true,
+    anchor: number | null = synthetic ? null : 60;
+  let warning = "";
+  const mark = (text: string) => {
+    publish({ kind: "mark", text, t: log.time() });
+  };
+  const status = document.createElement("strong");
+  const prompt = document.createElement("p");
+  const actions = document.createElement("span");
+  box.replaceChildren(status, prompt, actions);
+  const choice = (label: string, click: () => void) => {
+    const b = document.createElement("button");
+    b.textContent = label;
+    b.onclick = () => {
+      click();
+      draw();
+    };
+    actions.append(b);
+  };
+  function ask(seq: number, pitch: number) {
+    prompt.textContent = `#${String(seq)} · ${keyName(pitch)} · ${ui.question}`;
+    for (const side of ["R", "L"] as const) {
+      for (const finger of [1, 2, 3, 4, 5] as const)
+        choice(`${ui.side[side]} ${String(finger)}`, () => {
+          run.answer({ side, finger });
+        });
+      actions.append(document.createElement("br"));
+    }
+    choice(ui.unknown, () => {
+      run.answer(null);
+    });
+  }
+  function draw() {
+    status.textContent = ui.sessions[index] ?? "";
+    actions.replaceChildren();
+    if (configuring) {
+      prompt.textContent = ui.setup;
+      return;
+    }
+    if (anchor !== null) {
+      prompt.textContent = warning + " " + ui.calibrate(anchor);
+      return;
+    }
+    const task = run.task();
+    if (!task) {
+      prompt.textContent = ui.done;
+      return;
+    }
+    status.textContent += ` · ${String(run.index() + 1)}/${String(tasks.length)}`;
+    prompt.textContent = instruction(task);
+    if (task.kind === "exit" || task.kind === "return") {
+      const text = task.kind === "exit" ? ui.markExit : ui.markReturn;
+      choice(text, () => {
+        mark(`${text} · ${ui.side[task.side]}`);
+        run.next();
+      });
+      return;
+    }
+    const q = run.question();
+    if (q) ask(q.seq, q.note);
+    else if (run.ready()) {
+      prompt.textContent = ui.saved;
+      choice(run.index() + 1 === tasks.length ? ui.finish : ui.next, run.next);
+    } else if (run.pressed()) prompt.textContent = ui.release;
+    if (run.answered()) choice(ui.correct, run.correct);
+    choice(ui.repeat, () => {
+      run.mark(ui.repeat);
+      run.retry();
+    });
+  }
+  function receive(e: Entry) {
+    const row = noteRow(e);
+    if (configuring || !row) return;
+    if (anchor !== null) {
+      if (row.type === "noteOff") return;
+      const next = detected?.nextAnchor;
+      warning = next === anchor ? ui.noFrame : "";
+      if (detected?.drift) warning = ui.retryCalibration;
+      if (next !== undefined) anchor = next;
+    } else run.receive(row);
+    draw();
+  }
+  cameraReady = () => {
+    configuring = false;
+    draw();
+  };
+  mark(ui.sessions[index] ?? ui.title);
+  draw();
+  return { receive, mark: run.mark };
+}
+
+function sessionControls(
+  container: HTMLElement,
+  setLab: (mode: Lab) => boolean,
+  reviewKeys: (pitches: number[]) => void,
+) {
   const section = document.createElement("section");
   const title = document.createElement("h3");
   title.textContent = pl.tracking.title;
   section.append(title);
+  const live = document.createElement("fieldset");
+  const select = document.createElement("select");
+  for (const text of pl.live.sessions) {
+    const option = document.createElement("option");
+    option.textContent = text;
+    select.append(option);
+  }
+  const guideBox = document.createElement("article");
+  const offset = document.createElement("input");
+  offset.type = "number";
+  offset.value = "0";
+  offset.step = "1";
+  offset.setAttribute("aria-label", pl.live.offset);
+  const launch = document.createElement("button");
+  launch.textContent = pl.live.title;
+  live.append(
+    select,
+    launch,
+    document.createElement("br"),
+    pl.live.offset,
+    offset,
+    guideBox,
+  );
+  live.hidden = offline;
+  section.append(live);
+  let capture: ReturnType<typeof guided> | undefined;
+  let lastOn: number | undefined;
+  const notice = document.createElement("output");
   const button = (label: string, click: () => void) => {
     const el = document.createElement("button");
     el.textContent = label;
@@ -840,16 +1051,39 @@ function sessionControls(container: HTMLElement) {
     return el;
   };
   const start = button(pl.tracking.start, () => {
+    if (lab === "review") setLab(null);
     reset();
     loaded = undefined;
     log.start();
+    log.session().offsetMs = Number(offset.value) || 0;
+    panel.clear(log.session().offsetMs);
+    markIndex = 0;
+    close.hidden = true;
     resetDetection();
+    lastOn = undefined;
+    offset.disabled = true;
+    launch.disabled = true;
+    title.textContent = pl.live.active;
     start.disabled = true;
     stop.disabled = false;
   });
+  launch.onclick = () => {
+    if (!setLab("live")) {
+      notice.textContent = pl.live.leave;
+      return;
+    }
+    start.click();
+    select.disabled = true;
+    capture = guided(guideBox, select.selectedIndex);
+  };
   const stop = button(pl.tracking.stop, () => {
     cancelAnimationFrame(animation);
     log.stop();
+    if (lab === "live") setLab(null);
+    cameraReady = capture = undefined;
+    guideBox.replaceChildren();
+    offset.disabled = launch.disabled = select.disabled = false;
+    title.textContent = pl.tracking.title;
     start.disabled = false;
     stop.disabled = true;
   });
@@ -861,6 +1095,7 @@ function sessionControls(container: HTMLElement) {
   let clock: ReturnType<typeof replay> | undefined;
   let animation = 0;
   function reset() {
+    notice.textContent = "";
     playbackOutput = undefined;
     cancelAnimationFrame(animation);
     clock = undefined;
@@ -870,7 +1105,16 @@ function sessionControls(container: HTMLElement) {
     stop.click();
     reset();
     const session = loaded ?? log.session();
-    const run = detector(session);
+    panel.clear(session.offsetMs);
+    if (
+      session.entries.some(
+        (e) =>
+          e.kind === "camera" || e.kind === "render" || e.kind === "output",
+      )
+    )
+      setLab("review");
+    close.hidden = lab !== "review";
+    const run = detector(alignment(session));
     clock = replay(
       session,
       (e) => {
@@ -889,7 +1133,12 @@ function sessionControls(container: HTMLElement) {
           playbackOutput = e.value;
           panel.show(e);
         }
-        if (e.kind === "render") panel.show(e);
+        if (e.kind === "label" || e.kind === "mark" || e.kind === "render")
+          panel.show(e);
+        if (e.kind === "render" && playbackOutput) {
+          playbackOutput = atRender(playbackOutput, e.t) ?? playbackOutput;
+          reviewKeys(playbackOutput.held.map((d) => d.pitch));
+        }
       },
     );
     return clock;
@@ -903,6 +1152,7 @@ function sessionControls(container: HTMLElement) {
       ?.text()
       .then((text) => {
         loaded = readSession(text);
+        markIndex = 0;
         playback().frame();
         title.textContent = pl.tracking.title;
       })
@@ -936,11 +1186,57 @@ function sessionControls(container: HTMLElement) {
     (clock ?? playback()).frame();
   });
   button(pl.tracking.mark, () => {
-    if (log.active())
-      publish({ kind: "mark", text: pl.tracking.mark, t: log.time() });
+    if (!log.active()) return;
+    if (capture) capture.mark(pl.tracking.mark);
+    else
+      publish({
+        kind: "mark",
+        text: pl.tracking.mark,
+        t: log.time(),
+        ...(lastOn ? { onSeq: lastOn } : {}),
+      });
+    const entry = log.session().entries.at(-1);
+    if (entry?.kind === "mark")
+      notice.textContent = `${pl.live.marked} #${String(entry.onSeq ?? entry.seq)}`;
   });
+  let markIndex = 0;
+  button(pl.live.jump, () => {
+    const session = loaded ?? log.session();
+    const marks = session.entries.filter(
+      (e) => e.kind === "mark" && e.text === pl.tracking.mark,
+    );
+    const mark = marks[markIndex++ % marks.length];
+    if (mark?.kind !== "mark") {
+      notice.textContent = pl.live.none;
+      return;
+    }
+    const player = playback();
+    const id = mark.onSeq ?? mark.seq;
+    while ((player.peek()?.seq ?? Infinity) <= id) player.step();
+    if (mark.onSeq) {
+      const label = session.entries.findLast(
+        (e) => e.kind === "label" && e.onSeq === id,
+      );
+      if (label) panel.show(label);
+      panel.focus(mark.onSeq);
+    }
+    notice.textContent = `${pl.live.marked} #${String(id)}`;
+    if (playbackOutput) reviewKeys(playbackOutput.held.map((d) => d.pitch));
+  });
+  const close = button(pl.live.back, () => {
+    stop.click();
+    reset();
+    setLab(null);
+    close.hidden = true;
+  });
+  close.hidden = true;
+  section.append(notice);
   const panel = diagnostics(section);
   observe = (e) => {
+    if (log.active() && e.kind === "midi") {
+      if (noteRow(e)?.type === "noteOn") lastOn = e.seq;
+      capture?.receive(e);
+    }
     if (!clock && (log.active() || !log.session().entries.length))
       panel.show(e);
   };
@@ -1151,6 +1447,7 @@ function buildCameraPanel(container: HTMLElement): CameraPanel {
     baseline = last?.found ? last : null;
     due = performance.now() + 3000;
     controls(false);
+    cameraReady?.();
     message.textContent = prompt;
     context?.clearRect(0, 0, CAMERA_WIDTH, CAMERA_HEIGHT);
   }
@@ -1233,6 +1530,7 @@ function buildCameraPanel(container: HTMLElement): CameraPanel {
         controls(active);
       }
       prompt = view.message ?? "";
+      if (lab === "live" && prompt === pl.camera.calibrateLow) prompt = "";
       if (Object.values(pl.camera.errors).some((text) => text === prompt)) {
         controls(false);
         showPreview(false);
@@ -1454,15 +1752,36 @@ function start(
     app.dispatch(action);
   });
   const check = buildFingerCheck(cameraBox);
+  const reviewed = new Set<number>();
+  function reviewKeys(pitches: number[]) {
+    if (lab !== "review") return;
+    for (const pitch of reviewed) handStage.mark(pitch, "pressed", false);
+    reviewed.clear();
+    for (const pitch of pitches) {
+      reviewed.add(pitch);
+      handStage.mark(pitch, "pressed", true);
+    }
+  }
+  function setLab(mode: Lab) {
+    if (playing) return false;
+    if (lab === "live") check.stop();
+    reviewKeys([]);
+    lab = mode;
+    root.hidden = lab !== null;
+    handStage.setCue(null);
+    handStage.show(lab !== null);
+    if (lab === "live") check.start({ low: 60, high: 84 });
+    return true;
+  }
   if (new URLSearchParams(location.search).get("debug") === "1")
-    sessionControls(monitorBox);
+    sessionControls(monitorBox, setLab, reviewKeys);
   const app = createApp({
     debug: new URLSearchParams(location.search).get("debug") === "1",
     renderMonitor: panel.show,
     download: downloadText,
     fetch: (url, init) => fetch(url, init),
     schedule: browserSchedule,
-    requestMidi: midiRequester(),
+    requestMidi: offline ? null : midiRequester(),
     storage: localStorage,
     songs,
     synth: browserSynth(),
@@ -1472,6 +1791,7 @@ function start(
       root.dataset["midiIn"] = String(count);
     },
     onRawNote: (bytes, stamp) => {
+      if (lab === "review") return;
       if (synthetic) check.closest?.(stamp);
       publish({
         kind: "midi",
@@ -1489,7 +1809,7 @@ function start(
     },
     render: (view) => {
       playing = view.screen === "play";
-      handStage.show(view.handView);
+      handStage.show(lab !== null || view.handView);
       keyboardWanted = view.keyboardVisible;
       applyKeyboard();
       drawView(
@@ -1543,10 +1863,11 @@ function start(
     },
   });
   wireMonitorShortcut(app);
-  void hasCamera().then((found) => {
-    cameraFound = found;
-    app.setCameraAvailable(found);
-  });
+  if (!offline)
+    void hasCamera().then((found) => {
+      cameraFound = found;
+      app.setCameraAvailable(found);
+    });
   setInterval(() => {
     app.tick();
   }, TICK_MS);

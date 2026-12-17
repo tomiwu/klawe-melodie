@@ -237,6 +237,43 @@
         max-height: 150px;
         overflow: auto;
       }
+      #monitor fieldset {
+        border: 1px solid #456281;
+        background: #17273b;
+        margin: 0 0 8px;
+        border-radius: 8px;
+        padding: 8px;
+      }
+      #monitor fieldset > button {
+        color: #102439;
+        background: #86e6d1;
+        font-weight: bold;
+      }
+      #monitor select {
+        max-width: 67%;
+        padding: 6px;
+      }
+      #monitor input {
+        width: 54px;
+        margin-left: 8px;
+      }
+      #monitor article:not(:empty) {
+        margin-top: 10px;
+        border-top: 1px solid #456281;
+        padding-top: 8px;
+      }
+      #monitor article p {
+        margin: 6px 0;
+        font-size: 16px;
+      }
+      #monitor output,
+      #monitor [data-marked] {
+        color: #ffd072;
+        display: block;
+      }
+      #monitor summary {
+        cursor: pointer;
+      }
       #monitor pre {
         margin: 8px 0 0;
         white-space: pre-wrap;

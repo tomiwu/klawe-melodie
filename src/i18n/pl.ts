@@ -1,4 +1,60 @@
 export const pl = {
+  live: {
+    title: "Test na żywo",
+    sessions: [
+      "1 · Pojedyncze dźwięki · 4 min",
+      "2 · Pięć klawiszy · 2 min",
+      "3 · Zmiany pozycji · 3 min",
+      "4 · Oktawy · 3 min",
+      "5 · Wyjścia i powroty · 2 min",
+    ],
+    setup:
+      "Ustaw kamerę nad klawiszami 60–84. Sprawdź obrys i zatwierdź ustawienie w podglądzie.",
+    calibrate: (n: number) =>
+      `Pokaż tylko jedną rękę. Naciśnij środek C (${String(n)}) palcem wskazującym i zwolnij.`,
+    retryCalibration: "Sprawdź ustawienie i powtórz kalibrację.",
+    noFrame: "Brak świeżej klatki z jedną ręką. Spróbuj ponownie.",
+    fingers: [
+      "kciuk",
+      "palec wskazujący",
+      "palec środkowy",
+      "palec serdeczny",
+      "mały palec",
+    ],
+    hands: { R: "prawej", L: "lewej" },
+    side: { R: "Prawa", L: "Lewa" },
+    notes: ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "H"],
+    tap: (finger: string, hand: string, key: string) =>
+      `Połóż ${finger} ${hand} ręki na ${key} i naciśnij. Zwolnij klawisz.`,
+    hold: (side: string) =>
+      `${side} ręka: połóż palce na C–G (60–67). Naciśnij wszystkie pięć klawiszy na 2 s i zwolnij.`,
+    shift: (side: string, keys: string) =>
+      `${side} ręka: zagraj ${keys}. Zwolnij klawisze.`,
+    pair: (side: string, key: string, other: string) =>
+      `Zagraj jednocześnie ${key} lewą ręką i ${other} prawą. Najpierw zwolnij klawisz ${side} ręki.`,
+    exit: (side: string) => `${side} ręka: wysuń ją z kadru i zaznacz wyjście.`,
+    return: (side: string) => `${side} ręka: wsuń ją w kadr i zaznacz powrót.`,
+    markExit: "Zaznacz wyjście",
+    markReturn: "Zaznacz powrót",
+    question: "Którym palcem zagrałeś?",
+    unknown: "Nie wiem",
+    correct: "Popraw odpowiedź",
+    repeat: "Powtórz próbę",
+    next: "Następna próba",
+    finish: "Zakończ test",
+    saved: "Odpowiedź zapisana",
+    release: "Zwolnij wszystkie klawisze.",
+    done: "Koniec testu. Zatrzymaj sesję i zapisz plik.",
+    leave: "Wróć na ekran główny, aby zacząć test.",
+    offset: "Przesunięcie kamery (ms)",
+    marked: "Oznaczono",
+    label: "Odpowiedź",
+    jump: "Przejdź do błędu",
+    none: "Brak zaznaczonych błędów",
+    unreachable: "Poza zasięgiem modelu",
+    back: "Zamknij odtwarzanie",
+    active: "Nagrywanie sesji",
+  },
   tracking: {
     title: "Sesja dłoni",
     start: "Nagraj sesję",

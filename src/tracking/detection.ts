@@ -28,7 +28,10 @@ function calibration(mirrored: boolean) {
     const x = plane(value, keyboard, mirrored)(point).x;
     drift = Math.abs(x - 7.5) > proposed.checkW;
     pending = false;
-    if (drift) value = null;
+    if (drift) {
+      value = null;
+      low = undefined;
+    }
   }
   function tap(pitch: number, frame: HandFrame, keyboard: Detection | null) {
     const hands = visible(frame);
@@ -43,7 +46,11 @@ function calibration(mirrored: boolean) {
       drift = false;
     }
   }
-  return { tap, value: () => value, drift: () => drift };
+  function next() {
+    if (value) return pending ? 72 : null;
+    return low ? 84 : 60;
+  }
+  return { tap, value: () => value, drift: () => drift, next };
 }
 
 function candidate(tip: Tip, pitch: number, previous: Tip[]) {
@@ -104,13 +111,30 @@ function assign(
   };
 }
 
+function expired(hand: Hand, t: number) {
+  return hand.state !== "lost" && t - (hand.seenMs ?? t) >= proposed.hideMs;
+}
+function hide(hand: Hand): Hand {
+  return { ...hand, state: "lost", tips: [], joints: [] };
+}
+export function atRender(output: Output | undefined, t: number) {
+  if (!output?.hands.some((h) => expired(h, t))) return output;
+  return {
+    ...output,
+    t,
+    hands: output.hands.map((h) => (expired(h, t) ? hide(h) : h)),
+  };
+}
+
 function history() {
   const seen = new Map<Side, { hand: Hand; t: number }>();
   return (current: Hand[], stamp: number, t: number) => {
-    for (const hand of current) seen.set(hand.side, { hand, t: stamp });
+    for (const hand of current) {
+      hand.seenMs = stamp;
+      seen.set(hand.side, { hand, t: stamp });
+    }
     return [...seen.values()].map(({ hand, t: last }): Hand => {
-      if (t - last >= proposed.hideMs)
-        return { ...hand, state: "lost", tips: [], joints: [] };
+      if (expired(hand, t)) return hide(hand);
       if (!current.includes(hand) || t - last > proposed.gapMs)
         return { ...hand, state: "stale" };
       return hand;
@@ -121,7 +145,7 @@ function history() {
 export function detector({
   mirrored,
   offsetMs,
-}: Pick<Session, "mirrored" | "offsetMs">) {
+}: Pick<Session, "mirrored" | "offsetMs"> & { entries?: never }) {
   const buffer = createFrameBuffer(1000);
   const held = new Map<number, Decision>();
   const cal = calibration(mirrored);
@@ -183,6 +207,7 @@ export function detector({
       held: [...held.values()],
       changes,
       calibration: cal.value(),
+      nextAnchor: cal.next(),
       drift: cal.drift(),
     };
   };

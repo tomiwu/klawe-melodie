@@ -7,6 +7,7 @@ export type Id = { side: Side; finger: 1 | 2 | 3 | 4 | 5 };
 export type Tip = Id & { measured: Joint; under: number | null };
 export type Hand = {
   side: Side;
+  seenMs?: number;
   state: "tracked" | "stale" | "lost";
   scale: number;
   joints: Joint[];
@@ -29,6 +30,7 @@ export type Output = {
   held: Decision[];
   changes: Decision[];
   calibration: Calibration | null;
+  nextAnchor?: number | null;
   drift: boolean;
 };
 export type Input =
@@ -38,9 +40,13 @@ export type Input =
 export type Sample =
   | Input
   | { kind: "output"; value: Output }
-  | { kind: "render"; t: number; pads: (Id & Joint)[] }
+  | {
+      kind: "render";
+      t: number;
+      pads: (Id & Joint & { unreachable?: boolean })[];
+    }
   | { kind: "label"; onSeq: number; actual: Id | null }
-  | { kind: "mark"; t: number; text: string };
+  | { kind: "mark"; t: number; text: string; onSeq?: number };
 export type Entry = { seq: number; receivedMs: number } & Sample;
 export type Session = {
   version: 1;
@@ -51,6 +57,10 @@ export type Session = {
   offsetMs: number;
   entries: Entry[];
 };
+
+export function alignment({ mirrored, offsetMs }: Session) {
+  return { mirrored, offsetMs };
+}
 
 export function recorder(
   meta: Omit<Session, "version" | "entries">,

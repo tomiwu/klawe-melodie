@@ -1,9 +1,9 @@
 import { expect, it } from "vitest";
 import { fixtureFrame } from "../camera/fixture";
 import type { HandFrame } from "../camera/types";
-import { detector } from "./detection";
+import { atRender, detector } from "./detection";
 import { replay } from "./replay";
-import type { Input, Output, Session } from "./session";
+import { alignment, type Input, type Output, type Session } from "./session";
 
 const camera = (frame: HandFrame): Input => ({
   kind: "camera",
@@ -24,7 +24,7 @@ function run(inputs: Input[], offsetMs = 0) {
     offsetMs,
     entries: inputs.map((e, i) => ({ ...e, seq: i + 1, receivedMs: 10 + i })),
   };
-  const detect = detector(session);
+  const detect = detector(alignment(session));
   const outputs: Output[] = [];
   replay(
     session,
@@ -105,6 +105,43 @@ it("rejects missing, stale, distant and ambiguous inputs and applies offset", ()
   });
   expect(last([frame, note(72)])?.reason).toBe("range");
   expect(last([index(0.01), note(60)])?.reason).toBe("ambiguous");
+});
+
+it("hides a missing hand on the render clock and restores it without duplicates", () => {
+  const detect = detector({ mirrored: false, offsetMs: 0 });
+  const first = detect({
+    kind: "camera",
+    seq: 1,
+    receivedMs: 1,
+    frame: fixtureFrame(0, 3000),
+    estimatedTime: false,
+  });
+  const empty = detect({
+    kind: "camera",
+    seq: 2,
+    receivedMs: 100,
+    frame: { atMs: 100, hands: [] },
+    estimatedTime: false,
+  });
+  expect(atRender(empty, 499)?.hands.map((h) => h.state)).toEqual([
+    "stale",
+    "stale",
+  ]);
+  expect(
+    atRender(empty, 500)?.hands.every(
+      (h) => h.state === "lost" && !h.tips.length,
+    ),
+  ).toBe(true);
+  expect(first.hands[0]?.state).toBe("tracked");
+  const frame = fixtureFrame(720, 3000);
+  const back = detect({
+    kind: "camera",
+    seq: 3,
+    receivedMs: 740,
+    frame: { ...frame, hands: frame.hands.concat(frame.hands) },
+    estimatedTime: false,
+  });
+  expect(back.hands.map((h) => h.state)).toEqual(["tracked", "tracked"]);
 });
 
 it("removes the slope of the key lines and the tilt of the edges", () => {
