@@ -46,6 +46,17 @@ export interface SpeedSlider {
   text: string;
 }
 
+export type TreeStatus = "checking" | "ok" | "http" | "network" | "badAddress";
+
+export interface TreeForm {
+  heading: string;
+  toggle: KeyboardSwitch;
+  addressLabel: string;
+  address: string;
+  checkLabel: string;
+  status: string | null;
+}
+
 export interface HomeForm {
   songs: Choice[];
   modes: Choice[];
@@ -57,6 +68,7 @@ export interface HomeForm {
   fingerings: Choice[];
   soundLabel: string;
   sounds: Choice[];
+  tree: TreeForm;
   play: ViewButton;
 }
 
@@ -79,6 +91,7 @@ export interface View {
   home: HomeForm | null;
   title: string | null;
   handView: boolean;
+  warning: string | null;
 }
 
 export interface AppModel {
@@ -91,6 +104,8 @@ export interface AppModel {
   outputName: string | null;
   keyboardVisible: boolean;
   cameraAvailable: boolean;
+  treeStatus: TreeStatus | null;
+  treeWarning: boolean;
   probe: ProbeState;
 }
 
@@ -106,6 +121,18 @@ function chipText(model: AppModel): string {
   const name = model.inputName ?? model.outputName;
   if (name === null) return pl.noKeyboard;
   return pl.keyboardConnected(name === "" ? pl.unnamedPort : name);
+}
+
+function treeForm(model: AppModel): TreeForm {
+  const { options, treeStatus } = model;
+  return {
+    heading: pl.tree.heading,
+    toggle: { label: pl.tree.toggle, checked: options.tree },
+    addressLabel: pl.tree.addressLabel,
+    address: options.treeAddress,
+    checkLabel: pl.tree.check,
+    status: treeStatus === null ? null : pl.tree.status[treeStatus],
+  };
 }
 
 function homeForm(model: AppModel): HomeForm {
@@ -146,6 +173,7 @@ function homeForm(model: AppModel): HomeForm {
       label: pl.home.soundNames[program],
       selected: program === options.program,
     })),
+    tree: treeForm(model),
     play: button("play"),
   };
 }
@@ -163,6 +191,7 @@ function plainView(model: AppModel, extra: Partial<View>): View {
     home: null,
     title: null,
     handView: false,
+    warning: model.treeWarning ? pl.tree.warning : null,
     ...extra,
   };
 }

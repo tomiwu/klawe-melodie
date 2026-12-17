@@ -87,6 +87,7 @@ export function createListenSession(
     targets: () => [],
     index: () => started,
     hand,
+    wrong: () => 0,
     tick: advanceTo,
     stop: () => {
       if (stopped) return;

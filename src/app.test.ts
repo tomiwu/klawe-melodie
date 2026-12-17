@@ -11,6 +11,8 @@ import type { Synth } from "./audio/synth";
 import type { HandCue } from "./hand/guide";
 import type { FingerCheck } from "./camera/finger-check";
 import { createBus, type NoteEvent } from "./input/bus";
+import { createComputerKeys } from "./ui/computer-keys";
+import { createKeyboardInput } from "./ui/keyboard";
 import { validateRecording } from "./midi/recording";
 import {
   DEFAULT_OPTIONS,
@@ -22,6 +24,8 @@ import {
   type StorageLike,
 } from "./settings";
 import { SONGS, songById } from "../test/support/songs";
+import { fakeTime } from "../test/support/fake-time";
+import type { FetchLike, RequestInit } from "./tree/client";
 import type { MonitorView } from "./ui/monitor-panel";
 import type { View } from "./ui/views";
 
@@ -37,7 +41,19 @@ function setup(
   debug = false,
   check: FingerCheck = noCheck,
 ) {
-  let time = 0;
+  const clock = fakeTime();
+  const fetches: { url: string; init: RequestInit | undefined }[] = [];
+  const tree = {
+    state: { effect: "rainbow" } as unknown,
+    mode: "ok" as string,
+  };
+  const fakeFetch: FetchLike = (url, init) => {
+    fetches.push({ url, init });
+    if (tree.mode === "down") return Promise.reject(new TypeError("blocked"));
+    if (tree.mode === "hang") return new Promise(() => undefined);
+    const ok = tree.mode === "ok";
+    return Promise.resolve({ ok, json: () => Promise.resolve(tree.state) });
+  };
   const views: View[] = [];
   const panels: (MonitorView | null)[] = [];
   const downloads: { filename: string; text: string }[] = [];
@@ -75,7 +91,9 @@ function setup(
     storage,
     songs: SONGS,
     synth,
-    clock: { now: () => time },
+    clock,
+    fetch: fakeFetch,
+    schedule: clock.schedule,
     bus,
     render: (view) => views.push(view),
     onMidiIn: (count) => counts.push(count),
@@ -94,8 +112,12 @@ function setup(
     downloads,
     panel: () => panels.at(-1) ?? null,
     at: (ms: number) => {
-      time = ms;
+      clock.advance(ms - clock.now());
     },
+    fetches,
+    tree,
+    clock,
+    bus,
     counts,
     targets,
     indexes,
@@ -106,7 +128,7 @@ function setup(
     last: () => views.at(-1) as View,
     advance: (ms: number) => {
       for (let spent = 0; spent < ms; spent += 50) {
-        time += 50;
+        clock.advance(50);
         app.tick();
       }
     },
@@ -579,6 +601,8 @@ describe("app home form (PRD 4.3)", () => {
       handView: false,
       fingering: "oneHand",
       cameraCheck: false,
+      tree: false,
+      treeAddress: "192.168.20.12",
     });
   });
 
@@ -1260,5 +1284,451 @@ describe("app finger check (issue 36)", () => {
       app.dispatch("play");
       expect(app.frame(0)?.finger).toBeNull();
     }
+  });
+});
+
+describe("app Christmas tree (issue 59)", () => {
+  const TREE = "http://192.168.20.12";
+  const CMD = `${TREE}/api/cmd`;
+  const STATE = `${TREE}/api/state`;
+
+  const settle = async (
+    harness: { clock: { advance: (ms: number) => void } },
+    ms = 100,
+  ): Promise<void> => {
+    let spent = 0;
+    do {
+      harness.clock.advance(Math.min(10, ms - spent));
+      for (let step = 0; step < 12; step += 1) await Promise.resolve();
+      spent += 10;
+    } while (spent < ms);
+  };
+
+  async function ready(on = true, mode: Mode = "waitForMe") {
+    const input = fakeInput();
+    const harness = setup(fakeAccess([input], []));
+    await harness.app.start();
+    harness.app.setMode(mode);
+    harness.app.selectSong("cicha-noc");
+    if (on) harness.app.setTree(true);
+    return { ...harness, input };
+  }
+
+  async function replayFixture(
+    harness: Awaited<ReturnType<typeof ready>>,
+    file: string,
+    limit = Infinity,
+  ): Promise<void> {
+    let previous = 0;
+    for (const event of recordedEvents(file).slice(0, limit)) {
+      harness.clock.advance(event.t - previous);
+      previous = event.t;
+      harness.input.emit(event.data);
+      await settle(harness, 0);
+    }
+  }
+
+  const bodies = (harness: { fetches: { init?: RequestInit }[] }) =>
+    harness.fetches.map((fetch) => fetch.init?.body).filter(Boolean);
+
+  describe("settings", () => {
+    it("shows the section with the switch off and the default address", async () => {
+      const { app, last } = setup();
+      await app.start();
+      expect(last().home?.tree).toMatchObject({
+        heading: "Choinka",
+        toggle: { label: "Świeć choinką", checked: false },
+        addressLabel: "Adres choinki",
+        address: "192.168.20.12",
+        checkLabel: "Sprawdź połączenie",
+        status: null,
+      });
+    });
+
+    it("saves the switch and the address and loads them at start", async () => {
+      const { app, data } = setup();
+      await app.start();
+      app.setTree(true);
+      app.setTreeAddress("http://choinka.local:8080/");
+      expect(savedOptions(data)).toMatchObject({
+        tree: true,
+        treeAddress: "choinka.local:8080",
+      });
+      const again = setup(fakeAccess([], []), data);
+      await again.app.start();
+      expect(again.last().home?.tree.toggle.checked).toBe(true);
+      expect(again.last().home?.tree.address).toBe("choinka.local:8080");
+    });
+
+    it("loads options saved before the tree existed", async () => {
+      const old = JSON.stringify({ mode: "listen", speed: 80, hints: false });
+      const { app, last } = setup(fakeAccess([], []), { [OPTIONS_KEY]: old });
+      await app.start();
+      expect(last().home?.tree.toggle.checked).toBe(false);
+      expect(last().home?.tree.address).toBe("192.168.20.12");
+      expect(last().home?.speed.value).toBe(80);
+    });
+
+    it.each(["", "https://tree", "a b"])(
+      "rejects the address %j and keeps the old one",
+      async (text) => {
+        const { app, last, data } = setup();
+        await app.start();
+        app.setTreeAddress(text);
+        expect(last().home?.tree.status).toBe("Nieprawidłowy adres choinki");
+        expect(last().home?.tree.address).toBe("192.168.20.12");
+        expect(data[OPTIONS_KEY]).toBeUndefined();
+      },
+    );
+
+    it("does not redraw when a good address is typed", async () => {
+      const { app, views } = setup();
+      await app.start();
+      const before = views.length;
+      app.setTreeAddress("10.0.0.5");
+      expect(views).toHaveLength(before);
+    });
+  });
+
+  describe("check", () => {
+    it("gets the state, shows the wait and then the result", async () => {
+      const harness = await ready(false);
+      harness.app.checkTree("192.168.20.12");
+      expect(harness.last().home?.tree.status).toBe("Sprawdzam połączenie…");
+      await settle(harness);
+      expect(harness.last().home?.tree.status).toBe("Połączono z choinką");
+      expect(harness.fetches.map((fetch) => fetch.url)).toEqual([STATE]);
+      expect(harness.fetches[0]?.init?.method).toBeUndefined();
+    });
+
+    it("works when the switch is off and uses the typed address", async () => {
+      const harness = await ready(false);
+      harness.app.checkTree("http://tree.lan:81");
+      await settle(harness);
+      expect(harness.fetches[0]?.url).toBe("http://tree.lan:81/api/state");
+      expect(savedOptions(harness.data)).toMatchObject({
+        treeAddress: "tree.lan:81",
+        tree: false,
+      });
+    });
+
+    it("shows a short message for an error status", async () => {
+      const harness = await ready(false);
+      harness.tree.mode = "error";
+      harness.app.checkTree("192.168.20.12");
+      await settle(harness);
+      expect(harness.last().home?.tree.status).toBe(
+        "Choinka odpowiedziała błędem",
+      );
+    });
+
+    it("asks the parent to allow the local network when the browser blocks it", async () => {
+      const harness = await ready(false);
+      harness.tree.mode = "down";
+      harness.app.checkTree("192.168.20.12");
+      await settle(harness);
+      expect(harness.last().home?.tree.status).toContain(
+        "Zezwól na dostęp do sieci lokalnej w Chrome",
+      );
+    });
+
+    it("sends no request for a bad address", async () => {
+      const harness = await ready(false);
+      harness.app.checkTree("https://tree");
+      expect(harness.last().home?.tree.status).toBe(
+        "Nieprawidłowy adres choinki",
+      );
+      expect(harness.fetches).toEqual([]);
+    });
+  });
+
+  describe("notes", () => {
+    it("sends no request with the switch off", async () => {
+      const harness = await ready(false);
+      await replayFixture(harness, "cicha-noc-correct");
+      harness.app.dispatch("play");
+      await replayFixture(harness, "cicha-noc-correct");
+      createKeyboardInput(harness.bus.emit).down(60);
+      createComputerKeys(harness.bus.emit).down({
+        code: "KeyZ",
+        repeat: false,
+        ctrlKey: false,
+        metaKey: false,
+        altKey: false,
+      });
+      await settle(harness, 2000);
+      expect(harness.fetches).toEqual([]);
+    });
+
+    it("sends one note command for each note on of a recorded song", async () => {
+      const harness = await ready();
+      harness.app.dispatch("play");
+      await replayFixture(harness, "cicha-noc-correct");
+      const notes = bodies(harness).filter((body) =>
+        String(body).startsWith("note"),
+      );
+      expect(notes).toHaveLength(42);
+      expect(notes.slice(0, 4)).toEqual([
+        "note 0.231 29b6f6 600 0.71",
+        "note 0.385 3949ab 600 0.71",
+        "note 0.231 29b6f6 600 0.71",
+        "note 0 fdd835 600 0.71",
+      ]);
+      const first = harness.fetches.find((fetch) => fetch.url === CMD);
+      expect(first?.init?.method).toBe("POST");
+      expect(first?.init?.headers).toEqual({ "Content-Type": "text/plain" });
+    });
+
+    it("sends the note from the on-screen keyboard and the computer keyboard with the default velocity", async () => {
+      const harness = await ready();
+      createKeyboardInput(harness.bus.emit).down(77);
+      await settle(harness, 100);
+      createComputerKeys(harness.bus.emit).down({
+        code: "KeyZ",
+        repeat: false,
+        ctrlKey: false,
+        metaKey: false,
+        altKey: false,
+      });
+      await settle(harness, 100);
+      expect(bodies(harness)).toEqual([
+        "note 1 43a047 600 0.71",
+        "note 0 e53935 600 0.71",
+      ]);
+    });
+
+    it("scales the strength with the velocity of the key", async () => {
+      const harness = await ready();
+      harness.input.emit([0x90, 70, 127]);
+      await settle(harness, 100);
+      harness.input.emit([0x90, 70, 20]);
+      await settle(harness, 100);
+      expect(bodies(harness)).toEqual([
+        "note 0.462 37474f 600 1",
+        "note 0.462 37474f 600 0.4",
+      ]);
+    });
+
+    it("sends no command for a note off", async () => {
+      const harness = await ready();
+      harness.input.emit([0x80, 70, 0]);
+      await settle(harness, 200);
+      expect(harness.fetches).toEqual([]);
+    });
+
+    it("sends at most 20 notes each second and keeps at most one request open", async () => {
+      const harness = await ready();
+      let open = 0;
+      let most = 0;
+      const stamps: number[] = [];
+      const original = harness.fetches.push.bind(harness.fetches);
+      harness.fetches.push = (...items) => {
+        open += 1;
+        most = Math.max(most, open);
+        stamps.push(harness.clock.now());
+        queueMicrotask(() => {
+          open -= 1;
+        });
+        return original(...items);
+      };
+      for (let index = 0; index < 100; index += 1) {
+        harness.input.emit([0x90, 60 + (index % 12), 90]);
+        await settle(harness, 10);
+      }
+      await settle(harness, 1000);
+      expect(stamps.length).toBeGreaterThan(10);
+      expect(stamps.length).toBeLessThan(100);
+      expect(most).toBe(1);
+      for (const stamp of stamps) {
+        const inWindow = stamps.filter((s) => s >= stamp && s < stamp + 1000);
+        expect(inWindow.length).toBeLessThanOrEqual(20);
+      }
+    });
+
+    it("keeps the newest 4 commands when many notes come at once", async () => {
+      const harness = await ready();
+      for (let pitch = 60; pitch < 70; pitch += 1) {
+        harness.input.emit([0x90, pitch, 90]);
+      }
+      await settle(harness, 500);
+      const pitches = bodies(harness).map((body) => String(body).split(" ")[1]);
+      expect(pitches).toHaveLength(5);
+      expect(pitches.slice(1)).toEqual(["0.154", "0.231", "0.308", "0.385"]);
+    });
+  });
+
+  describe("errors", () => {
+    it("shows one warning when the tree does not answer and stays silent after", async () => {
+      const harness = await ready();
+      harness.tree.mode = "down";
+      expect(harness.last().warning).toBeNull();
+      harness.input.emit([0x90, 64, 90]);
+      await settle(harness);
+      const shown = harness.views.length;
+      expect(harness.last().warning).toBe(
+        "Choinka nie odpowiada. Gra działa dalej.",
+      );
+      for (let index = 0; index < 5; index += 1) {
+        harness.input.emit([0x90, 65, 90]);
+        await settle(harness);
+      }
+      expect(harness.fetches.length).toBeGreaterThan(2);
+      expect(harness.views).toHaveLength(shown);
+    });
+
+    it("shows the warning again after a good check", async () => {
+      const harness = await ready();
+      harness.tree.mode = "down";
+      harness.input.emit([0x90, 64, 90]);
+      await settle(harness);
+      expect(harness.last().warning).not.toBeNull();
+      harness.tree.mode = "ok";
+      harness.app.checkTree("192.168.20.12");
+      await settle(harness);
+      expect(harness.last().warning).toBeNull();
+      harness.tree.mode = "down";
+      harness.input.emit([0x90, 64, 90]);
+      await settle(harness);
+      expect(harness.last().warning).not.toBeNull();
+    });
+
+    it("keeps the warning after a check that fails", async () => {
+      const harness = await ready();
+      harness.tree.mode = "down";
+      harness.input.emit([0x90, 64, 90]);
+      await settle(harness);
+      harness.app.checkTree("192.168.20.12");
+      await settle(harness);
+      expect(harness.last().warning).not.toBeNull();
+    });
+
+    it("plays on while the tree is down", async () => {
+      const harness = await ready();
+      harness.tree.mode = "down";
+      harness.app.dispatch("play");
+      await replayFixture(harness, "cicha-noc-correct");
+      expect(harness.last().screen).toBe("done");
+    });
+
+    it("plays on while the tree never answers", async () => {
+      const harness = await ready();
+      harness.tree.mode = "hang";
+      harness.app.dispatch("play");
+      await replayFixture(harness, "cicha-noc-correct");
+      expect(harness.last().screen).toBe("done");
+    });
+  });
+
+  describe("fireworks", () => {
+    const effects = (harness: { fetches: { init?: RequestInit }[] }) =>
+      bodies(harness).filter((body) => String(body).startsWith("effect"));
+
+    it("shows fireworks after a good play and restores the effect after 8 s", async () => {
+      const harness = await ready();
+      harness.app.dispatch("play");
+      await replayFixture(harness, "cicha-noc-correct");
+      expect(harness.last().screen).toBe("done");
+      await settle(harness, 1000);
+      expect(effects(harness)).toEqual(["effect fireworks"]);
+      const urls = harness.fetches.map((fetch) => fetch.url);
+      expect(urls.filter((url) => url === STATE)).toHaveLength(1);
+      await settle(harness, 6000);
+      expect(effects(harness)).toEqual(["effect fireworks"]);
+      await settle(harness, 1500);
+      expect(effects(harness)).toEqual(["effect fireworks", "effect rainbow"]);
+    });
+
+    it("reads the state before it sends the fireworks", async () => {
+      const harness = await ready();
+      harness.app.dispatch("play");
+      await replayFixture(harness, "cicha-noc-correct");
+      await settle(harness, 1000);
+      const after = harness.fetches.slice(42);
+      expect(after.map((fetch) => fetch.url)).toEqual([STATE, CMD]);
+      expect(after[1]?.init?.body).toBe("effect fireworks");
+      expect(bodies(harness)[41]).toMatch(/^note /);
+    });
+
+    it("restores at once when the player leaves the done screen early", async () => {
+      const harness = await ready();
+      harness.app.dispatch("play");
+      await replayFixture(harness, "cicha-noc-correct");
+      await settle(harness, 1000);
+      harness.app.dispatch("otherSong");
+      await settle(harness, 200);
+      expect(effects(harness)).toEqual(["effect fireworks", "effect rainbow"]);
+      await settle(harness, 9000);
+      expect(effects(harness)).toHaveLength(2);
+    });
+
+    it("restores at once when the player starts again", async () => {
+      const harness = await ready();
+      harness.app.dispatch("play");
+      await replayFixture(harness, "cicha-noc-correct");
+      await settle(harness, 1000);
+      harness.app.dispatch("again");
+      await settle(harness, 200);
+      expect(effects(harness).at(-1)).toBe("effect rainbow");
+    });
+
+    it("sends the fireworks and does not restore when the effect cannot be read", async () => {
+      const harness = await ready();
+      harness.tree.state = { brightness: 1 };
+      harness.app.dispatch("play");
+      await replayFixture(harness, "cicha-noc-correct");
+      await settle(harness, 10000);
+      expect(effects(harness)).toEqual(["effect fireworks"]);
+    });
+
+    it("shows no fireworks when more than one quarter of the presses were wrong", async () => {
+      const harness = await ready();
+      harness.app.dispatch("play");
+      for (let index = 0; index < 11; index += 1) {
+        harness.input.emit([0x90, 61, 90]);
+        await settle(harness, 60);
+      }
+      await replayFixture(harness, "cicha-noc-correct");
+      expect(harness.last().screen).toBe("done");
+      await settle(harness, 10000);
+      expect(effects(harness)).toEqual([]);
+    });
+
+    it("shows fireworks when exactly one quarter of the presses were wrong", async () => {
+      const harness = await ready();
+      harness.app.dispatch("play");
+      for (let index = 0; index < 10; index += 1) {
+        harness.input.emit([0x90, 61, 90]);
+        await settle(harness, 60);
+      }
+      await replayFixture(harness, "cicha-noc-correct");
+      await settle(harness, 1000);
+      expect(effects(harness)).toEqual(["effect fireworks"]);
+    });
+
+    it("counts the mode Posłuchaj as good", async () => {
+      const harness = await ready(true, "listen");
+      harness.app.dispatch("play");
+      harness.advance(120_000);
+      await settle(harness, 100);
+      expect(harness.last().screen).toBe("done");
+      await settle(harness, 1000);
+      expect(effects(harness)).toEqual(["effect fireworks"]);
+    });
+
+    it("sends nothing with the switch off", async () => {
+      const harness = await ready(false);
+      harness.app.dispatch("play");
+      await replayFixture(harness, "cicha-noc-correct");
+      await settle(harness, 10000);
+      expect(harness.fetches).toEqual([]);
+    });
+
+    it("sends nothing when the player leaves the play screen before the end", async () => {
+      const harness = await ready();
+      harness.app.dispatch("play");
+      harness.app.dispatch("back");
+      await settle(harness, 10000);
+      expect(harness.fetches).toEqual([]);
+    });
   });
 });

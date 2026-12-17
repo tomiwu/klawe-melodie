@@ -19,6 +19,8 @@ const home: AppModel = {
   outputName: null,
   keyboardVisible: true,
   cameraAvailable: false,
+  treeStatus: null,
+  treeWarning: false,
   probe: { kind: "idle" },
 };
 
@@ -352,5 +354,49 @@ describe("camera check option (issue 36)", () => {
       options: { ...DEFAULT_OPTIONS, cameraCheck: true },
     };
     expect(buildView(on).home?.cameraCheck?.checked).toBe(true);
+  });
+});
+
+describe("tree section (issue 59)", () => {
+  it("shows the switch off and the default address", () => {
+    const tree = buildView(home).home?.tree;
+    expect(tree).toEqual({
+      heading: "Choinka",
+      toggle: { label: "Świeć choinką", checked: false },
+      addressLabel: "Adres choinki",
+      address: "192.168.20.12",
+      checkLabel: "Sprawdź połączenie",
+      status: null,
+    });
+  });
+
+  it("shows the saved choices", () => {
+    const options = { ...DEFAULT_OPTIONS, tree: true, treeAddress: "tree:81" };
+    const tree = buildView({ ...home, options }).home?.tree;
+    expect(tree?.toggle.checked).toBe(true);
+    expect(tree?.address).toBe("tree:81");
+  });
+
+  it.each([
+    ["ok", "Połączono z choinką"],
+    ["checking", "Sprawdzam połączenie…"],
+    ["http", "Choinka odpowiedziała błędem"],
+    ["badAddress", "Nieprawidłowy adres choinki"],
+  ] as const)("shows the result %s in Polish", (treeStatus, text) => {
+    expect(buildView({ ...home, treeStatus }).home?.tree.status).toBe(text);
+  });
+
+  it("asks the parent to allow the local network when the browser blocks it", () => {
+    const status = buildView({ ...home, treeStatus: "network" }).home?.tree
+      .status;
+    expect(status).toContain("Zezwól na dostęp do sieci lokalnej w Chrome");
+  });
+
+  it("shows one warning on every screen only when the tree failed", () => {
+    expect(buildView(home).warning).toBeNull();
+    for (const screen of ["home", "play", "done"] as const) {
+      const view = buildView({ ...home, screen, treeWarning: true });
+      expect(view.warning).toBe(pl.tree.warning);
+    }
   });
 });
