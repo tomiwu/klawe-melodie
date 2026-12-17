@@ -702,7 +702,7 @@ const CAMERA_WIDTH = 320;
 const CAMERA_HEIGHT = 240;
 const log = recorder(
   {
-    build: "astra-hands-10",
+    build: "astra-hands-11",
     model: synthetic ? "fixture" : "hand_landmarker.task",
     mirrored: !synthetic,
     imageSize: [CAMERA_WIDTH, CAMERA_HEIGHT],
@@ -1469,7 +1469,12 @@ function buildCameraPanel(container: HTMLElement): CameraPanel {
       runs++;
       ms = data.ms;
       last = data.result;
-      publish({ kind: "keyboard", t: log.time(scanned), result: last });
+      publish({
+        kind: "keyboard",
+        t: log.time(scanned),
+        result: last,
+        mirrored: true,
+      });
       next.hidden = !setup || last.guidance !== "good";
     };
     detector.onerror = () => {
@@ -1592,7 +1597,7 @@ function buildFingerCheck(container: HTMLElement): FingerCheck {
       detected?.held.find((d) => d.pitch === pitch)?.chosen ?? null,
     onCalibration: (cal) => {
       panel.calibrated(cal !== null);
-      mapping = keyboardMap(cal, panel.detection());
+      mapping = keyboardMap(detected?.calibration ?? cal, panel.detection());
     },
     open: async () => {
       session = new AbortController();

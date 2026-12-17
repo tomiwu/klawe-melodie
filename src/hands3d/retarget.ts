@@ -7,42 +7,31 @@ import type {
   Side,
   TrackedHand,
 } from "../camera/types";
-import { keyCentre } from "../camera/mapping";
+import { keyboardTransform, keyCentre } from "../camera/mapping";
+import { project, unproject } from "../camera/homography";
 
 const clamp = (n: number, limit: number) =>
   Math.max(-limit, Math.min(limit, n));
 function anchors(cal: Calibration | null) {
-  const start = cal ? keyCentre(cal.low.pitch) - 35 : 0;
-  const span = cal ? keyCentre(cal.high.pitch) - 35 - start : 0;
+  const span = cal ? keyCentre(cal.high.pitch) - keyCentre(cal.low.pitch) : 0;
   const dx = cal ? cal.high.point.x - cal.low.point.x : 0;
-  return { start, span, dx };
+  return { span, dx };
 }
 export function keyboardMap(cal: Calibration | null, d: Detection | null) {
-  const { start, span, dx } = anchors(cal);
-  const measured = dx / span;
-  const spacing = d ? d.unit / 1.16 / d.width : 0;
-  const error = Math.abs(Math.abs(dx) - spacing * span);
-  const step = chooseStep(measured, spacing, error);
-  const origin = cal ? cal.low.point.x - step * start : 0.5 - step * 7.5;
-  const x = (p: Point) => 7.5 + clamp((p.x - origin) / step - 7.5, 7.5);
-  const depth = (p: Point) =>
-    d
-      ? clamp((d.mid - p.y * d.height) / Math.max(1, d.bottom - d.top), 1)
-      : clamp((0.77 - p.y) * 4, 1);
+  const { span, dx } = anchors(cal);
+  const h = keyboardTransform(cal, d);
+  const error = d ? Math.abs(Math.abs(dx) - (d.unit / d.width) * span) : 0;
+  const step = unproject(h, 8, 0).x - unproject(h, 7, 0).x;
+  const x = (p: Point) => project(h, p).x;
+  const depth = (p: Point) => clamp(project(h, p).z / 3, 1);
   return { x, depth, error, step };
-}
-function chooseStep(measured: number, spacing: number, error: number) {
-  if (!Number.isFinite(measured) || Math.abs(measured) < 0.006)
-    return spacing || 1 / 15;
-  if (error > spacing * 1.25) return measured;
-  return measured * 0.75 + Math.sign(measured) * spacing * 0.25;
 }
 export type KeyboardMap = ReturnType<typeof keyboardMap>;
 export function playingSide(hand: TrackedHand, map: KeyboardMap): Side {
   const index = hand.image?.[5];
   const little = hand.image?.[17];
   if (!index || !little) return hand.side;
-  const span = (little.x - index.x) / map.step;
+  const span = map.x(little) - map.x(index);
   return Math.abs(span) < 0.35 ? hand.side : span > 0 ? "R" : "L";
 }
 const zero = { x: 0, y: 0, z: 0 };

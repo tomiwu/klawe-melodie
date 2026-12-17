@@ -17,13 +17,15 @@ test("calibration determines direction and overrides large spacing errors", () =
   const map = keyboardMap({ low, high: { point: point(0.1), pitch: 72 } }, d);
   expect(map.error).toBeGreaterThan(0.1);
   expect(map.x(point(0.7))).toBeCloseTo(1.5);
-  expect(map.depth(point(0.8))).toBeCloseTo(0, 1);
+  expect(map.depth({ x: 0.5, y: d.top / d.height })).toBeGreaterThan(0.8);
+  expect(map.depth({ x: 0.5, y: d.bottom / d.height })).toBeLessThan(-0.8);
   const fused = keyboardMap(
     { low, high: { point: point(0.54), pitch: 72 } },
     d,
   );
-  expect(fused.step).toBeLessThan(-0.034);
-  expect(fused.step).toBeGreaterThan(-0.26 / 7);
+  expect(fused.step).toBeLessThan(0);
+  expect(fused.x(point(0.8))).toBeCloseTo(0.5);
+  expect(fused.x(point(0.54))).toBeCloseTo(7.5);
   expect(keyboardMap({ low, high: low }, d).step).toBeGreaterThan(0);
 });
 

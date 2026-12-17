@@ -1,5 +1,6 @@
 import type { Detection } from "../camera/detect";
-import type { Calibration } from "../camera/mapping";
+import { keyboardTransform, type Calibration } from "../camera/mapping";
+import { project } from "../camera/homography";
 import type { Joint, Point, TrackedHand } from "../camera/types";
 import { BLACK_PITCHES, WHITE_PITCHES, keyX } from "../hand/layout";
 import { isBlackKey } from "../notes/colours";
@@ -43,48 +44,13 @@ function under(p: Joint) {
   return pitches.find((n) => distance(p, surface(n, p)) < 0.011) ?? null;
 }
 
-function edge(
-  a: Point | undefined,
-  b: Point | undefined,
-  x: number,
-  fallback: number,
-) {
-  if (!a || !b) return fallback;
-  return a.y + ((b.y - a.y) * (x - a.x)) / (b.x - a.x || 1);
-}
-
-function rectify(d: Detection, p: Point, mirrored: boolean) {
-  const x = (mirrored ? 1 - p.x : p.x) * d.width;
-  const y = p.y * d.height;
-  const [a, b, c, e] = d.corners;
-  const front = edge(a, b, x, d.top);
-  const back = edge(e, c, x, d.bottom);
-  const z = 3 - (6 * (y - front)) / Math.max(1, back - front);
-  const dy = y - d.mid;
-  const lines = d.keys.map((k) => ({ x: k.x + dy * k.lean, y: k.x }));
-  const i = clamp(lines.findLastIndex((k) => k.x < x) + 1, 1, lines.length - 1);
-  const u = edge(lines[i - 1], lines[i], x, x) / d.width;
-  return { x: mirrored ? 1 - u : u, z };
-}
-
 export function plane(
   cal: Calibration | null,
   d: Detection | null,
-  mirrored: boolean,
+  reflected: boolean,
 ) {
-  const project = (p: Point) =>
-    d?.found
-      ? rectify(d, p, mirrored)
-      : { x: p.x, z: 1 + (0.84 - p.y) * 11.25 };
-  const origin = cal ? project(cal.low.point).x : 0;
-  const x0 = cal ? centre(cal.low.pitch) : 0;
-  const step = cal
-    ? (project(cal.high.point).x - origin) / (centre(cal.high.pitch) - x0)
-    : 1 / 15;
-  return (p: Point, y = 0) => {
-    const q = project(p);
-    return { x: x0 + (q.x - origin) / step, z: q.z, y };
-  };
+  const h = keyboardTransform(cal, d, reflected);
+  return (p: Point, y = 0) => ({ ...project(h, p), y });
 }
 
 function sideOf(joints: Joint[], fallback: Hand["side"]) {

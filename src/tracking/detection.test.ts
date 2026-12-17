@@ -147,6 +147,7 @@ it("hides a missing hand on the render clock and restores it without duplicates"
 it("removes the slope of the key lines and the tilt of the edges", () => {
   const keyboard: Input = {
     kind: "keyboard",
+    mirrored: false,
     t: 0,
     result: {
       found: true,

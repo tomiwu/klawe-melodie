@@ -35,7 +35,7 @@ export type Output = {
 };
 export type Input =
   | { kind: "camera"; frame: HandFrame; estimatedTime: boolean }
-  | { kind: "keyboard"; t: number; result: Detection }
+  | { kind: "keyboard"; t: number; result: Detection; mirrored?: boolean }
   | { kind: "midi"; event: RecordedEvent };
 export type Sample =
   | Input
