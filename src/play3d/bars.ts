@@ -177,8 +177,8 @@ export function createBarPool(
     const finger = fingerOf(frame, index);
     const numberLook = finger === null ? undefined : badgeLooks.get(finger);
     const marks = layoutMarks(length, width, numberLook !== undefined);
-    const shown = x + swayOf(frame, index);
-    slot.group.position.set(shown, barLift(pitch), (front + back) / 2);
+    const swayed = x + swayOf(frame, index);
+    slot.group.position.set(swayed, barLift(pitch), (front + back) / 2);
     slot.group.visible = true;
     slot.body.material = materials.get(colourOf(pitch)) ?? fallback;
     slot.body.scale.set(width, BAR_HEIGHT, length);
@@ -195,7 +195,7 @@ export function createBarPool(
     slot.info.pitch = pitch;
     slot.info.frontZ = front;
     slot.info.backZ = back;
-    slot.info.x = shown;
+    slot.info.x = swayed;
     slot.info.finger = marks.badgeVisible ? finger : null;
   };
 
