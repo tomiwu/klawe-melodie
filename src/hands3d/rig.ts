@@ -10,13 +10,10 @@ import {
 } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { fingerChain } from "./contact";
+import { knuckles, nails, skinMaterial, tint } from "./skin";
 import type { Hand, Id, Output, Tip } from "../tracking/session";
 import type { Joint, Side } from "../camera/types";
 
-const skin = new MeshStandardMaterial({
-  color: 0xd6997c,
-  roughness: 0.68,
-});
 const fabric = new MeshStandardMaterial({ color: 0x263851, roughness: 0.94 });
 const sleeveGeometry = new CylinderGeometry(0.96, 0.73, 3, 32);
 const cuffGeometry = new CylinderGeometry(0.79, 0.76, 0.22, 32);
@@ -114,12 +111,15 @@ export function bind(model: Object3D) {
   const mesh = model.getObjectByProperty("isSkinnedMesh", true) as
     SkinnedMesh | undefined;
   if (!(mesh instanceof SkinnedMesh)) throw new Error("No hand skin");
-  mesh.material = skin;
+  mesh.material = skinMaterial;
   mesh.castShadow = true;
   mesh.receiveShadow = true;
   mesh.frustumCulled = false;
   const { bones, left } = orient(mesh.skeleton.bones, pivot, model);
   const side: Side = left ? "L" : "R";
+  knuckles(mesh, model);
+  tint(mesh);
+  nails(mesh, model);
   const chains = Array.from({ length: 5 }, (_, i) =>
     fingerChain(mesh, bones, i),
   );

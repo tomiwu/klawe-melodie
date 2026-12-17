@@ -288,6 +288,7 @@ function buildLights(): Object3D[] {
   sun.shadow.camera.near = 1;
   sun.shadow.camera.far = 40;
   sun.shadow.bias = -0.0005;
+  sun.shadow.radius = 3;
   return [
     new HemisphereLight("#e4eeff", "#3a3a4a", 0.5),
     new AmbientLight("#ffffff", 0.17),
