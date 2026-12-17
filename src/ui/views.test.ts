@@ -293,21 +293,22 @@ describe("play and done views", () => {
 
 describe("hand view option (issue 34)", () => {
   const on = { ...DEFAULT_OPTIONS, handView: true };
+  const off = { ...DEFAULT_OPTIONS, handView: false };
 
-  it("has the switch Pokaż ułożenie rąk, off by default", () => {
+  it("has the switch Pokaż ułożenie rąk, on by default", () => {
     expect(buildView(home).home?.handView).toEqual({
       label: "Pokaż ułożenie rąk",
-      checked: false,
+      checked: true,
     });
-    expect(buildView({ ...home, options: on }).home?.handView.checked).toBe(
-      true,
+    expect(buildView({ ...home, options: off }).home?.handView.checked).toBe(
+      false,
     );
   });
 
   it("shows the hand view on the play screen when the option is on", () => {
     const play: AppModel = { ...home, screen: "play" };
-    expect(buildView(play).handView).toBe(false);
-    expect(buildView({ ...play, options: on }).handView).toBe(true);
+    expect(buildView(play).handView).toBe(true);
+    expect(buildView({ ...play, options: off }).handView).toBe(false);
   });
 
   it("does not show the hand view on the other screens", () => {

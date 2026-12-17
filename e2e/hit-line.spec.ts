@@ -48,6 +48,7 @@ async function openHome(page: Page, keyboard: boolean): Promise<void> {
   await page.clock.install();
   await page.goto("./");
   await expect(page.getByText("Klawiatura podłączona: GO:KEYS")).toBeVisible();
+  await page.getByRole("switch", { name: "Pokaż ułożenie rąk" }).uncheck();
   const toggle = page.getByRole("switch", SWITCH);
   if (keyboard) await toggle.check();
   else await toggle.uncheck();

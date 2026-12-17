@@ -19,6 +19,7 @@ test("Posłuchaj: the app plays Wśród nocnej ciszy on the saved channel", asyn
   await page.clock.install();
   await page.goto("./");
   await expect(page.getByText("Klawiatura podłączona: GO:KEYS")).toBeVisible();
+  await page.getByRole("switch", { name: "Pokaż ułożenie rąk" }).uncheck();
   await page
     .getByRole("button", { name: "Wśród nocnej ciszy", exact: true })
     .click();

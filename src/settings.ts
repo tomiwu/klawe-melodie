@@ -73,7 +73,7 @@ export const DEFAULT_OPTIONS: Options = {
   speed: 60,
   hints: true,
   program: 0,
-  handView: false,
+  handView: true,
   fingering: "oneHand",
   cameraCheck: false,
   tree: false,

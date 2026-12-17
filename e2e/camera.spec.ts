@@ -84,7 +84,7 @@ test.describe("with a fake camera", () => {
       await page.evaluate(() => window.__keyboardDetection().ms),
     );
   });
-  test("the option is off by default and loads nothing until it is on", async ({
+  test("the finger check is off by default, and tracking off loads no camera", async ({
     page,
   }) => {
     const seen = watchRequests(page);
@@ -93,9 +93,24 @@ test.describe("with a fake camera", () => {
     const option = page.getByRole("switch", { name: LABEL });
     await expect(option).toBeVisible();
     await expect(option).not.toBeChecked();
+    const track = page.getByRole("switch", { name: "Śledź dłonie w 3D" });
+    await expect(track).toBeChecked();
+    await track.uncheck();
     await page.getByRole("button", { name: "Graj" }).click();
     await expect(page.locator("#camera")).toBeHidden();
     expect(cameraFiles(seen)).toEqual([]);
+  });
+
+  test("tracking is on by default and shows Ustaw kamerę at the start of play", async ({
+    page,
+  }) => {
+    await installFakeMidi(page);
+    await page.goto("./");
+    await page.getByRole("button", { name: "Graj" }).click();
+    await expect(page.getByText("Ustaw kamerę", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Pomiń", exact: true }).click();
+    await expect(page.locator("#camera")).not.toHaveClass("setup");
+    await expect(page.locator("#hand")).toHaveAttribute("data-state", "ready");
   });
 
   test("asks for the lowest key, measures the time per frame, and stops the camera", async ({

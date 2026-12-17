@@ -112,7 +112,7 @@ describe("game options (PRD D6, D11, D12)", () => {
       speed: 60,
       hints: true,
       program: 0,
-      handView: false,
+      handView: true,
       fingering: "oneHand",
       cameraCheck: false,
       tree: false,
@@ -162,7 +162,7 @@ describe("game options (PRD D6, D11, D12)", () => {
       speed: 60,
       hints: false,
       program: 0,
-      handView: false,
+      handView: true,
       fingering: "oneHand",
       cameraCheck: false,
       tree: false,
@@ -175,7 +175,7 @@ describe("game options (PRD D6, D11, D12)", () => {
     expect(loadOptions(fakeStorage({ [OPTIONS_KEY]: on })).handView).toBe(true);
     const bad = JSON.stringify({ handView: "yes" });
     expect(loadOptions(fakeStorage({ [OPTIONS_KEY]: bad })).handView).toBe(
-      false,
+      true,
     );
   });
 

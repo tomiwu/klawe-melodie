@@ -598,7 +598,7 @@ describe("app home form (PRD 4.3)", () => {
       speed: 50,
       hints: false,
       program: 0,
-      handView: false,
+      handView: true,
       fingering: "oneHand",
       cameraCheck: false,
       tree: false,
@@ -1006,7 +1006,8 @@ describe("app hand view (issue 34)", () => {
     const harness = setup(fakeAccess([input], []));
     await harness.app.start();
     harness.app.selectSong("cicha-noc");
-    if (options.handView === true) harness.app.setHandView(true);
+    if (options.handView !== undefined)
+      harness.app.setHandView(options.handView);
     if (options.mode !== undefined) harness.app.setMode(options.mode);
     if (options.fingering !== undefined)
       harness.app.setFingering(options.fingering);
@@ -1014,15 +1015,15 @@ describe("app hand view (issue 34)", () => {
     return { ...harness, input };
   }
 
-  it("is off by default and the home screen has the option", async () => {
+  it("is on by default and the home screen has the option", async () => {
     const { app, last } = setup();
     await app.start();
     expect(last().home?.handView).toEqual({
       label: "Pokaż ułożenie rąk",
-      checked: false,
+      checked: true,
     });
     app.dispatch("play");
-    expect(last().handView).toBe(false);
+    expect(last().handView).toBe(true);
   });
 
   it("saves the choice and loads it at start", async () => {
@@ -1044,7 +1045,7 @@ describe("app hand view (issue 34)", () => {
   });
 
   it("gives no hand cue with the option off", async () => {
-    const { input, hands, app } = await handPlaying({});
+    const { input, hands, app } = await handPlaying({ handView: false });
     for (const event of recordedEvents("cicha-noc-correct")) {
       input.emit(event.data);
     }
@@ -1273,6 +1274,7 @@ describe("app finger check (issue 36)", () => {
 
   it("shows finger numbers on the blocks while the check is on, without the hand view", async () => {
     const { app, last } = await ready();
+    app.setHandView(false);
     app.dispatch("play");
     expect(app.frame(0)?.finger).toEqual({ index: 0, number: 3 });
     expect(last().handView).toBe(false);
@@ -1281,6 +1283,7 @@ describe("app finger check (issue 36)", () => {
   it("does not force finger numbers when the check cannot run", async () => {
     for (const options of [{ available: false }, { mode: "listen" as const }]) {
       const { app } = await ready(options);
+      app.setHandView(false);
       app.dispatch("play");
       expect(app.frame(0)?.finger).toBeNull();
     }

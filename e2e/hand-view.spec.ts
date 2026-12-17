@@ -8,19 +8,23 @@ async function openCichaNoc(page: Page, handView: boolean): Promise<void> {
   await installFakeMidi(page);
   await page.goto("./");
   await expect(page.getByText("Klawiatura podłączona: GO:KEYS")).toBeVisible();
-  if (handView) await page.getByRole("switch", { name: OPTION }).check();
+  const option = page.getByRole("switch", { name: OPTION });
+  if (handView) await option.check();
+  else await option.uncheck();
   await page.getByRole("button", { name: "Cicha noc", exact: true }).click();
   await page.getByRole("button", { name: "Graj" }).click();
   await expect(page.getByRole("heading", { name: "Cicha noc" })).toBeVisible();
 }
 
-test("the option is off by default and survives a reload", async ({ page }) => {
+test("the option is on by default and the off choice survives a reload", async ({
+  page,
+}) => {
   await page.goto("./");
   const option = page.getByRole("switch", { name: OPTION });
-  await expect(option).not.toBeChecked();
-  await option.check();
+  await expect(option).toBeChecked();
+  await option.uncheck();
   await page.reload();
-  await expect(page.getByRole("switch", { name: OPTION })).toBeChecked();
+  await expect(page.getByRole("switch", { name: OPTION })).not.toBeChecked();
 });
 
 test("option off: no hand view and no 3D scene", async ({ page }) => {

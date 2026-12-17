@@ -71,8 +71,10 @@ const held = presses();
 let mapping = keyboardMap(null, null);
 const synthetic =
   new URLSearchParams(location.search).get("hands") === "fixture";
+const trackKey = "klawe-melodie.track";
+let cameraFound = false;
 const trackHands = () =>
-  synthetic || localStorage.getItem("klawe-melodie.track") === "true";
+  synthetic || (cameraFound && localStorage.getItem(trackKey) !== "false");
 const teacherKey = "klawe-melodie.teacher";
 let teacher = localStorage.getItem(teacherKey) !== "false";
 let latest: HandFrame | null = null;
@@ -525,7 +527,7 @@ function makeHomeForm(form: HomeForm, on: HomeHandlers): HTMLElement[] {
             "track",
             { label: pl.camera.track, checked: trackHands() },
             (on) => {
-              localStorage.setItem("klawe-melodie.track", String(on));
+              localStorage.setItem(trackKey, String(on));
             },
           ),
         ]
@@ -1240,7 +1242,10 @@ function start(
     },
   });
   wireMonitorShortcut(app);
-  void hasCamera().then(app.setCameraAvailable);
+  void hasCamera().then((found) => {
+    cameraFound = found;
+    app.setCameraAvailable(found);
+  });
   setInterval(() => {
     app.tick();
   }, TICK_MS);
