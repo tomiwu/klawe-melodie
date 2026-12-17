@@ -722,6 +722,7 @@ async function openSource(video: HTMLVideoElement): Promise<Source> {
 }
 
 interface CameraPanel {
+  calibrated: (ready: boolean) => void;
   settingUp: () => boolean;
   detection: () => Detection | null;
   render: (view: CheckView) => void;
@@ -743,12 +744,18 @@ function buildCameraPanel(container: HTMLElement): CameraPanel {
   preview.append(video, dots);
   const toggle = document.createElement("button");
   toggle.dataset["id"] = "camera-toggle";
-  toggle.textContent = pl.camera.hidePreview;
-  toggle.addEventListener("click", () => {
-    preview.hidden = !preview.hidden;
+  function showPreview(show: boolean) {
+    preview.hidden = !show;
+    toggle.setAttribute("aria-expanded", String(show));
     toggle.textContent = preview.hidden
       ? pl.camera.showPreview
       : pl.camera.hidePreview;
+  }
+  let ready = false;
+  let preference: boolean | null = null;
+  toggle.addEventListener("click", () => {
+    preference = Boolean(preview.hidden);
+    showPreview(preference);
   });
   const message = document.createElement("p");
   message.dataset["id"] = "camera-message";
@@ -814,20 +821,32 @@ function buildCameraPanel(container: HTMLElement): CameraPanel {
     next.hidden = last.guidance !== "good";
   }
   return {
+    calibrated: (on) => {
+      if (ready === on) return;
+      ready = on;
+      showPreview(preference ?? !ready);
+    },
     settingUp: () => setup,
     detection: () => (accepted ? last : null),
     video,
     render: (view) => {
       if (active !== view.visible) {
         active = view.visible;
+        ready = false;
+        preference = null;
+        toggle.hidden = false;
+        showPreview(active);
         accepted = false;
         last = null;
         due = 0;
         controls(active);
       }
       prompt = view.message ?? "";
-      if (Object.values(pl.camera.errors).some((text) => text === prompt))
+      if (Object.values(pl.camera.errors).some((text) => text === prompt)) {
         controls(false);
+        showPreview(false);
+        toggle.hidden = true;
+      }
       container.hidden = !view.visible;
       if (setup) scan();
       message.textContent = setup
@@ -866,6 +885,7 @@ function buildFingerCheck(container: HTMLElement): FingerCheck {
   const panel = buildCameraPanel(container);
   const check = createFingerCheck({
     onCalibration: (cal) => {
+      panel.calibrated(cal !== null);
       mapping = keyboardMap(cal, panel.detection());
     },
     open: async () => {

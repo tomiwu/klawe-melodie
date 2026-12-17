@@ -62,8 +62,16 @@ test.describe("with a fake camera", () => {
     await page.getByRole("switch", { name: LABEL }).check();
     await page.getByRole("button", { name: "Graj" }).click();
     await expect(page.locator("#camera")).toContainText("Widzę klawiaturę");
+    const preview = page.locator("#camera video");
+    await expect(preview).toBeVisible();
+    await page.getByRole("button", { name: "Ukryj podgląd" }).click();
+    await expect(preview).toBeHidden();
     await page.getByRole("button", { name: "Dalej", exact: true }).click();
     await expect(page.locator("#camera")).toContainText("najniższy");
+    await expect(preview).toBeHidden();
+    await page.getByRole("button", { name: "Pokaż podgląd" }).click();
+    await expect(preview).toBeVisible();
+    await expect(page.locator("#camera")).not.toHaveClass("setup");
   });
   test("the option is off by default and loads nothing until it is on", async ({
     page,
