@@ -66,6 +66,20 @@ function index(x: number, y = 0.84): Input {
     ],
   });
 }
+it("keeps the strike distinct from a contact loss after a long frame gap", () => {
+  const outputs = run([
+    camera(fixtureFrame(10, 3000)),
+    note(65),
+    camera(fixtureFrame(510, 3000)),
+    note(65, 520, 0),
+  ]);
+  expect(outputs.flatMap((o) => o.changes)).toMatchObject([
+    { onSeq: 2, chosen: { side: "L", finger: 3 } },
+    { onSeq: 2, chosen: null, reason: "missing" },
+    { onSeq: 2, chosen: null, reason: "missing" },
+  ]);
+});
+
 it("detaches a moving or missing finger until a new strike", () => {
   const first = camera(fixtureFrame(10, 3000));
   for (const away of [

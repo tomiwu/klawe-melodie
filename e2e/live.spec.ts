@@ -138,12 +138,13 @@ test("reopens a marked disagreement at the same note without the camera", async 
     ),
   ).toBe(true);
   const run = detector(alignment(session));
-  const decisions = new Map<number, unknown>();
+  const strikes = new Map<number, unknown>();
   replay(
     session,
     (e) => {
       const output = run(e);
-      for (const d of output.changes) decisions.set(d.onSeq, d.chosen);
+      for (const d of output.changes)
+        if (d.onSeq === e.seq) strikes.set(d.onSeq, d.chosen);
       expect(session.entries[e.seq]).toMatchObject({
         kind: "output",
         value: output,
@@ -151,7 +152,7 @@ test("reopens a marked disagreement at the same note without the camera", async 
     },
     () => undefined,
   ).advance(Infinity);
-  expect(decisions.get(onSeq ?? 0)).toEqual({ side: "L", finger: 3 });
+  expect(strikes.get(onSeq ?? 0)).toEqual({ side: "L", finger: 3 });
   await page.goto("./?debug=1&offline=1");
   await page.locator("#monitor input[type=file]").setInputFiles(path);
   await expect(
