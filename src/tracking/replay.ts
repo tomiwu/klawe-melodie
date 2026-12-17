@@ -5,6 +5,7 @@ export type Arrival = Entry & Input;
 
 export function isInput(entry: Entry): entry is Arrival {
   return (
+    entry.kind === "reset" ||
     entry.kind === "camera" ||
     entry.kind === "keyboard" ||
     entry.kind === "midi"

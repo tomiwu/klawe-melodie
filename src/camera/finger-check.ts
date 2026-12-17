@@ -58,6 +58,7 @@ export interface CheckDeps {
 }
 
 export interface FingerCheck {
+  reset?: () => void;
   closest?: (now: number) => HandFrame | null;
   start: (range: Range) => void;
   stop: () => void;
@@ -169,6 +170,13 @@ export function createFingerCheck(deps: CheckDeps): FingerCheck {
       : buffer.closest(now, MAX_GAP_MS);
   return {
     closest,
+    reset: () => {
+      if (!run?.source) return;
+      buffer.clear();
+      cancelFeedback();
+      run.checker.reset();
+      show({ message: prompt(run.checker.step()), feedback: null, dots: [] });
+    },
     start: (range) => {
       if (run !== null) return;
       const current: Run = {

@@ -65,6 +65,54 @@ function index(x: number, y = 0.84): Input {
     ],
   });
 }
+it("detaches a moving or missing finger until a new strike", () => {
+  const first = camera(fixtureFrame(10, 3000));
+  for (const away of [
+    camera(fixtureFrame(20, 0)),
+    camera(fixtureFrame(20, 5000)),
+    camera(fixtureFrame(600, 3000)),
+  ]) {
+    const outputs = run([
+      first,
+      note(81),
+      away,
+      first,
+      note(81, 21, 0),
+      note(81),
+    ]);
+    expect(outputs[1]?.held[0]?.chosen).toEqual({ side: "R", finger: 3 });
+    expect(outputs[2]?.held[0]?.contact).toBeNull();
+    expect(outputs[3]?.held[0]?.chosen).toBeNull();
+    expect(outputs[4]?.held).toEqual([]);
+    expect(outputs[5]?.held[0]?.chosen).toEqual({ side: "R", finger: 3 });
+    expect(atRender(outputs[1], 510)?.held[0]?.contact).toBeNull();
+  }
+});
+
+it("clears the previous calibration, buffered frames, held notes and map on reset", () => {
+  const outputs = run([
+    index(0.9),
+    note(60),
+    index(0.2),
+    note(84),
+    index(0.55),
+    note(72),
+    { kind: "reset", t: 16 },
+    note(72),
+    camera(fixtureFrame(18, 3000)),
+    note(65, 18),
+  ]);
+  expect(outputs[5]?.calibration).not.toBeNull();
+  expect(outputs[6]).toMatchObject({
+    hands: [],
+    held: [],
+    calibration: null,
+    lowAnchor: null,
+    nextAnchor: 60,
+  });
+  expect(outputs[7]?.changes[0]?.reason).toBe("missing");
+  expect(outputs[9]?.refinement?.count).toBe(1);
+});
 it("uses reversed anchors and a third check then lands on a black key", () => {
   const setup = [
     index(0.9),

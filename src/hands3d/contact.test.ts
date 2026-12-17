@@ -3,6 +3,8 @@ import { test, expect } from "vitest";
 import { SkinnedMesh, Vector3 } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { bind } from "./rig";
+import { detector } from "../tracking/detection";
+import { fixtureFrame } from "../camera/fixture";
 import type { Hand, Output, Id } from "../tracking/session";
 
 function snapshot(side: Id["side"]): Output {
@@ -32,6 +34,37 @@ function snapshot(side: Id["side"]): Output {
     calibration: null,
   };
 }
+
+test("a released fingertip moves with the next observation and disappears on loss", async () => {
+  const data = new Uint8Array(readFileSync("public/hands/right.glb"));
+  const { scene } = await new GLTFLoader().parseAsync(data.buffer, "");
+  const rig = bind(scene);
+  const update = detector({ mirrored: false, offsetMs: 0 });
+  const observe = (seq: number, elapsed: number) =>
+    update({
+      kind: "camera",
+      frame: fixtureFrame(seq, elapsed),
+      estimatedTime: false,
+      seq,
+      receivedMs: seq,
+    });
+  const strike = (seq: number, velocity: number) =>
+    update({
+      kind: "midi",
+      event: { t: seq, data: [144, 81, velocity] },
+      seq,
+      receivedMs: seq,
+    });
+  rig.apply(observe(1, 3000));
+  const down = rig.apply(strike(2, 90))[2];
+  expect(down?.y).toBeCloseTo(-0.14, 1);
+  expect(rig.apply(strike(3, 0))[2]?.y).toBeGreaterThan(0);
+  const moved = rig.apply(observe(4, 0))[2];
+  expect(moved?.x).toBeCloseTo(8, 1);
+  expect(rig.apply(observe(600, 5000))).toEqual([]);
+  expect(rig.root.visible).toBe(false);
+  expect(rig.root.position.length()).toBe(0);
+});
 
 for (const name of ["right", "left"])
   test(`${name} skin touches all five keys on the first frame`, async () => {

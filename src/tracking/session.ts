@@ -43,6 +43,7 @@ export type Output = {
   drift: boolean;
 };
 export type Input =
+  | { kind: "reset"; t: number }
   | {
       kind: "camera";
       frame: HandFrame;

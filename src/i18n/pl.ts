@@ -13,6 +13,7 @@ export const pl = {
     calibrate: (n: number) =>
       `Pokaż tylko jedną rękę. Naciśnij środek C (${String(n)}) palcem wskazującym i zwolnij.`,
     retryCalibration: "Sprawdź ustawienie i powtórz kalibrację.",
+    recalibrate: "Kalibruj ponownie",
     noFrame: "Brak świeżej klatki z jedną ręką. Spróbuj ponownie.",
     fingers: [
       "kciuk",
@@ -97,6 +98,7 @@ export const pl = {
       matched: "dopasowanie",
       stale: "za stara klatka",
       missing: "brak dłoni",
+      moved: "palec odsunięty od klawisza",
       ambiguous: "niejednoznaczne",
       range: "poza zasięgiem",
       busy: "zajęte palce",

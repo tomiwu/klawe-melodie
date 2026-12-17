@@ -140,8 +140,14 @@ export function bind(model: Object3D) {
       }),
     apply: (output: Output | undefined) => {
       const hand = output?.hands.find((h) => h.side === side);
-      root.visible = hand?.tips.length === 5;
-      if (!output || !hand || !root.visible) return [];
+      root.visible = hand?.tips.length === 5 && hand.state !== "lost";
+      if (!output || !hand || !root.visible) {
+        last = undefined;
+        pads = [];
+        root.position.set(0, 0, 0);
+        root.scale.setScalar(1);
+        return [];
+      }
       if (last === output) return pads;
       const targets = hand.tips.map((t) => target(t, output));
       fit(root, chains, hand, targets);

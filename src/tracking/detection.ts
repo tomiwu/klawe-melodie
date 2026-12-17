@@ -143,12 +143,26 @@ function expired(hand: Hand, t: number) {
 function hide(hand: Hand): Hand {
   return { ...hand, state: "lost", tips: [], joints: [] };
 }
+function follow(d: Decision, tips: Tip[]): Decision {
+  if (!d.contact) return d;
+  const tip = tips.find((t) => same(d.chosen, t));
+  if (tip && distance(tip.measured, d.contact) <= proposed.reach) return d;
+  return {
+    ...d,
+    chosen: null,
+    contact: null,
+    reason: tip ? "moved" : "missing",
+  };
+}
 export function atRender(output: Output | undefined, t: number) {
   if (!output?.hands.some((h) => expired(h, t))) return output;
+  const hands = output.hands.map((h) => (expired(h, t) ? hide(h) : h));
+  const tips = hands.flatMap((h) => h.tips);
   return {
     ...output,
     t,
-    hands: output.hands.map((h) => (expired(h, t) ? hide(h) : h)),
+    hands,
+    held: output.held.map((d) => follow(d, tips)),
   };
 }
 
@@ -161,17 +175,24 @@ function history() {
     }
     return [...seen.values()].map(({ hand, t: last }): Hand => {
       if (expired(hand, t)) return hide(hand);
-      if (!current.includes(hand) || t - last > proposed.gapMs)
-        return { ...hand, state: "stale" };
+      if (!current.includes(hand))
+        return current.length ? hide(hand) : { ...hand, state: "stale" };
+      if (t - last > proposed.gapMs) return { ...hand, state: "stale" };
       return hand;
     });
   };
 }
 
-export function detector({
-  mirrored,
-  offsetMs,
-}: Pick<Session, "mirrored" | "offsetMs"> & { entries?: never }) {
+type Settings = Pick<Session, "mirrored" | "offsetMs"> & { entries?: never };
+
+export function detector(settings: Settings) {
+  let update = tracking(settings);
+  return (e: Arrival) => {
+    if (e.kind === "reset") update = tracking(settings);
+    return update(e);
+  };
+}
+function tracking({ mirrored, offsetMs }: Settings) {
   const buffer = createFrameBuffer(1000);
   const held = new Map<number, Decision>();
   const cal = calibration();
@@ -213,7 +234,10 @@ export function detector({
     if (Math.abs(frame.atMs - t) > proposed.gapMs)
       return { decision: { ...base, reason: "stale" } };
     const anchor = cal.tap(pitch, frame, keyboard, reflected);
-    if (anchor) model = refinement(initial());
+    if (anchor) {
+      held.clear();
+      model = refinement(initial());
+    }
     const sources = new Map<Side, TrackedHand>();
     const tips = hands(frame, sources).flatMap((h) => h.tips);
     const before =
@@ -237,6 +261,17 @@ export function detector({
     held.set(note.note, decision);
     return { changes: [decision], ...(refinement ? { refinement } : {}) };
   }
+  function releaseMoved(current: Hand[], gap: number) {
+    const tips = gap >= proposed.hideMs ? [] : current.flatMap((h) => h.tips);
+    const changes: Decision[] = [];
+    for (const [pitch, d] of held) {
+      const next = follow(d, tips);
+      if (next === d) continue;
+      held.set(pitch, next);
+      changes.push(next);
+    }
+    return changes;
+  }
   return (e: Arrival): Output => {
     if (e.kind === "keyboard" && e.result.found) {
       keyboard = e.result;
@@ -248,11 +283,14 @@ export function detector({
       latest = { ...e.frame, atMs: e.frame.atMs + offsetMs };
       buffer.push(latest);
     }
-    const result = e.kind === "midi" ? midi(e) : { changes: [] };
+    const result = e.kind === "midi" ? midi(e) : { changes: [] as Decision[] };
+    const current = hands(latest);
+    if (e.kind === "camera")
+      result.changes = releaseMoved(current, latest.atMs - previous.atMs);
     const anchors = cal.value();
     return {
       t: e.receivedMs,
-      hands: track(hands(latest), latest.atMs, e.receivedMs),
+      hands: track(current, latest.atMs, e.receivedMs),
       held: [...held.values()],
       ...result,
       lowAnchor: cal.low(),

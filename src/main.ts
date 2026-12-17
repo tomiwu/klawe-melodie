@@ -268,7 +268,11 @@ async function loadPlayView(
       },
     });
     function updateHands(now: number) {
-      if (!trackHands()) return;
+      if (!trackHands()) {
+        poses = [];
+        for (const rig of rigs) rig.apply(undefined);
+        return;
+      }
       scene.scene.environmentIntensity = 0.32;
       if (!requested) {
         requested = true;
@@ -720,7 +724,7 @@ const CAMERA_WIDTH = 320;
 const CAMERA_HEIGHT = 240;
 const log = recorder(
   {
-    build: "astra-hands-13",
+    build: "astra-hands-14",
     model: synthetic ? "fixture" : "hand_landmarker.task",
     mirrored: !synthetic,
     imageSize: [CAMERA_WIDTH, CAMERA_HEIGHT],
@@ -836,6 +840,12 @@ function diagnostics(section: HTMLElement) {
     row.replaceChildren(summary, body);
   }
   function show(e: Entry) {
+    if (e.kind === "reset") {
+      frame = output = undefined;
+      correction.textContent = ui.noRefinements;
+      tips.textContent = "";
+      plot([]);
+    }
     if (e.kind === "label") {
       labels.set(
         e.onSeq,
@@ -957,13 +967,14 @@ function instruction(task: Task) {
   }
 }
 
-function guided(box: HTMLElement, index: number) {
+function guided(box: HTMLElement, index: number, resetHands: () => void) {
   const ui = pl.live;
   const tasks = protocols[index] ?? [];
   const run = guide(tasks, publish, log.time);
   let configuring = true,
     anchor: number | null = synthetic ? null : 60;
   let warning = "";
+  let canCalibrate = false;
   const mark = (text: string) => {
     publish({ kind: "mark", text, t: log.time() });
   };
@@ -1000,6 +1011,13 @@ function guided(box: HTMLElement, index: number) {
       prompt.textContent = ui.setup;
       return;
     }
+    if (canCalibrate)
+      choice(ui.recalibrate, () => {
+        run.retry();
+        resetHands();
+        anchor = 60;
+        warning = "";
+      });
     if (anchor !== null) {
       prompt.textContent = warning + " " + ui.calibrate(anchor);
       return;
@@ -1044,6 +1062,7 @@ function guided(box: HTMLElement, index: number) {
     draw();
   }
   cameraReady = (available) => {
+    canCalibrate = available && !synthetic;
     if (!available) anchor = null;
     configuring = false;
     draw();
@@ -1140,6 +1159,7 @@ function sessionControls(
   container: HTMLElement,
   setLab: (mode: Lab) => boolean,
   reviewKeys: (pitches: number[]) => void,
+  resetHands: () => void,
 ) {
   const section = document.createElement("section");
   const title = document.createElement("h3");
@@ -1219,6 +1239,7 @@ function sessionControls(
     markIndex = 0;
     close.hidden = true;
     resetDetection();
+    resetHands();
     lastOn = undefined;
     offset.disabled = true;
     launch.disabled = true;
@@ -1233,7 +1254,7 @@ function sessionControls(
     }
     start.click();
     select.disabled = true;
-    capture = guided(guideBox, select.selectedIndex);
+    capture = guided(guideBox, select.selectedIndex, resetHands);
   };
   const stop = button(pl.tracking.stop, () => {
     cancelAnimationFrame(animation);
@@ -1606,6 +1627,7 @@ async function openSource(
 }
 
 interface CameraPanel {
+  reset: (keepBaseline: boolean) => void;
   note: (pitch: number, frame: HandFrame | null) => void;
   calibrated: (ready: boolean) => void;
   settingUp: () => boolean;
@@ -1614,7 +1636,10 @@ interface CameraPanel {
   video: HTMLVideoElement;
 }
 
-function buildCameraPanel(container: HTMLElement): CameraPanel {
+function buildCameraPanel(
+  container: HTMLElement,
+  resetHands: () => void,
+): CameraPanel {
   const video = document.createElement("video");
   video.muted = true;
   video.playsInline = true;
@@ -1700,6 +1725,7 @@ function buildCameraPanel(container: HTMLElement): CameraPanel {
     baseline = last?.found ? last : null;
     due = performance.now() + 3000;
     controls(false);
+    resetHands();
     cameraReady?.(true);
     message.textContent = prompt;
     context?.clearRect(0, 0, CAMERA_WIDTH, CAMERA_HEIGHT);
@@ -1756,6 +1782,17 @@ function buildCameraPanel(container: HTMLElement): CameraPanel {
     worker.postMessage(reader.getImageData(0, 0, CAMERA_WIDTH, CAMERA_HEIGHT));
   }
   return {
+    reset: (keepBaseline) => {
+      worker?.terminate();
+      worker = null;
+      busy = far = ready = false;
+      drift = driftMonitor();
+      if (!keepBaseline) {
+        last = baseline = null;
+        accepted = false;
+        due = 0;
+      }
+    },
     note: (pitch, frame) => {
       if (ready) far = drift(pitch, frame, mapping);
     },
@@ -1843,9 +1880,26 @@ function browserSchedule(run: () => void, ms: number): () => void {
   };
 }
 
-function buildFingerCheck(container: HTMLElement): FingerCheck {
-  const panel = buildCameraPanel(container);
+function buildFingerCheck(container: HTMLElement) {
+  const panel = buildCameraPanel(container, () => {
+    const keyboard = panel.detection();
+    reset(true);
+    if (keyboard)
+      publish({
+        kind: "keyboard",
+        t: log.time(),
+        result: keyboard,
+        mirrored: true,
+      });
+  });
   let session: AbortController | null = null;
+  function reset(keepBaseline = false) {
+    latest = null;
+    mapping = keyboardMap(null, null);
+    panel.reset(keepBaseline);
+    check.reset?.();
+    publish({ kind: "reset", t: log.time() });
+  }
   const check = createFingerCheck({
     assigned: (pitch) =>
       detected?.held.find((d) => d.pitch === pitch)?.chosen ?? null,
@@ -1878,15 +1932,17 @@ function buildFingerCheck(container: HTMLElement): FingerCheck {
   });
   return {
     ...check,
+    reset,
     stop: () => {
       check.stop();
       session?.abort();
       session = null;
-      resetDetection();
+      if (log.active()) publish({ kind: "reset", t: log.time() });
+      else resetDetection();
       latest = null;
       mapping = keyboardMap(null, null);
     },
-    press: (...args) => {
+    press: (...args: Parameters<FingerCheck["press"]>) => {
       if (panel.settingUp()) return;
       panel.note(args[0], check.closest?.(args[2]) ?? null);
       check.press(...args);
@@ -2035,7 +2091,7 @@ function start(
     return true;
   }
   if (new URLSearchParams(location.search).get("debug") === "1")
-    sessionControls(monitorBox, setLab, reviewKeys);
+    sessionControls(monitorBox, setLab, reviewKeys, check.reset);
   const app = createApp({
     debug: new URLSearchParams(location.search).get("debug") === "1",
     renderMonitor: panel.show,
