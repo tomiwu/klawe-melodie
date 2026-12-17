@@ -153,6 +153,7 @@ describe("bar look", () => {
       colourOf(61).slice(1).toLowerCase(),
     );
     expect(slot?.position.y).toBe(BAR_LIFT + BLACK_BAR_RISE);
+    expect(slot?.position.x).toBeCloseTo(1 - 2 / 22.8);
     expect(barLift(60)).toBe(BAR_LIFT);
     expect(BAR_HEIGHT).toBeGreaterThan(0);
   });
@@ -317,9 +318,9 @@ describe("shake of a bar", () => {
     const notes = [note(60, 5), note(62, 5)];
     pool.update({ ...frame(notes, 5), sway: { index: 1, offset: 0.2 } });
     const [first, second] = slotsOf(pool);
-    expect(first?.position.x).toBe(keyX(60));
+    expect(first?.position.x).toBeCloseTo(0.5, 10);
     expect(second?.position.x).toBeCloseTo((keyX(62) ?? 0) + 0.2);
     pool.update(frame(notes, 5));
-    expect(slotsOf(pool)[1]?.position.x).toBe(keyX(62));
+    expect(slotsOf(pool)[1]?.position.x).toBeCloseTo(1.5, 10);
   });
 });

@@ -7,8 +7,10 @@ import {
 } from "../camera/mapping";
 import type { HandFrame, Side, TrackedHand } from "../camera/types";
 import { midiToNoteEvent } from "../input/bus";
-import { keyX } from "../hand/layout";
-import { distance, fromTransform, measure, plane, surface } from "./plane";
+import { nominal } from "../world/camera";
+import { keyAt, keyContact, pitchMm } from "../world/keys";
+import { inView } from "../world/snapshot";
+import { distance, fromTransform, measure, plane } from "./plane";
 import { refinement } from "./refinement";
 import type { Arrival } from "./replay";
 import type { Decision, Hand, Id, Output, Session, Tip } from "./session";
@@ -81,10 +83,10 @@ function calibration() {
 
 function candidate(tip: Tip, pitch: number, previous: Tip[]) {
   const { side, finger, measured: p } = tip;
-  const contact = surface(pitch, p);
+  const contact = keyContact(pitch, p);
   const distanceW = distance(p, contact);
   const down = (previous.find((t) => same(t, tip))?.measured.y ?? p.y) - p.y;
-  const dx = Math.abs(p.x - (keyX(pitch) ?? 0));
+  const dx = Math.abs(p.x - (4 + keyAt(pitch).x / pitchMm));
   const score =
     1 -
     distanceW -
@@ -193,6 +195,7 @@ export function detector(settings: Settings) {
   };
 }
 function tracking({ mirrored, offsetMs }: Settings) {
+  const camera = nominal();
   const buffer = createFrameBuffer(1000);
   const held = new Map<number, Decision>();
   const cal = calibration();
@@ -230,6 +233,8 @@ function tracking({ mirrored, offsetMs }: Settings) {
       chosen: null,
       contact: null,
     };
+    if (pitch < 36 || pitch > 96 || !inView(camera, keyAt(pitch, 1)))
+      return { decision: { ...base, reason: "outOfView" } };
     if (!frame || !visible(frame).length) return { decision: base };
     if (Math.abs(frame.atMs - t) > proposed.gapMs)
       return { decision: { ...base, reason: "stale" } };
@@ -290,6 +295,7 @@ function tracking({ mirrored, offsetMs }: Settings) {
     const anchors = cal.value();
     return {
       t: e.receivedMs,
+      camera,
       hands: track(current, latest.atMs, e.receivedMs),
       held: [...held.values()],
       ...result,

@@ -7,7 +7,8 @@ import {
   PlaneGeometry,
 } from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
-import { BLACK_PITCHES, WHITE_PITCHES, keyX } from "../hand/layout";
+import { BLACK_PITCHES, WHITE_PITCHES } from "../hand/layout";
+import { blackRise, stageX } from "./keyboard";
 import { colourOf, isBlackKey, isMiddleC } from "../notes/colours";
 import type { BlockFinger, GameScene } from "../render/blocks";
 import type { FallingNote } from "../render/layout";
@@ -19,7 +20,7 @@ import { backZ, frontZ, isOnTrack } from "./timing";
 
 export const BAR_HEIGHT = 0.3;
 export const BAR_LIFT = 0.3;
-export const BLACK_BAR_RISE = 0.25;
+export const BLACK_BAR_RISE = blackRise;
 export const MAX_BARS = 64;
 export const NORMAL_WIDTH = { white: 0.8, black: 0.5 } as const;
 export const LARGE_WIDTH = { white: 0.9, black: 0.56 } as const;
@@ -28,6 +29,9 @@ export const DOT_MARGIN = 0.3;
 
 const BEVEL = 0.12;
 const TOP_LIFT = 0.01;
+const lessonX = new Map(
+  [...WHITE_PITCHES, ...BLACK_PITCHES].map((pitch) => [pitch, stageX(pitch)]),
+);
 
 export interface Sway {
   index: number;
@@ -227,8 +231,8 @@ export function createBarPool(
   const placeAll = (frame: BarFrame): number => {
     let used = 0;
     for (const [index, note] of frame.notes.entries()) {
-      const x = keyX(note.pitch);
-      if (x === null || !isOnTrack(note, frame.songSec)) continue;
+      const x = lessonX.get(note.pitch);
+      if (x === undefined || !isOnTrack(note, frame.songSec)) continue;
       const slot = slots[used];
       if (slot === undefined) break;
       place(slot, note, index, x, frame);

@@ -8,6 +8,7 @@ import type { Calibration } from "../camera/mapping";
 import type { HandFrame, Joint, Side } from "../camera/types";
 import type { RecordedEvent } from "../midi/recording";
 import type { Refinement } from "./refinement";
+import type { Camera } from "../world/camera";
 
 export type Id = { side: Side; finger: 1 | 2 | 3 | 4 | 5 };
 export type Tip = Id & { measured: Joint; under: number | null };
@@ -31,6 +32,7 @@ export type Decision = {
   contact: Joint | null;
 };
 export type Output = {
+  camera?: Camera;
   t: number;
   hands: Hand[];
   held: Decision[];

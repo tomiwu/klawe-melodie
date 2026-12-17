@@ -6,6 +6,7 @@ import { detectKeyboard } from "../camera/detect";
 import { decode } from "jpeg-js";
 import { bind } from "./rig";
 import { detector } from "../tracking/detection";
+import { keyAt } from "../world/keys";
 import { keyboardMap, follower } from "./retarget";
 
 test("calibration determines direction and overrides large spacing errors", () => {
@@ -113,7 +114,8 @@ test("only the assigned pad descends and release restores the wrist", async () =
       );
     for (const [i, pitch] of pitches.entries()) {
       const pads = play(pitch, 90);
-      expect(pads[i]?.y).toBeCloseTo(-0.14, 2);
+      const slope = Math.tan(keyAt(pitch, 1).angle);
+      expect(pads[i]?.y).toBeCloseTo(-slope * (3 + Number(pads[i]?.z)), 2);
       expect(pads.filter((p) => p.y > 0)).toHaveLength(4);
       play(pitch, 0);
       expect(rig.root.position.x).toBeCloseTo(x);

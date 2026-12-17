@@ -110,6 +110,7 @@ export const pl = {
     scores: "Odległość · Pewność (wynik względny) · Powód · Błąd styku",
     unknown: "Brak przypisania",
     reasons: {
+      outOfView: "poza polem widzenia kamery",
       matched: "dopasowanie",
       stale: "za stara klatka",
       missing: "brak dłoni",

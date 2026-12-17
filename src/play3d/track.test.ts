@@ -2,7 +2,6 @@ import { Mesh, MeshBasicMaterial } from "three";
 import type { PadEffect } from "../render/pads";
 import { describe, expect, it } from "vitest";
 import { colourOf } from "../notes/colours";
-import { WHITE_PITCHES } from "../hand/layout";
 import { HIT_Z } from "./timing";
 import {
   HIT_LINE_DEPTH,
@@ -42,8 +41,9 @@ describe("track", () => {
     const { hitLine } = createTrack(BACK);
     const material = hitLine.material as MeshBasicMaterial;
     expect(material.color.getHexString()).toBe("ffffff");
-    expect(hitLine.position.x).toBe(WHITE_PITCHES.length / 2);
+    expect(hitLine.position.x).toBe(4);
     hitLine.geometry.computeBoundingBox();
+    expect(hitLine.geometry.boundingBox?.max.x).toBe(18);
     const half = hitLine.geometry.boundingBox?.max.z ?? 0;
     expect(half * 2).toBeCloseTo(HIT_LINE_DEPTH);
     expect(hitLine.position.z - half).toBeCloseTo(HIT_Z);

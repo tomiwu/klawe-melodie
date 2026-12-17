@@ -4,6 +4,7 @@ import {
   CircleGeometry,
   Color,
   DirectionalLight,
+  ExtrudeGeometry,
   Group,
   HemisphereLight,
   Mesh,
@@ -15,12 +16,22 @@ import {
   PlaneGeometry,
   Raycaster,
   Scene,
+  Shape,
   Vector2,
   type Intersection,
 } from "three";
-import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { KEY_COLOURS, colourOf, isMiddleC } from "../notes/colours";
-import { BLACK_PITCHES, WHITE_PITCHES, keyX } from "../hand/layout";
+import { keyAt, pitchMm, type Key } from "../world/keys";
+import {
+  keys as profile,
+  stageX,
+  centreX,
+  width,
+  whiteWidth,
+  blackWidth,
+  blackRise,
+  keyLength,
+} from "./keyboard";
 import type { KeyboardView, Mark } from "../ui/keyboard";
 import type { GameScene } from "../render/blocks";
 import { padEffects, type PadEffects } from "../render/pads";
@@ -34,22 +45,18 @@ import { createHand, type HandState } from "./hand";
 import { NO_LABELS, createLabels, type LabelSet } from "./labels";
 import { createTrack, type PadState, type Track } from "./track";
 
-export const KEY_LENGTH = 6;
+export const KEY_LENGTH = keyLength;
 export const KEY_HEIGHT = 0.5;
-export const KEY_GAP = 0.06;
-export const BLACK_LENGTH = 3.6;
 export const BLACK_HEIGHT = 0.6;
-export const BLACK_WIDTH = 0.6;
-export const BLACK_RISE = 0.25;
-export const KEY_TRAVEL = 0.14;
+export const BLACK_RISE = blackRise;
 export const LANE_LENGTH = 70;
 export const SHADOW_MAP_SIZE = 1024;
 
 const LANE_CENTRE_Z = KEYBOARD_BACK_Z - 0.1 - LANE_LENGTH / 2;
-const BEVEL = 0.05;
-const STRIP_WIDTH = (1 - KEY_GAP) * 0.7;
+const BEVEL = 0.02;
+const STRIP_WIDTH = whiteWidth * 0.7;
 const STRIP_DEPTH = KEY_LENGTH * 0.1;
-const STRIP_Z = KEY_LENGTH / 2 - 0.4 - STRIP_DEPTH / 2;
+const STRIP_Z = KEY_LENGTH - 0.4 - STRIP_DEPTH / 2;
 const DOT_RADIUS = 0.1;
 const LIFT = 0.01;
 const BODY_WOOD = "#3e2723";
@@ -77,8 +84,7 @@ export interface PlayScene {
 interface Shared {
   white: MeshPhysicalMaterial;
   black: MeshStandardMaterial;
-  whiteGeometry: RoundedBoxGeometry;
-  blackGeometry: RoundedBoxGeometry;
+  shapes: Map<number, ExtrudeGeometry>;
   stripGeometry: PlaneGeometry;
   dotGeometry: CircleGeometry;
   dot: MeshBasicMaterial;
@@ -100,20 +106,7 @@ function createShared(): Shared {
       roughness: 0.42,
       metalness: 0.1,
     }),
-    whiteGeometry: new RoundedBoxGeometry(
-      1 - KEY_GAP,
-      KEY_HEIGHT,
-      KEY_LENGTH,
-      3,
-      BEVEL,
-    ),
-    blackGeometry: new RoundedBoxGeometry(
-      BLACK_WIDTH,
-      BLACK_HEIGHT,
-      BLACK_LENGTH,
-      3,
-      BEVEL,
-    ),
+    shapes: new Map(),
     stripGeometry: new PlaneGeometry(STRIP_WIDTH, STRIP_DEPTH),
     dotGeometry: new CircleGeometry(DOT_RADIUS, 16),
     dot: new MeshBasicMaterial({ color: "#ffffff" }),
@@ -142,14 +135,8 @@ function sticker(shared: Shared, pitch: number): Group {
     group.add(dot);
   }
   group.rotation.x = -Math.PI / 2;
-  group.position.set(0, KEY_HEIGHT / 2 + LIFT, STRIP_Z);
+  group.position.set(0, LIFT, STRIP_Z);
   return group;
-}
-
-export function homeY(pitch: number): number {
-  return BLACK_PITCHES.includes(pitch)
-    ? BLACK_RISE - BLACK_HEIGHT / 2
-    : -KEY_HEIGHT / 2;
 }
 
 function shadowed(mesh: Mesh): Mesh {
@@ -158,22 +145,45 @@ function shadowed(mesh: Mesh): Mesh {
   return mesh;
 }
 
-function whiteKey(shared: Shared, pitch: number): Mesh {
-  const key = shadowed(new Mesh(shared.whiteGeometry, shared.white));
-  key.position.set(keyX(pitch) ?? 0, homeY(pitch), 0);
-  key.add(
-    sticker(shared, pitch),
-    shared.track.pad(pitch, { centreZ: 0, topY: KEY_HEIGHT / 2 }),
+function shape(shared: Shared, key: Key): ExtrudeGeometry {
+  const kind = key.black ? -1 : key.top.length === 4 ? 12 : key.midi % 12;
+  const cached = shared.shapes.get(kind);
+  if (cached) return cached;
+  const contour = new Shape(
+    key.top.map(
+      (p) => new Vector2((p.x - key.x) / pitchMm, p.z / pitchMm + KEY_LENGTH),
+    ),
   );
-  return key;
+  const geometry = new ExtrudeGeometry(contour, {
+    depth: (key.black ? BLACK_HEIGHT : KEY_HEIGHT) - 2 * BEVEL,
+    bevelSize: BEVEL,
+    bevelThickness: BEVEL,
+    bevelOffset: -BEVEL,
+    bevelSegments: 2,
+  });
+  geometry.rotateX(Math.PI / 2).translate(0, -BEVEL, 0);
+  shared.shapes.set(kind, geometry);
+  return geometry;
 }
 
-function blackKey(shared: Shared, pitch: number): Mesh {
-  const key = shadowed(new Mesh(shared.blackGeometry, shared.black));
-  const centreZ = -(KEY_LENGTH - BLACK_LENGTH) / 2;
-  key.position.set(keyX(pitch) ?? 0, homeY(pitch), centreZ);
-  key.add(shared.track.pad(pitch, { centreZ, topY: BLACK_HEIGHT / 2 }));
-  return key;
+function makeKey(shared: Shared, key: Key): Mesh {
+  const mesh = shadowed(
+    new Mesh(shape(shared, key), key.black ? shared.black : shared.white),
+  );
+  const centreZ = -KEY_LENGTH / 2;
+  mesh.position.set(stageX(key.midi), key.black ? BLACK_RISE : 0, centreZ);
+  if (!key.black) mesh.add(sticker(shared, key.midi));
+  const pad = shared.track.pad(key.midi, { centreZ, topY: 0 });
+  const back = Math.min(...key.top.map((p) => p.z));
+  const rear = key.top
+    .filter((p) => p.z === back)
+    .map((p) => (p.x - key.x) / pitchMm);
+  const left = Math.min(...rear);
+  const right = Math.max(...rear);
+  pad.position.x = (left + right) / 2;
+  pad.scale.x = ((right - left) * pitchMm) / key.width;
+  mesh.add(pad);
+  return mesh;
 }
 
 function plank(
@@ -193,13 +203,12 @@ function plank(
 }
 
 function buildBody(): Group {
-  const width = WHITE_PITCHES.length;
   const depth = KEY_LENGTH + 0.8;
   const body = new Group();
   const bed = plank(
     [width + 1.4, 0.8, depth],
     BODY_WOOD,
-    [width / 2, -0.9, 0],
+    [centreX, -1.35, 0],
     0.55,
   );
   const cheek = (x: number): Mesh =>
@@ -207,17 +216,21 @@ function buildBody(): Group {
   const rail = plank(
     [width + 1.4, 1.1, 0.5],
     BODY_WOOD,
-    [width / 2, -0.45, KEYBOARD_BACK_Z + 0.15],
+    [centreX, -0.45, KEYBOARD_BACK_Z + 0.15],
     0.5,
   );
-  body.add(bed, cheek(-0.5), cheek(width + 0.5), rail);
+  body.add(
+    bed,
+    cheek(centreX - width / 2 - 0.5),
+    cheek(centreX + width / 2 + 0.5),
+    rail,
+  );
   return body;
 }
 
 function buildKeys(shared: Shared): { group: Group; keys: Map<number, Mesh> } {
   const keys = new Map<number, Mesh>();
-  for (const pitch of WHITE_PITCHES) keys.set(pitch, whiteKey(shared, pitch));
-  for (const pitch of BLACK_PITCHES) keys.set(pitch, blackKey(shared, pitch));
+  for (const key of profile) keys.set(key.midi, makeKey(shared, key));
   const group = new Group();
   group.add(...keys.values());
   return { group, keys };
@@ -234,12 +247,12 @@ function laneKinds(): { white: LaneKind; black: LaneKind } {
     new MeshStandardMaterial({ color, roughness: 0.85 });
   return {
     white: {
-      geometry: new PlaneGeometry(1 - KEY_GAP, LANE_LENGTH),
+      geometry: new PlaneGeometry(whiteWidth, LANE_LENGTH),
       material: material(LANE_WHITE),
       lift: LIFT,
     },
     black: {
-      geometry: new PlaneGeometry(BLACK_WIDTH, LANE_LENGTH),
+      geometry: new PlaneGeometry(blackWidth, LANE_LENGTH),
       material: material(LANE_BLACK),
       lift: LIFT * 2,
     },
@@ -248,11 +261,11 @@ function laneKinds(): { white: LaneKind; black: LaneKind } {
 
 function laneBase(): Mesh {
   const base = new Mesh(
-    new PlaneGeometry(WHITE_PITCHES.length + 1.4, LANE_LENGTH),
+    new PlaneGeometry(width + 1.4, LANE_LENGTH),
     new MeshStandardMaterial({ color: LANE_BASE, roughness: 0.9 }),
   );
   base.rotation.x = -Math.PI / 2;
-  base.position.set(WHITE_PITCHES.length / 2, 0, LANE_CENTRE_Z);
+  base.position.set(centreX, 0, LANE_CENTRE_Z);
   base.receiveShadow = true;
   return base;
 }
@@ -260,7 +273,7 @@ function laneBase(): Mesh {
 function lane(pitch: number, kind: LaneKind): Mesh {
   const mesh = new Mesh(kind.geometry, kind.material);
   mesh.rotation.x = -Math.PI / 2;
-  mesh.position.set(keyX(pitch) ?? 0, kind.lift, LANE_CENTRE_Z);
+  mesh.position.set(stageX(pitch), kind.lift, LANE_CENTRE_Z);
   mesh.receiveShadow = true;
   return mesh;
 }
@@ -268,8 +281,8 @@ function lane(pitch: number, kind: LaneKind): Mesh {
 function buildLanes(): { group: Group; lanes: Map<number, Mesh> } {
   const kinds = laneKinds();
   const lanes = new Map<number, Mesh>();
-  for (const pitch of WHITE_PITCHES) lanes.set(pitch, lane(pitch, kinds.white));
-  for (const pitch of BLACK_PITCHES) lanes.set(pitch, lane(pitch, kinds.black));
+  for (const key of profile)
+    lanes.set(key.midi, lane(key.midi, key.black ? kinds.black : kinds.white));
   const group = new Group();
   group.add(laneBase(), ...lanes.values());
   return { group, lanes };
@@ -277,14 +290,14 @@ function buildLanes(): { group: Group; lanes: Map<number, Mesh> } {
 
 function buildLights(): Object3D[] {
   const sun = new DirectionalLight("#fff4e8", 1.65);
-  sun.position.set(WHITE_PITCHES.length / 2 + 4, 14, 9);
-  sun.target.position.set(WHITE_PITCHES.length / 2, 0, 0);
+  sun.position.set(centreX + 4, 14, 9);
+  sun.target.position.set(centreX, 0, 0);
   sun.castShadow = true;
   sun.shadow.mapSize.set(SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
-  sun.shadow.camera.left = -11;
-  sun.shadow.camera.right = 11;
-  sun.shadow.camera.top = 8;
-  sun.shadow.camera.bottom = -8;
+  sun.shadow.camera.left = -20;
+  sun.shadow.camera.right = 20;
+  sun.shadow.camera.top = 14;
+  sun.shadow.camera.bottom = -14;
   sun.shadow.camera.near = 1;
   sun.shadow.camera.far = 40;
   sun.shadow.bias = -0.0005;
@@ -317,7 +330,7 @@ export function keyOfHits(
 }
 
 function markKey(key: Mesh | undefined, pitch: number, on: boolean): void {
-  if (key) key.position.y = homeY(pitch) - (on ? KEY_TRAVEL : 0);
+  if (key) key.rotation.x = keyAt(pitch, on ? 1 : 0).angle;
 }
 
 export interface PlayOptions {
@@ -369,7 +382,7 @@ export function createPlayScene(options: PlayOptions = {}): PlayScene {
     else if (key)
       key.material = on
         ? target
-        : BLACK_PITCHES.includes(pitch)
+        : keyAt(pitch).black
           ? shared.black
           : shared.white;
   };

@@ -47,7 +47,8 @@ it("matches ten distinct contacts and keeps the other hand on release", () => {
     5, 4, 3, 2, 1, 1, 2, 3, 4, 5,
   ]);
   expect(outputs.at(-1)?.held).toEqual(outputs[10]?.held.slice(5));
-  expect(outputs[10]?.held[0]?.contact).toMatchObject({ x: 1.5, y: -0.14 });
+  expect(outputs[10]?.held[0]?.contact?.x).toBe(1.5);
+  expect(outputs[10]?.held[0]?.contact?.y).toBeCloseTo(-0.338, 3);
 });
 
 function index(x: number, y = 0.84): Input {
@@ -134,7 +135,7 @@ it("uses reversed anchors and a third check then lands on a black key", () => {
   expect(result?.hands[0]?.tips[1]?.under).toBe(61);
   expect(result?.held[0]?.chosen).toEqual({ side: "R", finger: 2 });
   expect(result?.held[0]?.contact?.x).toBeCloseTo(1);
-  expect(result?.held[0]?.contact?.y).toBeCloseTo(0.11);
+  expect(result?.held[0]?.contact?.y).toBeCloseTo(0.282, 3);
   expect(run([...setup, index(0.6), note(72)]).at(-1)?.drift).toBe(true);
 });
 

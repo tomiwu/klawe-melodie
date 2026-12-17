@@ -57,7 +57,7 @@ test("a released fingertip moves with the next observation and disappears on los
     });
   rig.apply(observe(1, 3000));
   const down = rig.apply(strike(2, 90))[2];
-  expect(down?.y).toBeCloseTo(-0.14, 1);
+  expect(down?.y).toBeCloseTo(-0.28, 2);
   expect(rig.apply(strike(3, 0))[2]?.y).toBeGreaterThan(0);
   const moved = rig.apply(observe(4, 0))[2];
   expect(moved?.x).toBeCloseTo(8, 1);

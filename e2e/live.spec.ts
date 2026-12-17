@@ -133,7 +133,7 @@ test("reopens a marked disagreement at the same note without the camera", async 
         e.kind === "render" &&
         e.pads.some(
           (p) =>
-            p.side === "L" && p.finger === 3 && Math.abs(p.y + 0.14) < 0.02,
+            p.side === "L" && p.finger === 3 && Math.abs(p.y + 0.28) < 0.02,
         ),
     ),
   ).toBe(true);

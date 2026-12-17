@@ -5,7 +5,7 @@ import {
   PlaneGeometry,
   SRGBColorSpace,
 } from "three";
-import { WHITE_PITCHES } from "../hand/layout";
+import { centreX, width } from "./keyboard";
 import { colourOf, isBlackKey } from "../notes/colours";
 import { BLACK_PAD_HEIGHT_RATIO } from "../render/layout";
 import type { PadEffect, PadEffects } from "../render/pads";
@@ -85,11 +85,11 @@ export function createTrack(keyBackZ: number): Track {
   const padGeometry = planes(row, 0);
   const frameGeometry = planes(row, FRAME_WIDTH);
   const hitLine = new Mesh(
-    new BoxGeometry(WHITE_PITCHES.length, HIT_LINE_HEIGHT, HIT_LINE_DEPTH),
+    new BoxGeometry(width, HIT_LINE_HEIGHT, HIT_LINE_DEPTH),
     new MeshBasicMaterial({ color: HIT_LINE_COLOUR }),
   );
   hitLine.position.set(
-    WHITE_PITCHES.length / 2,
+    centreX,
     HIT_LINE_LIFT + HIT_LINE_HEIGHT / 2,
     HIT_Z + HIT_LINE_DEPTH / 2,
   );

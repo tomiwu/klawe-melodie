@@ -14,19 +14,24 @@ import { initialPose } from "../hand/motion";
 import type { GameScene } from "../render/blocks";
 import { describe, expect, it } from "vitest";
 import { KEY_COLOURS, colourOf } from "../notes/colours";
-import { BLACK_PITCHES, WHITE_PITCHES, keyX } from "../hand/layout";
+import { keyX } from "../hand/layout";
+import { board, keyAt, pitchMm, toStage } from "../world/keys";
+import { stageX } from "./keyboard";
 import { HIT_Z, UNITS_PER_SECOND } from "./timing";
 import { padColour } from "./track";
 import {
   BLACK_RISE,
-  BLACK_HEIGHT,
-  KEY_HEIGHT,
-  KEY_TRAVEL,
   SHADOW_MAP_SIZE,
   createPlayScene,
-  homeY,
   keyOfHits,
 } from "./scene";
+
+const WHITE_PITCHES = board()
+  .filter((k) => !k.black)
+  .map((k) => k.midi);
+const BLACK_PITCHES = board()
+  .filter((k) => k.black)
+  .map((k) => k.midi);
 
 const screenOf = (
   scene: ReturnType<typeof createPlayScene>,
@@ -42,11 +47,11 @@ const colourOfKey = (mesh: Mesh | undefined): string =>
   ).color.getHexString();
 
 describe("keys of the play scene", () => {
-  it("has 15 white keys and 10 black keys at the layout x", () => {
+  it("has all 61 keys at the metric centres", () => {
     const { keys } = createPlayScene();
-    expect(keys.size).toBe(25);
-    for (const pitch of [...WHITE_PITCHES, ...BLACK_PITCHES]) {
-      expect(keys.get(pitch)?.position.x).toBe(keyX(pitch));
+    expect(keys.size).toBe(61);
+    for (const { midi, x } of board()) {
+      expect(keys.get(midi)?.position.x).toBeCloseTo(4 + x / pitchMm);
     }
   });
 
@@ -54,7 +59,7 @@ describe("keys of the play scene", () => {
     const { keys } = createPlayScene();
     const whites = WHITE_PITCHES.map((pitch) => keys.get(pitch));
     const blacks = BLACK_PITCHES.map((pitch) => keys.get(pitch));
-    expect(new Set(whites.map((key) => key?.geometry)).size).toBe(1);
+    expect(new Set(whites.map((key) => key?.geometry)).size).toBe(8);
     expect(new Set(whites.map((key) => key?.material)).size).toBe(1);
     expect(new Set(blacks.map((key) => key?.geometry)).size).toBe(1);
     expect(new Set(blacks.map((key) => key?.material)).size).toBe(1);
@@ -102,21 +107,25 @@ describe("keys of the play scene", () => {
 });
 
 describe("pressed keys", () => {
-  it("moves a white key down and back", () => {
-    const { keys, mark } = createPlayScene();
-    mark(60, "pressed", true);
-    expect(keys.get(60)?.position.y).toBeCloseTo(-KEY_HEIGHT / 2 - KEY_TRAVEL);
-    mark(60, "pressed", false);
-    expect(keys.get(60)?.position.y).toBe(-KEY_HEIGHT / 2);
-  });
-
-  it("moves a black key down and back", () => {
-    const { keys, mark } = createPlayScene();
-    mark(61, "pressed", true);
-    expect(keys.get(61)?.position.y).toBeCloseTo(homeY(61) - KEY_TRAVEL);
-    mark(61, "pressed", false);
-    expect(keys.get(61)?.position.y).toBe(BLACK_RISE - BLACK_HEIGHT / 2);
-  });
+  it.each([36, 60, 61, 66, 96])(
+    "rotates key %i about the rear edge and releases it",
+    (pitch) => {
+      const { keys, mark } = createPlayScene();
+      const mesh = keys.get(pitch) as Mesh;
+      const pivot = mesh.position.clone();
+      mark(pitch, "pressed", true);
+      expect(mesh.position).toEqual(pivot);
+      const key = keyAt(pitch, 1);
+      const tip = mesh.localToWorld(
+        new Vector3(-key.width / (2 * pitchMm), 0, key.depth / pitchMm),
+      );
+      const target = key.top.map(toStage)[0];
+      expect(tip.y).toBeCloseTo(Number(target?.y));
+      expect(tip.z).toBeCloseTo(Number(target?.z));
+      mark(pitch, "pressed", false);
+      expect(mesh.rotation.x).toBe(0);
+    },
+  );
 
   it("shows a reversible target on black and white keys without depressing them", () => {
     const { keys, mark } = createPlayScene();
@@ -128,18 +137,18 @@ describe("pressed keys", () => {
       mark(pitch, "target", false);
       expect(keys.get(pitch)?.material).toBe(before);
     }
-    expect(keys.get(62)?.position.y).toBe(-KEY_HEIGHT / 2);
+    expect(keys.get(62)?.rotation.x).toBe(0);
     mark(99, "pressed", true);
-    expect(keys.size).toBe(25);
+    expect(keys.size).toBe(61);
   });
 });
 
 describe("lanes", () => {
   it("has a lane above each key, at the x of the key", () => {
     const { lanes } = createPlayScene();
-    expect(lanes.size).toBe(25);
+    expect(lanes.size).toBe(61);
     for (const pitch of [...WHITE_PITCHES, ...BLACK_PITCHES]) {
-      expect(lanes.get(pitch)?.position.x).toBe(keyX(pitch));
+      expect(lanes.get(pitch)?.position.x).toBe(stageX(pitch));
     }
   });
 
@@ -149,8 +158,7 @@ describe("lanes", () => {
     expect(lane?.position.y).toBeLessThan(0.05);
     expect(lane?.position.y).toBeGreaterThanOrEqual(0);
     expect(lane?.position.z).toBeLessThan(-3);
-    const keyTop = (keys.get(60)?.position.y ?? 0) + KEY_HEIGHT / 2;
-    expect(keyTop).toBe(0);
+    expect(keys.get(60)?.position.y).toBe(0);
   });
 
   it("shares the lane geometry and the material", () => {
@@ -182,6 +190,20 @@ describe("light", () => {
 });
 
 describe("pick", () => {
+  it("picks all key faces away from pads and stickers", () => {
+    const play = createPlayScene();
+    play.fit(16 / 9);
+    for (const { midi, black } of board()) {
+      const at = screenOf(
+        play,
+        stageX(midi),
+        black ? BLACK_RISE : 0,
+        black ? -0.5 : 1.3,
+      );
+      expect(play.pick(at.x, at.y)).toBe(midi);
+    }
+  });
+
   it("finds the white key under a point of its top", () => {
     const play = createPlayScene();
     play.fit(16 / 9);
@@ -192,7 +214,7 @@ describe("pick", () => {
   it("finds the black key before the white key under it", () => {
     const play = createPlayScene();
     play.fit(16 / 9);
-    const at = screenOf(play, keyX(61) ?? 0, BLACK_RISE, -1.5);
+    const at = screenOf(play, stageX(61), BLACK_RISE, -1.5);
     expect(play.pick(at.x, at.y)).toBe(61);
   });
 
@@ -282,7 +304,9 @@ describe("target zone, hit line and bars of the play scene", () => {
     keys.get(61)?.updateMatrixWorld(true);
     const after = new Vector3();
     pad.getWorldPosition(after);
-    expect(before.y - after.y).toBeCloseTo(KEY_TRAVEL);
+    expect(before.y - after.y).toBeCloseTo(
+      (before.z + 3) * Math.sin(keyAt(61, 1).angle),
+    );
   });
 
   it("puts the pads on the player side of the hit line, away from the bars", () => {
