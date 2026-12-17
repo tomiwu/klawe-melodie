@@ -10,14 +10,24 @@ const calibration: Calibration = {
 };
 const expected = { hand: null, finger: 3 } as const;
 
-function calibrated() {
-  const checker = createChecker(range);
+function calibrated(assigned?: Parameters<typeof createChecker>[1]) {
+  const checker = createChecker(range, assigned);
   checker.press(60, null, frameOf(0, handWith("R", 2, calibration.low.point)));
   checker.press(72, null, frameOf(0, handWith("R", 2, calibration.high.point)));
   return checker;
 }
 
 describe("createChecker", () => {
+  it("compares the lesson only with the assigned finger", () => {
+    const checker = calibrated((n) =>
+      n === 67 ? { side: "L", finger: 3 } : null,
+    );
+    expect(checker.press(67, expected, null).verdict?.kind).toBe("right");
+    expect(
+      checker.press(67, { ...expected, hand: "R" }, null).verdict?.kind,
+    ).toBe("wrong");
+    expect(checker.press(69, expected, null).verdict?.kind).toBe("skip");
+  });
   it("asks for the two keys in turn, then judges", () => {
     const checker = createChecker(range);
     expect(checker.step()).toBe("low");

@@ -1,0 +1,189 @@
+import type { Detection } from "../camera/detect";
+import { createFrameBuffer } from "../camera/frame-buffer";
+import type { Anchor, Calibration } from "../camera/mapping";
+import type { HandFrame, Side } from "../camera/types";
+import { midiToNoteEvent } from "../input/bus";
+import { keyX } from "../hand/layout";
+import { distance, measure, plane, surface } from "./plane";
+import type { Arrival } from "./replay";
+import type { Decision, Hand, Id, Output, Session, Tip } from "./session";
+
+export const proposed = {
+  gapMs: 100,
+  hideMs: 500,
+  margin: 0.06,
+  reach: 0.65,
+  checkW: 0.3,
+};
+const same = (a: Id | null, b: Id) =>
+  a?.side === b.side && a.finger === b.finger;
+const visible = (frame: HandFrame) => frame.hands.filter((h) => h.score >= 0.5);
+
+function calibration(mirrored: boolean) {
+  let low: Anchor | undefined;
+  let value: Calibration | null = null;
+  let drift = false;
+  let pending = false;
+  function check(point: Anchor["point"], keyboard: Detection | null) {
+    const x = plane(value, keyboard, mirrored)(point).x;
+    drift = Math.abs(x - 7.5) > proposed.checkW;
+    pending = false;
+    if (drift) value = null;
+  }
+  function tap(pitch: number, frame: HandFrame, keyboard: Detection | null) {
+    const hands = visible(frame);
+    const point = hands[0]?.tips[1];
+    if (hands.length !== 1 || !point) return;
+    if (pitch === 72 && pending) check(point, keyboard);
+    if (value) return;
+    if (pitch === 60) low = { pitch, point };
+    if (pitch === 84 && low && Math.abs(point.x - low.point.x) > 0.2) {
+      value = { low, high: { pitch, point } };
+      pending = true;
+      drift = false;
+    }
+  }
+  return { tap, value: () => value, drift: () => drift };
+}
+
+function candidate(tip: Tip, pitch: number, previous: Tip[]) {
+  const { side, finger, measured: p } = tip;
+  const contact = surface(pitch, p);
+  const distanceW = distance(p, contact);
+  const down = (previous.find((t) => same(t, tip))?.measured.y ?? p.y) - p.y;
+  const dx = Math.abs(p.x - (keyX(pitch) ?? 0));
+  const score =
+    1 -
+    distanceW -
+    0.3 * dx -
+    0.2 * p.y +
+    0.15 * Math.max(-1, Math.min(1, down));
+  return { side, finger, score, distanceW, contact };
+}
+
+function reject(
+  best: ReturnType<typeof candidate> | undefined,
+  margin: number | null,
+) {
+  if (!best) return "busy";
+  if (best.distanceW > proposed.reach) return "range";
+  if (margin !== null && margin < proposed.margin) return "ambiguous";
+  return "matched";
+}
+
+function scoreMargin([best, next]: ReturnType<typeof candidate>[]) {
+  return best && next ? best.score - next.score : null;
+}
+
+function assign(
+  decision: Decision,
+  tips: Tip[],
+  held: Decision[],
+  previous: Tip[],
+): Decision {
+  const free = tips.filter((t) => !held.some((d) => same(d.chosen, t)));
+  const ranked = free
+    .map((t) => candidate(t, decision.pitch, previous))
+    .sort((a, b) => b.score - a.score);
+  const [best] = ranked;
+  const margin = scoreMargin(ranked);
+  const reason = reject(best, margin);
+  const match = reason === "matched" ? best : undefined;
+  return {
+    ...decision,
+    ranked: ranked.map(({ side, finger, distanceW, score }) => ({
+      side,
+      finger,
+      distanceW,
+      score,
+    })),
+    margin,
+    reason,
+    chosen: match ? { side: match.side, finger: match.finger } : null,
+    contact: match?.contact ?? null,
+  };
+}
+
+function history() {
+  const seen = new Map<Side, { hand: Hand; t: number }>();
+  return (current: Hand[], stamp: number, t: number) => {
+    for (const hand of current) seen.set(hand.side, { hand, t: stamp });
+    return [...seen.values()].map(({ hand, t: last }): Hand => {
+      if (t - last >= proposed.hideMs)
+        return { ...hand, state: "lost", tips: [], joints: [] };
+      if (!current.includes(hand) || t - last > proposed.gapMs)
+        return { ...hand, state: "stale" };
+      return hand;
+    });
+  };
+}
+
+export function detector({
+  mirrored,
+  offsetMs,
+}: Pick<Session, "mirrored" | "offsetMs">) {
+  const buffer = createFrameBuffer(1000);
+  const held = new Map<number, Decision>();
+  const cal = calibration(mirrored);
+  const track = history();
+  let keyboard: Detection | null = null;
+  let latest: HandFrame = { atMs: 0, hands: [] };
+  let previous: HandFrame = latest;
+  function hands(frame: HandFrame) {
+    const map = plane(cal.value(), keyboard, mirrored);
+    const unique = new Map<Side, Hand>();
+    for (const h of visible(frame).toSorted((a, b) => a.score - b.score)) {
+      const hand = measure(h, map);
+      unique.set(hand.side, hand);
+    }
+    return [...unique.values()];
+  }
+  function press(pitch: number, onSeq: number, t: number) {
+    const frame = buffer.closest(t, Infinity);
+    const base: Decision = {
+      pitch,
+      onSeq,
+      frameMs: frame?.atMs ?? null,
+      ranked: [],
+      reason: "missing",
+      margin: null,
+      chosen: null,
+      contact: null,
+    };
+    if (!frame || !visible(frame).length) return base;
+    if (Math.abs(frame.atMs - t) > proposed.gapMs)
+      return { ...base, reason: "stale" };
+    cal.tap(pitch, frame, keyboard);
+    const tips = hands(frame).flatMap((h) => h.tips);
+    const before =
+      previous.atMs < frame.atMs ? hands(previous).flatMap((h) => h.tips) : [];
+    return assign(base, tips, [...held.values()], before);
+  }
+  function midi(e: Extract<Arrival, { kind: "midi" }>) {
+    const note = midiToNoteEvent(e.event.data);
+    if (!note) return [];
+    const old = held.get(note.note);
+    held.delete(note.note);
+    if (note.type === "noteOff") return old ? [old] : [];
+    const d = press(note.note, e.seq, e.event.t);
+    held.set(note.note, d);
+    return [d];
+  }
+  return (e: Arrival): Output => {
+    if (e.kind === "keyboard" && e.result.found) keyboard = e.result;
+    if (e.kind === "camera") {
+      previous = latest;
+      latest = { ...e.frame, atMs: e.frame.atMs + offsetMs };
+      buffer.push(latest);
+    }
+    const changes = e.kind === "midi" ? midi(e) : [];
+    return {
+      t: e.receivedMs,
+      hands: track(hands(latest), latest.atMs, e.receivedMs),
+      held: [...held.values()],
+      changes,
+      calibration: cal.value(),
+      drift: cal.drift(),
+    };
+  };
+}

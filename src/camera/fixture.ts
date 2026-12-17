@@ -7,13 +7,13 @@ function hand(side: Side, center: number) {
     const joint = (i - 1) % 4;
     if (!i) return { x: 0, y: 0, z: 0 };
     return {
-      x: sign * (finger - 2.4) * (0.019 + 0.002 * joint),
+      x: finger === 2 ? 0 : sign * (finger - 2) * (0.019 + 0.002 * joint),
       y: (finger === 0 ? 0.03 : 0.075) + joint * 0.023,
       z: 0.005 * joint ** 2,
     };
   });
   const image = world.map(({ x, y, z }) => ({
-    x: center + x * 1.6,
+    x: center + x / (0.025 * 15),
     y: 0.7 + y,
     z,
   }));
@@ -33,6 +33,9 @@ export function fixtureFrame(atMs: number, elapsed: number): HandFrame {
     hands:
       t >= 4000
         ? []
-        : [hand("L", 0.22), hand("R", 0.52 + 0.3 * Math.min(1, t / 3000))],
+        : [
+            hand("L", 3.5 / 15),
+            hand("R", (8 + 4.5 * Math.min(1, t / 3000)) / 15),
+          ],
   };
 }

@@ -28,20 +28,25 @@ test("drift after calibration does not stop play", async ({ page }) => {
   await expect
     .poll(() => page.evaluate(() => window.__trackedHands().length))
     .toBe(3);
-  const nearby = async (status: number) =>
+  const nearby = async (status: number, pitch = 65) =>
     page.evaluate(
-      (on) =>
+      ([on, note]: [number, number]) =>
         window.__midiReplay({
           name: "nearby",
-          events: [{ t: 0, data: [on, 65, 90] }],
+          events: [{ t: 0, data: [on, note, 90] }],
         }),
-      status,
+      [status, pitch] as [number, number],
     );
   const left = () => page.evaluate(() => window.__trackedHands()[0]?.finger);
   await nearby(144);
   await expect.poll(left).toBe(3);
   await nearby(128);
   await expect.poll(left).toBeNull();
+  const right = () => page.evaluate(() => window.__trackedHands()[1]?.finger);
+  await nearby(144, 84);
+  await expect.poll(right).toBe(5);
+  await nearby(128, 84);
+  await expect.poll(right).toBeNull();
   const play = async (pitch: number) =>
     page.evaluate(
       (note) =>
@@ -109,20 +114,6 @@ test("synthetic tracking runs without the model or remote requests", async ({
     .poll(() => page.evaluate(() => window.__trackedHands()[1]?.state))
     .toBe("tracked");
   await page.screenshot({ path: "astra-out/tracked.png" });
-  const send = (status: number) =>
-    page.evaluate(
-      (on) =>
-        window.__midiReplay({
-          name: "press",
-          events: [{ t: 0, data: [on, 84, 90] }],
-        }),
-      status,
-    );
-  const finger = () => page.evaluate(() => window.__trackedHands()[1]?.finger);
-  await send(144);
-  await expect.poll(finger).toBe(3);
-  await send(128);
-  await expect.poll(finger).toBeNull();
   expect(
     requests.filter(
       (url) =>

@@ -48,6 +48,7 @@ export interface CheckView {
 }
 
 export interface CheckDeps {
+  assigned?: Parameters<typeof createChecker>[1];
   onCalibration?: (value: ReturnType<Checker["calibration"]>) => void;
   open: () => Promise<Source>;
   clock: { now: () => number };
@@ -170,7 +171,7 @@ export function createFingerCheck(deps: CheckDeps): FingerCheck {
     start: (range) => {
       if (run !== null) return;
       const current: Run = {
-        checker: createChecker(range),
+        checker: createChecker(range, deps.assigned),
         source: null,
         cancel: () => undefined,
         stopped: false,

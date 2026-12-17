@@ -1,0 +1,144 @@
+import { expect, it } from "vitest";
+import { fixtureFrame } from "../camera/fixture";
+import type { HandFrame } from "../camera/types";
+import { detector } from "./detection";
+import { replay } from "./replay";
+import type { Input, Output, Session } from "./session";
+
+const camera = (frame: HandFrame): Input => ({
+  kind: "camera",
+  frame,
+  estimatedTime: false,
+});
+const note = (pitch: number, t = 10, velocity = 90): Input => ({
+  kind: "midi",
+  event: { t, data: [144, pitch, velocity] },
+});
+function run(inputs: Input[], offsetMs = 0) {
+  const session: Session = {
+    build: "test",
+    model: "fixture",
+    version: 1,
+    mirrored: true,
+    imageSize: [320, 240],
+    offsetMs,
+    entries: inputs.map((e, i) => ({ ...e, seq: i + 1, receivedMs: 10 + i })),
+  };
+  const detect = detector(session);
+  const outputs: Output[] = [];
+  replay(
+    session,
+    (e) => outputs.push(detect(e)),
+    () => undefined,
+  ).advance(Infinity);
+  return outputs;
+}
+
+it("matches ten distinct contacts and keeps the other hand on release", () => {
+  const chord = [62, 64, 65, 67, 69, 77, 79, 81, 83, 84];
+  const inputs = [
+    camera(fixtureFrame(0, 3000)),
+    ...chord.map((n) => note(n)),
+    ...chord.slice(0, 5).map((n) => note(n, 20, 0)),
+  ];
+  const outputs = run(inputs);
+  expect(run(inputs)).toEqual(outputs);
+  expect(outputs[10]?.held.map((d) => d.chosen?.finger)).toEqual([
+    5, 4, 3, 2, 1, 1, 2, 3, 4, 5,
+  ]);
+  expect(outputs.at(-1)?.held).toEqual(outputs[10]?.held.slice(5));
+  expect(outputs[10]?.held[0]?.contact).toMatchObject({ x: 1.5, y: -0.14 });
+});
+
+function index(x: number, y = 0.84): Input {
+  return camera({
+    atMs: 10,
+    hands: [
+      {
+        side: "R",
+        score: 1,
+        tips: [
+          { x: 0.01, y },
+          { x, y },
+        ],
+      },
+    ],
+  });
+}
+it("uses reversed anchors and a third check then lands on a black key", () => {
+  const setup = [
+    index(0.9),
+    note(60),
+    note(60, 10, 0),
+    index(0.2),
+    note(84),
+    note(84, 10, 0),
+  ];
+  const result = run([
+    ...setup,
+    index(0.55),
+    note(72),
+    note(72, 10, 0),
+    index(0.875, 0.99),
+    note(61),
+  ]).at(-1);
+  expect(result?.calibration).not.toBeNull();
+  expect(result?.hands[0]?.tips[1]?.under).toBe(61);
+  expect(result?.held[0]?.chosen).toEqual({ side: "R", finger: 2 });
+  expect(result?.held[0]?.contact?.x).toBeCloseTo(1);
+  expect(result?.held[0]?.contact?.y).toBeCloseTo(0.11);
+  expect(run([...setup, index(0.6), note(72)]).at(-1)?.drift).toBe(true);
+});
+
+it("rejects missing, stale, distant and ambiguous inputs and applies offset", () => {
+  const frame = camera(fixtureFrame(0, 3000));
+  const last = (inputs: Input[], offset = 0) =>
+    run(inputs, offset).at(-1)?.changes[0];
+  expect(last([note(65)])?.reason).toBe("missing");
+  expect(
+    last([frame, camera({ atMs: 10, hands: [] }), note(65)])?.chosen,
+  ).toBeNull();
+  expect(last([frame, note(65, 101)])?.reason).toBe("stale");
+  expect(last([frame, note(65, 101)], 10)?.chosen).toEqual({
+    side: "L",
+    finger: 3,
+  });
+  expect(last([frame, note(72)])?.reason).toBe("range");
+  expect(last([index(0.01), note(60)])?.reason).toBe("ambiguous");
+});
+
+it("removes the slope of the key lines and the tilt of the edges", () => {
+  const keyboard: Input = {
+    kind: "keyboard",
+    t: 0,
+    result: {
+      found: true,
+      top: 20,
+      bottom: 200,
+      width: 320,
+      height: 240,
+      tilt: 0,
+      offset: 0,
+      count: 2,
+      unit: 20,
+      groups: [2],
+      angle: 0,
+      mid: 110,
+      guidance: "good",
+      keys: [
+        { x: 20, lean: 0.1, note: "" },
+        { x: 280, lean: 0.1, note: "" },
+      ],
+      corners: [
+        { x: 0, y: 10 },
+        { x: 300, y: 30 },
+        { x: 300, y: 210 },
+        { x: 0, y: 190 },
+      ],
+    },
+  };
+  const result = run([keyboard, index(1 - 234 / 320, 150 / 240)]).at(-1);
+  const point = result?.hands[0]?.tips[1]?.measured;
+  expect(point?.x).toBeCloseTo(4.21875);
+  expect(point?.z).toBeCloseTo(-1.1467);
+});

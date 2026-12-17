@@ -36,9 +36,8 @@ import {
   type Id,
   type Decision,
 } from "./tracking/session";
-import { noteRow, replay } from "./tracking/replay";
-import { presses, selectFinger } from "./hands3d/press";
-import { expectedOf } from "./camera/expected";
+import { isInput, noteRow, replay } from "./tracking/replay";
+import { detector } from "./tracking/detection";
 import { follower, keyboardMap, type Pose } from "./hands3d/retarget";
 import type { Detection } from "./camera/detect";
 import { driftMonitor, moved } from "./camera/drift";
@@ -78,7 +77,6 @@ import type {
 } from "./ui/views";
 
 const TICK_MS = 50;
-const held = presses();
 let mapping = keyboardMap(null, null);
 const synthetic =
   new URLSearchParams(location.search).get("hands") === "fixture";
@@ -277,9 +275,11 @@ async function loadPlayView(
           mapping,
           now,
         );
-        const press = held.current(pose.side);
-        pose.finger = press?.finger ?? null;
-        pose.key = press?.x ?? null;
+        const press = detected?.held.findLast(
+          (d) => d.chosen?.side === pose.side,
+        );
+        pose.finger = press?.chosen?.finger ?? null;
+        pose.key = press?.contact?.x ?? null;
         rig.root.visible = pose.visible;
         rig.apply(pose);
         return pose;
@@ -685,7 +685,7 @@ const CAMERA_WIDTH = 320;
 const CAMERA_HEIGHT = 240;
 const log = recorder(
   {
-    build: "astra-hands-7",
+    build: "astra-hands-8",
     model: synthetic ? "fixture" : "hand_landmarker.task",
     mirrored: !synthetic,
     imageSize: [CAMERA_WIDTH, CAMERA_HEIGHT],
@@ -695,9 +695,20 @@ const log = recorder(
 );
 
 let observe: ((e: Entry) => void) | undefined;
+let detect = detector(log.session());
+let detected: Output | undefined;
+function resetDetection() {
+  detected = undefined;
+  detect = detector(log.session());
+}
 function publish(sample: Sample) {
   const entry = log.add(sample);
   observe?.(entry);
+  if (isInput(entry)) {
+    detected = detect(entry);
+    const output = log.add({ kind: "output", value: detected });
+    observe?.(output);
+  }
 }
 
 function diagnostics(section: HTMLElement) {
@@ -829,6 +840,7 @@ function sessionControls(container: HTMLElement) {
     reset();
     loaded = undefined;
     log.start();
+    resetDetection();
     start.disabled = true;
     stop.disabled = false;
   });
@@ -853,9 +865,23 @@ function sessionControls(container: HTMLElement) {
   function playback() {
     stop.click();
     reset();
-    clock = replay(loaded ?? log.session(), panel.show, (e) => {
-      if (e.kind === "output" || e.kind === "render") panel.show(e);
-    });
+    const session = loaded ?? log.session();
+    const run = detector(session);
+    clock = replay(
+      session,
+      (e) => {
+        panel.show(e);
+        panel.show({
+          kind: "output",
+          value: run(e),
+          seq: e.seq,
+          receivedMs: e.receivedMs,
+        });
+      },
+      (e) => {
+        if (e.kind === "render") panel.show(e);
+      },
+    );
     return clock;
   }
   const file = document.createElement("input");
@@ -1248,6 +1274,8 @@ function buildFingerCheck(container: HTMLElement): FingerCheck {
   const panel = buildCameraPanel(container);
   let session: AbortController | null = null;
   const check = createFingerCheck({
+    assigned: (pitch) =>
+      detected?.held.find((d) => d.pitch === pitch)?.chosen ?? null,
     onCalibration: (cal) => {
       panel.calibrated(cal !== null);
       mapping = keyboardMap(cal, panel.detection());
@@ -1283,7 +1311,7 @@ function buildFingerCheck(container: HTMLElement): FingerCheck {
       check.stop();
       session?.abort();
       session = null;
-      held.clear();
+      resetDetection();
       latest = null;
       mapping = keyboardMap(null, null);
     },
@@ -1412,19 +1440,6 @@ function start(
   const check = buildFingerCheck(cameraBox);
   if (new URLSearchParams(location.search).get("debug") === "1")
     sessionControls(monitorBox);
-  let cue: HandCue | null = null;
-  bus.subscribe((event) => {
-    if (!handVisible || !trackHands()) return;
-    if (event.type === "noteOff") {
-      held.release(event.note);
-      return;
-    }
-    const frame = check.closest?.(performance.now()) ?? null;
-    held.press(
-      event.note,
-      selectFinger(event.note, expectedOf(cue), frame, mapping),
-    );
-  });
   const app = createApp({
     debug: new URLSearchParams(location.search).get("debug") === "1",
     renderMonitor: panel.show,
@@ -1441,6 +1456,7 @@ function start(
       root.dataset["midiIn"] = String(count);
     },
     onRawNote: (bytes, stamp) => {
+      if (synthetic) check.closest?.(stamp);
       publish({
         kind: "midi",
         event: { t: log.time(stamp), data: [...bytes] },
@@ -1448,7 +1464,6 @@ function start(
     },
     onTarget: link.setTargets,
     onHand: (next) => {
-      cue = next;
       handStage.setCue(next);
     },
     check,

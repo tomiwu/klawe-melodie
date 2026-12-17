@@ -3,7 +3,13 @@ import {
   startCalibration,
   type CalibrationState,
 } from "./calibration";
-import { judgeNote, type Expected, type Verdict } from "./judge";
+import {
+  judgeNote,
+  sameFinger,
+  type Expected,
+  type Found,
+  type Verdict,
+} from "./judge";
 import type { HandFrame, Range } from "./types";
 import type { Calibration } from "./mapping";
 
@@ -30,7 +36,17 @@ function nextMisses(misses: number, verdict: Verdict): number {
   return verdict.kind === "skip" ? misses : 0;
 }
 
-export function createChecker(range: Range): Checker {
+function compare(expected: Expected | null, found: Found | null): Verdict {
+  if (!found || !expected) return { kind: "skip" };
+  return sameFinger(expected, found)
+    ? { kind: "right" }
+    : { kind: "wrong", expected, found };
+}
+
+export function createChecker(
+  range: Range,
+  assigned?: (pitch: number) => Found | null,
+): Checker {
   let state: CalibrationState = startCalibration();
   let misses = 0;
 
@@ -45,7 +61,9 @@ export function createChecker(range: Range): Checker {
     expected: Expected | null,
     frame: HandFrame | null,
   ): CheckResult => {
-    const verdict = judgeNote(frame, calibration, pitch, expected);
+    const verdict = assigned
+      ? compare(expected, assigned(pitch))
+      : judgeNote(frame, calibration, pitch, expected);
     misses = nextMisses(misses, verdict);
     if (misses >= MAX_MISSES) {
       misses = 0;

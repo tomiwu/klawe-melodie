@@ -1,15 +1,16 @@
 import type { Detection } from "./detect";
 import type { HandFrame } from "./types";
 import { keyX } from "../hand/layout";
-import { nearest } from "../hands3d/press";
 import type { KeyboardMap } from "../hands3d/retarget";
 
 export function driftMonitor() {
   const misses: boolean[] = [];
   return (pitch: number, frame: HandFrame | null, map: KeyboardMap) => {
     const x = keyX(pitch);
-    const tip = x === null ? undefined : nearest(frame, map, x);
-    if (tip) misses.push(tip.distance > 1.3);
+    const tips =
+      frame?.hands.filter((h) => h.score >= 0.5).flatMap((h) => h.tips) ?? [];
+    if (x !== null && tips.length)
+      misses.push(tips.every((p) => Math.abs(map.x(p) - x) > 1.3));
     if (misses.length > 5) misses.shift();
     return misses.filter(Boolean).length >= 3;
   };
