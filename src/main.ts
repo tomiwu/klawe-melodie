@@ -36,6 +36,8 @@ const synthetic =
   new URLSearchParams(location.search).get("hands") === "fixture";
 const trackHands = () =>
   synthetic || localStorage.getItem("klawe-melodie.track") === "true";
+const teacherKey = "klawe-melodie.teacher";
+let teacher = localStorage.getItem(teacherKey) !== "false";
 let latest: HandFrame | null = null;
 Object.assign(window, { __handFrame: () => latest });
 import { detectKeyboard, type Detection } from "./camera/detect";
@@ -223,7 +225,20 @@ async function loadPlayView(
     let requested = false;
     const followers = [follower("L"), follower("R")];
     let poses: Pose[] = [];
-    Object.assign(window, { __trackedHands: () => poses });
+    const { GHOST_Z } = await import("./play3d/hand");
+    Object.assign(window, {
+      __trackedHands: () => {
+        const guide = scene.hand();
+        const ghost = {
+          visible: true,
+          side: guide.hand ?? "R",
+          state: "ghost",
+          finger: guide.finger,
+          position: { x: guide.x, y: 0, z: GHOST_Z },
+        };
+        return guide.visible && !container.hidden ? [...poses, ghost] : poses;
+      },
+    });
     function updateHands(now: number) {
       if (!trackHands()) return;
       if (!requested) {
@@ -275,7 +290,7 @@ async function loadPlayView(
         updateHands(now);
         return sceneAt(now);
       },
-      cue,
+      cue: () => (teacher ? cue() : null),
       renderer,
       surface: {
         cssSize: () => ({
@@ -455,6 +470,18 @@ function makeHomeForm(form: HomeForm, on: HomeHandlers): HTMLElement[] {
     makeSlider(form.speed, on.onSpeed),
     makeSwitch("hints", form.hints, on.onHints),
     makeSwitch("hand-view", form.handView, on.onHandView),
+    ...(form.handView.checked
+      ? [
+          makeSwitch(
+            "teacher",
+            { label: pl.play3d.teacher, checked: teacher },
+            (on) => {
+              teacher = on;
+              localStorage.setItem(teacherKey, String(on));
+            },
+          ),
+        ]
+      : []),
     ...(form.cameraCheck && form.handView.checked
       ? [
           makeSwitch(

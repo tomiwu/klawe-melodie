@@ -29,7 +29,7 @@ export const BADGE_OTHER = 0.8;
 export const BADGE_OTHER_OPACITY = 0.55;
 export const HIT_LINE_CLEARANCE = 0.3;
 
-const SKIN = "#f1c7a0";
+const SKIN = "#369eff";
 const SLEEVE = "#1e5bb8";
 const PALM_Y = 1.45;
 
@@ -71,8 +71,16 @@ export function hitLineGuard(): number {
   return HIT_Z + HIT_LINE_DEPTH + HIT_LINE_CLEARANCE;
 }
 
-function skin(): MeshStandardMaterial {
-  return new MeshStandardMaterial({ color: SKIN, roughness: 0.6 });
+export const GHOST_Z = -0.82;
+function ghost(color: string): MeshStandardMaterial {
+  return new MeshStandardMaterial({
+    color,
+    emissive: 0x104578,
+    roughness: 0.4,
+    opacity: 0.46,
+    transparent: true,
+    depthWrite: false,
+  });
 }
 
 function box(
@@ -132,16 +140,18 @@ function poseBadges(
 }
 
 export function createHand(badges: BadgeSet): Hand {
-  const material = skin();
+  const material = ghost(SKIN);
   const group = new Group();
+  group.position.z = GHOST_Z;
+  group.scale.set(1, 0.64, 0.58);
   const fingers = FINGERS.map((finger) => buildFinger(finger, material));
   const sprites = FINGERS.map((finger) => buildBadge(finger, badges));
   const palm = box([4.8, 0.5, 1.3], material, [2, PALM_Y, KNUCKLE_Z + 0.55]);
-  const sleeve = box(
-    [4.2, 0.9, 3],
-    new MeshStandardMaterial({ color: SLEEVE, roughness: 0.6 }),
-    [2, 1.25, KNUCKLE_Z + 2.9],
-  );
+  const sleeve = box([4.2, 0.7, 0.65], ghost(SLEEVE), [
+    2,
+    1.25,
+    KNUCKLE_Z + 1.5,
+  ]);
   group.add(palm, sleeve, ...fingers, ...sprites);
   group.visible = false;
   let finger: number | null = null;

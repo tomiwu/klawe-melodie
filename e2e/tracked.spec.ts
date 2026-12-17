@@ -6,7 +6,10 @@ import type { Pose } from "../src/hands3d/retarget";
 declare global {
   interface Window {
     __handFrame: () => HandFrame | null;
-    __trackedHands: () => Pose[];
+    __trackedHands: () => Pick<
+      Pose,
+      "position" | "side" | "finger" | "state" | "visible"
+    >[];
   }
 }
 async function start(page: Page) {
@@ -36,7 +39,11 @@ test("synthetic tracking runs without the model or remote requests", async ({
         () => window.__trackedHands().filter((p) => p.visible).length,
       ),
     )
-    .toBe(2);
+    .toBe(3);
+  expect(await page.evaluate(() => window.__trackedHands()[2])).toMatchObject({
+    state: "ghost",
+    finger: 3,
+  });
   await expect
     .poll(() => page.evaluate(() => window.__trackedHands()[1]?.state))
     .toBe("rest");
@@ -67,4 +74,20 @@ test("synthetic tracking runs without the model or remote requests", async ({
   ).toEqual([]);
   await page.getByRole("button", { name: "Wróć" }).click();
   expect(await page.evaluate(() => window.__handFrame())).toBeNull();
+  const teacher = page.getByRole("switch", {
+    name: "Pokaż dłonie nauczyciela",
+  });
+  await expect(teacher).toBeChecked();
+  await teacher.uncheck();
+  await page.reload();
+  await expect(teacher).not.toBeChecked();
+  await page.getByRole("button", { name: "Graj" }).click();
+  await expect
+    .poll(() => page.evaluate(() => window.__handFrame()?.hands.length))
+    .toBe(2);
+  await expect(page.locator("#hand")).toHaveAttribute("data-state", "ready");
+  await expect
+    .poll(() => page.evaluate(() => window.__trackedHands().length))
+    .toBe(2);
+  expect(await page.evaluate(() => window.__playHand?.().visible)).toBe(false);
 });

@@ -85,6 +85,7 @@ export const pl = {
     },
   },
   play3d: {
+    teacher: "Pokaż dłonie nauczyciela",
     label: "Klawiatura 3D z torami",
   },
   noSongs: {
