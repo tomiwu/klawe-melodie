@@ -1,6 +1,7 @@
 import {
-  DoubleSide,
+  CylinderGeometry,
   Group,
+  Mesh,
   MeshStandardMaterial,
   Quaternion,
   SkinnedMesh,
@@ -12,10 +13,25 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type { Pose } from "./retarget";
 
 const skin = new MeshStandardMaterial({
-  color: 0xefaf89,
-  roughness: 0.52,
-  side: DoubleSide,
+  color: 0xd6997c,
+  roughness: 0.68,
 });
+const fabric = new MeshStandardMaterial({ color: 0x263851, roughness: 0.94 });
+const sleeveGeometry = new CylinderGeometry(0.96, 0.73, 3, 32);
+const cuffGeometry = new CylinderGeometry(0.79, 0.76, 0.22, 32);
+const knit = new MeshStandardMaterial({ color: 0x394f6d, roughness: 1 });
+function sleeve() {
+  const mesh = new Mesh(sleeveGeometry, fabric);
+  const cuff = new Mesh(cuffGeometry, knit);
+  cuff.position.y = -1.4;
+  mesh.add(cuff);
+  mesh.rotation.x = Math.PI / 2;
+  mesh.scale.z = 0.78;
+  mesh.position.set(0, -0.04, 1.24);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  return mesh;
+}
 function fingerDirection(
   target: Vector3,
   pose: Pose,
@@ -86,12 +102,13 @@ function orient(joints: Bone[], pivot: Group, model: Object3D) {
 export function bind(model: Object3D) {
   const root = new Group();
   const pivot = new Group();
-  root.add(pivot);
+  root.add(pivot, sleeve());
   pivot.add(model);
   const mesh = model.getObjectByProperty("isSkinnedMesh", true);
   if (!(mesh instanceof SkinnedMesh)) throw new Error("No hand skin");
   mesh.material = skin;
   mesh.castShadow = true;
+  mesh.receiveShadow = true;
   mesh.frustumCulled = false;
   const { bones, left } = orient(mesh.skeleton.bones, pivot, model);
   let shift = 0;

@@ -244,6 +244,7 @@ async function loadPlayView(
     });
     function updateHands(now: number) {
       if (!trackHands()) return;
+      scene.scene.environmentIntensity = 0.32;
       if (!requested) {
         requested = true;
         void import("./hands3d/rig")
@@ -337,6 +338,7 @@ async function loadPlayView(
       stop: () => {
         view.stop();
         poses = [];
+        scene.scene.environmentIntensity = 0.5;
         for (const rig of rigs) rig.root.visible = false;
         pointer.releaseAll();
       },
