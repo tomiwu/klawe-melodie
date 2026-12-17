@@ -68,6 +68,7 @@ export const pl = {
   },
   tracking: {
     world: "Widok świata 3D",
+    opacity: "Krycie dłoni",
     threshold: "Próg pewności palca",
     latency: "Opóźnienie",
     delays: ["0 klatek", "1 klatka", "2 klatki"],

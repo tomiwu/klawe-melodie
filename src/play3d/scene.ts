@@ -42,6 +42,7 @@ import { createBarPool, type BarInfo } from "./bars";
 import { FOV, KEYBOARD_BACK_Z, fitCamera } from "./camera";
 import { barFrameOf } from "./frame";
 import { createHand, type HandState } from "./hand";
+import { handOpacity } from "./opacity";
 import { NO_LABELS, createLabels, type LabelSet } from "./labels";
 import { createTrack, type PadState, type Track } from "./track";
 
@@ -67,6 +68,7 @@ const LANE_BLACK = "#101018";
 const BACKGROUND = "#0b0b10";
 
 export interface PlayScene {
+  opacity: ReturnType<typeof handOpacity>;
   scene: Scene;
   camera: PerspectiveCamera;
   keys: ReadonlyMap<number, Mesh>;
@@ -353,6 +355,8 @@ export function createPlayScene(options: PlayOptions = {}): PlayScene {
       : createBadges(options.makeCanvas);
   const pool = createBarPool(labels, badges);
   const hand = createHand(badges);
+  const opacity = handOpacity();
+  opacity.add(hand.group);
   scene.add(
     keyboard.group,
     buildBody(),
@@ -407,6 +411,7 @@ export function createPlayScene(options: PlayOptions = {}): PlayScene {
   };
 
   return {
+    opacity,
     scene,
     camera,
     keys: keyboard.keys,

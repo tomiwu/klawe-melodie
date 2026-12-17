@@ -113,6 +113,9 @@ const trackHands = () =>
   (cameraFound && localStorage.getItem(trackKey) !== "false");
 const teacherKey = "klawe-melodie.teacher";
 let teacher = localStorage.getItem(teacherKey) !== "false";
+const opacityKey = "klawe-melodie.handOpacity";
+const savedOpacity = Number(localStorage.getItem(opacityKey));
+let opacity = savedOpacity >= 25 && savedOpacity <= 100 ? savedOpacity : 75;
 let latest: HandFrame | null = null;
 Object.assign(window, { __handFrame: () => latest });
 
@@ -265,6 +268,14 @@ async function loadPlayView(
     let poses: Pose[] = [];
     const { GHOST_Z } = await import("./play3d/hand");
     Object.assign(window, {
+      __skinOpacity: () =>
+        rigs.map(({ root }) => {
+          const skin = root.getObjectByProperty("isSkinnedMesh", true);
+          return skin instanceof three.Mesh &&
+            skin.material instanceof three.Material
+            ? skin.material.opacity
+            : null;
+        }),
       __trackedHands: () => {
         const guide = scene.hand();
         const ghost = {
@@ -278,6 +289,7 @@ async function loadPlayView(
       },
     });
     function updateHands(now: number) {
+      scene.opacity.set(opacity);
       if (!trackHands()) {
         poses = [];
         for (const rig of rigs) rig.apply(undefined);
@@ -292,6 +304,7 @@ async function loadPlayView(
             rigs = pair;
             for (const rig of rigs) {
               rig.root.visible = false;
+              scene.opacity.add(rig.root);
               scene.scene.add(rig.root);
             }
           })
@@ -1269,6 +1282,29 @@ function replayVideo(section: HTMLElement) {
   return { video, clear, load, sync };
 }
 
+function opacitySlider(box: HTMLElement) {
+  const input = document.createElement("input");
+  input.type = "range";
+  input.min = "25";
+  input.max = "100";
+  input.value = String(opacity);
+  input.setAttribute("aria-label", pl.tracking.opacity);
+  const label = document.createElement("span");
+  label.textContent = `${input.value}%`;
+  input.oninput = () => {
+    opacity = input.valueAsNumber;
+    label.textContent = `${input.value}%`;
+    localStorage.setItem(opacityKey, input.value);
+  };
+  box.append(
+    document.createElement("br"),
+    pl.tracking.opacity,
+    " ",
+    label,
+    input,
+  );
+}
+
 function tuning(section: HTMLElement, change: (value: Controls) => void) {
   const ui = pl.tracking;
   const box = document.createElement("fieldset");
@@ -1294,6 +1330,7 @@ function tuning(section: HTMLElement, change: (value: Controls) => void) {
     ": ",
     latency,
   );
+  opacitySlider(box);
   section.append(box);
   const update = () => {
     change({
