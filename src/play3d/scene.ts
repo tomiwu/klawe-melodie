@@ -276,7 +276,7 @@ function buildLanes(): { group: Group; lanes: Map<number, Mesh> } {
 }
 
 function buildLights(): Object3D[] {
-  const sun = new DirectionalLight("#ffffff", 2.4);
+  const sun = new DirectionalLight("#fff4e8", 1.65);
   sun.position.set(WHITE_PITCHES.length / 2 + 4, 14, 9);
   sun.target.position.set(WHITE_PITCHES.length / 2, 0, 0);
   sun.castShadow = true;
@@ -289,8 +289,8 @@ function buildLights(): Object3D[] {
   sun.shadow.camera.far = 40;
   sun.shadow.bias = -0.0005;
   return [
-    new HemisphereLight("#ffffff", "#3a3a4a", 0.7),
-    new AmbientLight("#ffffff", 0.3),
+    new HemisphereLight("#e4eeff", "#3a3a4a", 0.5),
+    new AmbientLight("#ffffff", 0.17),
     sun,
     sun.target,
   ];

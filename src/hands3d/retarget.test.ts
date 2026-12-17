@@ -54,6 +54,8 @@ test("both local skins deform from the fixture", async () => {
     const { scene } = await new GLTFLoader().parseAsync(data.buffer, "");
     const rig = bind(scene);
     const tip = scene.getObjectByName("index-finger-tip");
+    const palm = scene.getObjectByName("middle-finger-metacarpal");
+    const base = palm?.position.clone();
     const before = tip?.position.clone();
     rig.apply(
       follower(name === "left" ? "L" : "R")(
@@ -63,5 +65,7 @@ test("both local skins deform from the fixture", async () => {
       ),
     );
     expect(tip?.position).not.toEqual(before);
+    expect(palm?.position).toEqual(base);
+    expect(scene.getObjectByName("wrist")?.position.y).toBeGreaterThan(0.05);
   }
 });

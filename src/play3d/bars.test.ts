@@ -1,4 +1,4 @@
-import { Mesh, MeshBasicMaterial } from "three";
+import { Mesh, MeshPhysicalMaterial } from "three";
 import { describe, expect, it } from "vitest";
 import { colourOf } from "../notes/colours";
 import type { FallingNote } from "../render/layout";
@@ -132,9 +132,10 @@ describe("bar look", () => {
     const pool = createBarPool(NO_LABELS);
     pool.update(frame([note(60, 1), note(72, 1), note(62, 1)], 1));
     const materials = slotsOf(pool).map(
-      (slot) => (slot.children[0] as Mesh).material as MeshBasicMaterial,
+      (slot) => (slot.children[0] as Mesh).material as MeshPhysicalMaterial,
     );
-    expect(materials[0]).toBeInstanceOf(MeshBasicMaterial);
+    expect(materials[0]).toBeInstanceOf(MeshPhysicalMaterial);
+    expect(materials[0]?.clearcoat).toBeGreaterThan(0.5);
     expect(materials[0]).toBe(materials[1]);
     expect(materials[0]).not.toBe(materials[2]);
     expect(materials[0]?.color.getHexString()).toBe(
@@ -146,7 +147,8 @@ describe("bar look", () => {
     const pool = createBarPool(NO_LABELS);
     pool.update(frame([note(61, 1)], 1));
     const [slot] = slotsOf(pool);
-    const material = (slot?.children[0] as Mesh).material as MeshBasicMaterial;
+    const material = (slot?.children[0] as Mesh)
+      .material as MeshPhysicalMaterial;
     expect(material.color.getHexString()).toBe(
       colourOf(61).slice(1).toLowerCase(),
     );

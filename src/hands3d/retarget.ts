@@ -99,7 +99,7 @@ export function follower(side: Side) {
     });
     return {
       side,
-      position: { x, y: 1.12, z: 5.35 + depth * 0.45 },
+      position: { x, y: 1.25, z: 4.94 + depth * 0.35 },
       yaw,
       roll,
       bones,

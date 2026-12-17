@@ -3,6 +3,7 @@ import {
   Group,
   Mesh,
   MeshBasicMaterial,
+  MeshPhysicalMaterial,
   PlaneGeometry,
 } from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
@@ -78,12 +79,21 @@ export function dotOffset(length: number): number {
   return Math.min(DOT_MARGIN, length / 2);
 }
 
-function materialsByColour(): Map<string, MeshBasicMaterial> {
-  const map = new Map<string, MeshBasicMaterial>();
+function materialsByColour(): Map<string, MeshPhysicalMaterial> {
+  const map = new Map<string, MeshPhysicalMaterial>();
   for (const pitch of [...WHITE_PITCHES, ...BLACK_PITCHES]) {
     const colour = colourOf(pitch);
     if (!map.has(colour)) {
-      map.set(colour, new MeshBasicMaterial({ color: colour }));
+      map.set(
+        colour,
+        new MeshPhysicalMaterial({
+          color: colour,
+          roughness: 0.3,
+          clearcoat: 0.85,
+          clearcoatRoughness: 0.18,
+          metalness: 0.12,
+        }),
+      );
     }
   }
   return map;
@@ -97,7 +107,7 @@ interface Parts {
   white: MeshBasicMaterial;
 }
 
-function createSlot(parts: Parts, fallback: MeshBasicMaterial): Slot {
+function createSlot(parts: Parts, fallback: MeshPhysicalMaterial): Slot {
   const body = new Mesh(parts.body, fallback);
   body.castShadow = true;
   body.position.y = BAR_HEIGHT / 2;
@@ -158,7 +168,7 @@ export function createBarPool(
 ): BarPool {
   const materials = materialsByColour();
   const badgeLooks = badgeMaterials(badges);
-  const fallback = materials.get(colourOf(60)) ?? new MeshBasicMaterial();
+  const fallback = materials.get(colourOf(60)) ?? new MeshPhysicalMaterial();
   const parts: Parts = {
     body: new RoundedBoxGeometry(1, 1, 1, 3, BEVEL),
     label: new PlaneGeometry(1, 1),

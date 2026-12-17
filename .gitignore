@@ -15,3 +15,5 @@ blob-report/
 .sandcastle/node_modules/
 .DS_Store
 public/camera/wasm/
+/fixtures/camera/
+/astra-out/

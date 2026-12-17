@@ -24,6 +24,24 @@ async function start(page: Page, still = false) {
 test("drift after calibration does not stop play", async ({ page }) => {
   await start(page, true);
   await expect(page.locator("#camera")).toContainText("najniższy");
+  await expect(page.locator("#hand")).toHaveAttribute("data-state", "ready");
+  await expect
+    .poll(() => page.evaluate(() => window.__trackedHands().length))
+    .toBe(3);
+  const nearby = async (status: number) =>
+    page.evaluate(
+      (on) =>
+        window.__midiReplay({
+          name: "nearby",
+          events: [{ t: 0, data: [on, 65, 90] }],
+        }),
+      status,
+    );
+  const left = () => page.evaluate(() => window.__trackedHands()[0]?.finger);
+  await nearby(144);
+  await expect.poll(left).toBe(3);
+  await nearby(128);
+  await expect.poll(left).toBeNull();
   const play = async (pitch: number) =>
     page.evaluate(
       (note) =>

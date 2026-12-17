@@ -16,8 +16,8 @@ const skin = new MeshStandardMaterial({
   roughness: 0.52,
   side: DoubleSide,
 });
-function chain(bones: Bone[], finger: number) {
-  const start = finger * 5 + (finger ? 1 : 0) + 1;
+function chain(bones: Bone[], finger: number, sign: number) {
+  const start = finger * 5 + 1;
   const joints = bones.slice(start, start + 4);
   const links = joints.slice(1).map((end, i) => {
     const bone = joints[i] as Bone;
@@ -30,7 +30,7 @@ function chain(bones: Bone[], finger: number) {
   });
   const delta = new Quaternion();
   const bend = new Quaternion(),
-    axisX = new Vector3(0, 0, 1);
+    axisX = new Vector3(0, 0, sign);
   let curl = 0;
   const target = new Vector3(),
     turn = new Quaternion(),
@@ -40,7 +40,7 @@ function chain(bones: Bone[], finger: number) {
     links.forEach(({ bone, end, axis, rotation }, i) => {
       const v = pose.bones.at(finger * 3 + i);
       if (!v) return;
-      target.set(v.y, v.z, v.x).normalize();
+      target.set(sign * v.y, v.z, sign * v.x).normalize();
       turn.setFromUnitVectors(temp.copy(axis).normalize(), target);
       delta.identity().slerp(turn, pose.weight * (finger === 0 ? 0.27 : 0.58));
       delta.premultiply(
@@ -54,6 +54,16 @@ function chain(bones: Bone[], finger: number) {
   };
 }
 
+function orient(joints: Bone[], pivot: Group, model: Object3D) {
+  const left = joints[0]?.name !== "wrist";
+  const bones = left ? joints.toReversed() : joints;
+  const origin = bones[0]?.getWorldPosition(new Vector3()) ?? new Vector3();
+  model.position.sub(origin);
+  pivot.quaternion.set(0.5, 0.5, 0.5, 0.5);
+  if (left) pivot.rotateY(Math.PI);
+  pivot.scale.setScalar(23);
+  return { bones, left };
+}
 export function bind(model: Object3D) {
   const root = new Group();
   const pivot = new Group();
@@ -64,15 +74,13 @@ export function bind(model: Object3D) {
   mesh.material = skin;
   mesh.castShadow = true;
   mesh.frustumCulled = false;
-  const bones: Bone[] = mesh.skeleton.bones;
-  const origin = bones[0]?.getWorldPosition(new Vector3()) ?? new Vector3();
-  model.position.sub(origin);
-  pivot.quaternion.set(0.5, 0.5, 0.5, 0.5);
-  pivot.scale.setScalar(25);
+  const { bones, left } = orient(mesh.skeleton.bones, pivot, model);
   let shift = 0,
     lift = 0;
   const tip = new Vector3();
-  const fingers = Array.from({ length: 5 }, (_, i) => chain(bones, i));
+  const fingers = Array.from({ length: 5 }, (_, i) =>
+    chain(bones, i, left ? -1 : 1),
+  );
   return {
     root,
     apply: (pose: Pose) => {

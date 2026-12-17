@@ -28,18 +28,7 @@ import type { HandFrame } from "./camera/types";
 import { fixtureFrame } from "./camera/fixture";
 import { presses, selectFinger } from "./hands3d/press";
 import { expectedOf } from "./camera/expected";
-const held = presses();
 import { follower, keyboardMap, type Pose } from "./hands3d/retarget";
-let mapping = keyboardMap(null, null);
-
-const synthetic =
-  new URLSearchParams(location.search).get("hands") === "fixture";
-const trackHands = () =>
-  synthetic || localStorage.getItem("klawe-melodie.track") === "true";
-const teacherKey = "klawe-melodie.teacher";
-let teacher = localStorage.getItem(teacherKey) !== "false";
-let latest: HandFrame | null = null;
-Object.assign(window, { __handFrame: () => latest });
 import type { Detection } from "./camera/detect";
 import { driftMonitor, moved } from "./camera/drift";
 import {
@@ -77,6 +66,16 @@ import type {
 } from "./ui/views";
 
 const TICK_MS = 50;
+const held = presses();
+let mapping = keyboardMap(null, null);
+const synthetic =
+  new URLSearchParams(location.search).get("hands") === "fixture";
+const trackHands = () =>
+  synthetic || localStorage.getItem("klawe-melodie.track") === "true";
+const teacherKey = "klawe-melodie.teacher";
+let teacher = localStorage.getItem(teacherKey) !== "false";
+let latest: HandFrame | null = null;
+Object.assign(window, { __handFrame: () => latest });
 
 function makeSquare(midi: number): HTMLElement {
   const square = document.createElement("div");
@@ -684,7 +683,10 @@ function stopStream(stream: MediaStream): void {
   for (const track of stream.getTracks()) track.stop();
 }
 
-async function openSource(video: HTMLVideoElement): Promise<Source> {
+async function openSource(
+  video: HTMLVideoElement,
+  signal: AbortSignal,
+): Promise<Source> {
   if (synthetic) {
     const start = performance.now();
     const still = new URLSearchParams(location.search).has("still");
@@ -694,9 +696,16 @@ async function openSource(video: HTMLVideoElement): Promise<Source> {
     };
   }
   const stream = await openStream();
+  const release = () => {
+    stopStream(stream);
+    if (video.srcObject === stream) video.srcObject = null;
+  };
   try {
+    signal.throwIfAborted();
+    signal.addEventListener("abort", release, { once: true });
     video.srcObject = stream;
     await video.play();
+    signal.throwIfAborted();
     const landmarker = await createLandmarker();
     return {
       detect: (nowMs) => {
@@ -713,12 +722,11 @@ async function openSource(video: HTMLVideoElement): Promise<Source> {
       },
       close: () => {
         landmarker.close();
-        stopStream(stream);
-        video.srcObject = null;
+        release();
       },
     };
   } catch {
-    stopStream(stream);
+    release();
     throw new CameraFailure("model");
   }
 }
@@ -938,13 +946,15 @@ function buildCameraPanel(container: HTMLElement): CameraPanel {
 
 function buildFingerCheck(container: HTMLElement): FingerCheck {
   const panel = buildCameraPanel(container);
+  let session: AbortController | null = null;
   const check = createFingerCheck({
     onCalibration: (cal) => {
       panel.calibrated(cal !== null);
       mapping = keyboardMap(cal, panel.detection());
     },
     open: async () => {
-      const source = await openSource(panel.video);
+      session = new AbortController();
+      const source = await openSource(panel.video, session.signal);
       return {
         ...source,
         detect: (now) => {
@@ -966,6 +976,8 @@ function buildFingerCheck(container: HTMLElement): FingerCheck {
     ...check,
     stop: () => {
       check.stop();
+      session?.abort();
+      session = null;
       held.clear();
       latest = null;
       mapping = keyboardMap(null, null);
