@@ -12,14 +12,54 @@ declare global {
     >[];
   }
 }
-async function start(page: Page) {
+async function start(page: Page, still = false) {
   await installFakeMidi(page);
-  await page.goto("./?hands=fixture");
+  await page.goto(still ? "./?hands=fixture&still" : "./?hands=fixture");
   await page.getByRole("switch", { name: "Pokaż ułożenie rąk" }).check();
   await page.getByRole("button", { name: "Cicha noc", exact: true }).click();
   await page.getByRole("button", { name: "Graj" }).click();
   await page.getByRole("button", { name: "Pomiń", exact: true }).click();
 }
+
+test("drift after calibration does not stop play", async ({ page }) => {
+  await start(page, true);
+  await expect(page.locator("#camera")).toContainText("najniższy");
+  const play = async (pitch: number) =>
+    page.evaluate(
+      (note) =>
+        window.__midiReplay({
+          name: "drift",
+          events: [
+            { t: 0, data: [144, note, 90] },
+            { t: 5, data: [128, note, 0] },
+          ],
+        }),
+      pitch,
+    );
+  const prompt = page.locator('[data-id="camera-message"]');
+  for (const [pitch, text] of [
+    [64, "najwyższy"],
+    [77, ""],
+  ] as const) {
+    await expect
+      .poll(async () => {
+        await play(pitch);
+        return prompt.textContent();
+      })
+      .toEqual(text ? expect.stringContaining(text) : "");
+  }
+  await expect
+    .poll(async () => {
+      await play(71);
+      return prompt.textContent();
+    })
+    .toContain("Sprawdź ustawienie kamery");
+  await expect(page.locator("#camera")).toContainText(
+    "Sprawdź ustawienie kamery",
+  );
+  await expect(page.locator("#camera video")).toBeHidden();
+  await expect(page.locator("#hand")).toBeVisible();
+});
 
 test("synthetic tracking runs without the model or remote requests", async ({
   page,

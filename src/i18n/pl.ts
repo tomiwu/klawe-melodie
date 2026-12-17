@@ -53,6 +53,8 @@ export const pl = {
     fingerLabel: (finger: number) => `Palec ${String(finger)}`,
   },
   camera: {
+    adjust:
+      "Sprawdź ustawienie kamery. Ustaw klawiaturę tak jak podczas kalibracji.",
     track: "Śledź dłonie w 3D",
     setup: "Ustaw kamerę",
     skip: "Pomiń",

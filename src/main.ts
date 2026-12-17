@@ -40,7 +40,8 @@ const teacherKey = "klawe-melodie.teacher";
 let teacher = localStorage.getItem(teacherKey) !== "false";
 let latest: HandFrame | null = null;
 Object.assign(window, { __handFrame: () => latest });
-import { detectKeyboard, type Detection } from "./camera/detect";
+import type { Detection } from "./camera/detect";
+import { driftMonitor, moved } from "./camera/drift";
 import {
   createFingerCheck,
   CameraFailure,
@@ -686,8 +687,9 @@ function stopStream(stream: MediaStream): void {
 async function openSource(video: HTMLVideoElement): Promise<Source> {
   if (synthetic) {
     const start = performance.now();
+    const still = new URLSearchParams(location.search).has("still");
     return {
-      detect: (now) => fixtureFrame(now, now - start),
+      detect: (now) => fixtureFrame(now, still ? 3000 : now - start),
       close: () => undefined,
     };
   }
@@ -722,6 +724,7 @@ async function openSource(video: HTMLVideoElement): Promise<Source> {
 }
 
 interface CameraPanel {
+  note: (pitch: number, frame: HandFrame | null) => void;
   calibrated: (ready: boolean) => void;
   settingUp: () => boolean;
   detection: () => Detection | null;
@@ -782,6 +785,13 @@ function buildCameraPanel(container: HTMLElement): CameraPanel {
   sample.height = CAMERA_HEIGHT;
   const reader = sample.getContext("2d", { willReadFrequently: true });
   let last: Detection | null = null;
+  let baseline: Detection | null = null;
+  let worker: Worker | null = null;
+  let busy = false;
+  let drift = driftMonitor(),
+    far = false;
+  let runs = 0,
+    ms = 0;
   let setup = false,
     active = false,
     accepted = false;
@@ -790,6 +800,9 @@ function buildCameraPanel(container: HTMLElement): CameraPanel {
   Object.assign(window, {
     __keyboardDetection: () => ({
       result: last,
+      ms,
+      runs,
+      residual: mapping.error,
       guidance: message.textContent,
     }),
   });
@@ -801,6 +814,8 @@ function buildCameraPanel(container: HTMLElement): CameraPanel {
   }
   function finish(use: boolean) {
     accepted = use;
+    baseline = last?.found ? last : null;
+    due = performance.now() + 3000;
     controls(false);
     message.textContent = prompt;
     context?.clearRect(0, 0, CAMERA_WIDTH, CAMERA_HEIGHT);
@@ -811,27 +826,67 @@ function buildCameraPanel(container: HTMLElement): CameraPanel {
   next.onclick = () => {
     finish(true);
   };
-  function scan() {
-    if (!reader || video.readyState < 2 || performance.now() < due) return;
-    due = performance.now() + 450;
-    reader.drawImage(video, 0, 0, CAMERA_WIDTH, CAMERA_HEIGHT);
-    last = detectKeyboard(
-      reader.getImageData(0, 0, CAMERA_WIDTH, CAMERA_HEIGHT),
+  function startWorker() {
+    const detector = new Worker(
+      new URL("./camera/detection-worker.ts", import.meta.url),
+      { type: "module" },
     );
-    next.hidden = last.guidance !== "good";
+    detector.onmessage = ({
+      data,
+    }: MessageEvent<{ result: Detection; ms: number }>) => {
+      busy = false;
+      runs++;
+      ms = data.ms;
+      last = data.result;
+      next.hidden = !setup || last.guidance !== "good";
+    };
+    detector.onerror = () => {
+      busy = false;
+      last = null;
+    };
+    return detector;
+  }
+  function warning() {
+    if (!ready) return prompt;
+    if (far) return pl.camera.adjust;
+    if (!last) return "";
+    if (last.guidance !== "good") return pl.camera.guidance[last.guidance];
+    return baseline && moved(baseline, last) ? pl.camera.adjust : "";
+  }
+  function scan() {
+    if (!reader || video.readyState < 2 || performance.now() < due || busy)
+      return;
+    if (!setup && latest?.hands.length === 2 && performance.now() - due < 700)
+      return;
+    due = performance.now() + (setup ? 450 : 3000);
+    reader.drawImage(video, 0, 0, CAMERA_WIDTH, CAMERA_HEIGHT);
+    worker ??= startWorker();
+    busy = true;
+    worker.postMessage(reader.getImageData(0, 0, CAMERA_WIDTH, CAMERA_HEIGHT));
   }
   return {
+    note: (pitch, frame) => {
+      if (ready) far = drift(pitch, frame, mapping);
+    },
     calibrated: (on) => {
       if (ready === on) return;
+      far = false;
+      drift = driftMonitor();
       ready = on;
       showPreview(preference ?? !ready);
     },
     settingUp: () => setup,
-    detection: () => (accepted ? last : null),
+    detection: () => (accepted ? baseline : null),
     video,
     render: (view) => {
       if (active !== view.visible) {
         active = view.visible;
+        worker?.terminate();
+        worker = null;
+        busy = far = false;
+        runs = ms = 0;
+        baseline = null;
+        drift = driftMonitor();
         ready = false;
         preference = null;
         toggle.hidden = false;
@@ -848,10 +903,10 @@ function buildCameraPanel(container: HTMLElement): CameraPanel {
         toggle.hidden = true;
       }
       container.hidden = !view.visible;
-      if (setup) scan();
+      if (active) scan();
       message.textContent = setup
         ? pl.camera.guidance[last?.guidance ?? "missing"]
-        : prompt;
+        : warning();
       feedback.textContent = view.feedback?.text ?? "";
       if (view.feedback) feedback.dataset["kind"] = view.feedback.kind;
       else delete feedback.dataset["kind"];
@@ -916,7 +971,9 @@ function buildFingerCheck(container: HTMLElement): FingerCheck {
       mapping = keyboardMap(null, null);
     },
     press: (...args) => {
-      if (!panel.settingUp()) check.press(...args);
+      if (panel.settingUp()) return;
+      panel.note(args[0], check.closest?.(args[2]) ?? null);
+      check.press(...args);
     },
   };
 }

@@ -1,6 +1,11 @@
 import { expect, test, type Page, type Request } from "@playwright/test";
 import { installFakeMidi } from "./replay";
 import { readFileSync } from "node:fs";
+declare global {
+  interface Window {
+    __keyboardDetection: () => { runs: number; ms: number; guidance: string };
+  }
+}
 
 const LABEL = "Sprawdzaj palce kamerą";
 const FAKE_CAMERA = [
@@ -72,6 +77,12 @@ test.describe("with a fake camera", () => {
     await page.getByRole("button", { name: "Pokaż podgląd" }).click();
     await expect(preview).toBeVisible();
     await expect(page.locator("#camera")).not.toHaveClass("setup");
+    const runs = () => page.evaluate(() => window.__keyboardDetection().runs);
+    await expect.poll(runs).toBeGreaterThan(await runs());
+    console.log(
+      "Detector worker ms",
+      await page.evaluate(() => window.__keyboardDetection().ms),
+    );
   });
   test("the option is off by default and loads nothing until it is on", async ({
     page,
