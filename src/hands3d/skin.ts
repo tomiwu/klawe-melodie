@@ -1,6 +1,8 @@
 import {
   BufferAttribute,
   Color,
+  DataTexture,
+  RepeatWrapping,
   Matrix4,
   Mesh,
   MeshPhysicalMaterial,
@@ -11,8 +13,41 @@ import {
 } from "three";
 import { vertex } from "./contact";
 
+function grain(size: number) {
+  const data = new Uint8Array(size * size * 4);
+  const hash = (x: number, y: number) => {
+    const h = Math.sin(
+      ((x + size) % size) * 127.1 + ((y + size) % size) * 311.7,
+    );
+    return (h * 43758.5453) % 1;
+  };
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++) {
+      const fine = Math.abs(hash(x, y));
+      const soft =
+        (Math.abs(hash(x >> 2, y >> 2)) +
+          Math.abs(hash((x >> 2) + 1, y >> 2))) /
+        2;
+      const i = (y * size + x) * 4;
+      data[i] = 110 + fine * 60 + soft * 40;
+      data[i + 1] = 150 + soft * 70 - fine * 30;
+      data[i + 2] = 255;
+      data[i + 3] = 255;
+    }
+  const texture = new DataTexture(data, size, size);
+  texture.wrapS = RepeatWrapping;
+  texture.wrapT = RepeatWrapping;
+  texture.repeat.set(6, 6);
+  texture.needsUpdate = true;
+  return texture;
+}
+const detail = grain(128);
+
 export const skinMaterial = new MeshPhysicalMaterial({
   vertexColors: true,
+  bumpMap: detail,
+  bumpScale: 0.6,
+  roughnessMap: detail,
   roughness: 0.62,
   sheen: 0.3,
   sheenRoughness: 0.45,
@@ -73,7 +108,15 @@ function dominant(mesh: SkinnedMesh, i: number) {
   let best = 0;
   for (let k = 1; k < 4; k++)
     if (weights.getComponent(i, k) > weights.getComponent(i, best)) best = k;
-  return mesh.skeleton.bones[joints.getComponent(i, best)]?.name ?? "";
+  return {
+    name: mesh.skeleton.bones[joints.getComponent(i, best)]?.name ?? "",
+    weight: weights.getComponent(i, best),
+  };
+}
+
+function crease(name: string, weight: number) {
+  const shared = Math.max(0, Math.min(1, (0.9 - weight) / 0.35));
+  return name.includes("phalanx") ? 1 - 0.28 * shared : 1;
 }
 
 export function tint(mesh: SkinnedMesh) {
@@ -88,7 +131,7 @@ export function tint(mesh: SkinnedMesh) {
   const colors = new Float32Array(count * 3);
   const color = new Color();
   for (let i = 0; i < count; i++) {
-    const name = dominant(mesh, i);
+    const { name, weight } = dominant(mesh, i);
     const height = ((points[i] as Vector3).y - low) / (high - low);
     color.copy(tones.base).lerp(tones.palm, Math.max(0, 0.55 - height));
     if (name.endsWith("distal")) color.lerp(tones.tip, 0.55);
@@ -96,6 +139,7 @@ export function tint(mesh: SkinnedMesh) {
       color.lerp(tones.knuckle, 0.35);
     const wrist = ((points[i] as Vector3).z - near) / (far - near);
     color.multiplyScalar(1 - 0.22 * Math.max(0, wrist - 0.6) * 2.5);
+    color.multiplyScalar(crease(name, weight));
     const occlusion = Math.max(0, (depth[i] as number) / scale);
     color.multiplyScalar(1 - 0.5 * Math.min(1, occlusion * 3));
     color.toArray(colors, i * 3);

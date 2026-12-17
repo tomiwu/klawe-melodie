@@ -10,6 +10,7 @@ import {
 } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { fingerChain } from "./contact";
+import { lengthen, taper, volume } from "./shape";
 import { knuckles, nails, skinMaterial, tint } from "./skin";
 import type { Hand, Id, Output, Tip } from "../tracking/session";
 import type { Joint, Side } from "../camera/types";
@@ -61,11 +62,11 @@ function position(hand: Hand, targets: Joint[]) {
     .divideScalar(targets.length);
   const wrist = hand.joints[0] ?? center;
   center.x += Math.max(-0.28, Math.min(0.28, (wrist.x - center.x) * 0.2));
-  center.y = 1.34;
+  center.y = 1.08;
   center.z = Math.min(
-    (targets[0] as Joint).z + 3.1,
-    (targets[4] as Joint).z + 3.44,
-    center.z + 3.8,
+    (targets[0] as Joint).z + 3.2,
+    (targets[4] as Joint).z + 3.54,
+    center.z + 3.9,
   );
   return center;
 }
@@ -117,6 +118,9 @@ export function bind(model: Object3D) {
   mesh.frustumCulled = false;
   const { bones, left } = orient(mesh.skeleton.bones, pivot, model);
   const side: Side = left ? "L" : "R";
+  taper(mesh);
+  lengthen(model);
+  volume(mesh, model);
   knuckles(mesh, model);
   tint(mesh);
   nails(mesh, model);

@@ -96,7 +96,7 @@ export function fingerChain(mesh: SkinnedMesh, bones: Bone[], finger: number) {
       if (joint) p.lerp(parent.worldToLocal(vector(joint)), 0.16);
       const world = parent.localToWorld(p);
       world.y +=
-        (finger === 0 ? 0.1 : 1.25) * Math.sin((i * Math.PI) / lengths.length);
+        (finger === 0 ? 0.1 : 0.75) * Math.sin((i * Math.PI) / lengths.length);
       parent.worldToLocal(world);
     });
     fit();
