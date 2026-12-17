@@ -1,4 +1,5 @@
-import { MeshBasicMaterial } from "three";
+import { Mesh, MeshBasicMaterial } from "three";
+import type { PadEffect } from "../render/pads";
 import { describe, expect, it } from "vitest";
 import { colourOf } from "../notes/colours";
 import { WHITE_PITCHES } from "../hand/layout";
@@ -48,13 +49,13 @@ describe("track", () => {
     expect(hitLine.position.z - half).toBeCloseTo(HIT_Z);
   });
 
-  it("puts each pad between the back of the key and the hit line", () => {
+  it("puts each pad on the player side of the hit line, so that no bar covers it", () => {
     const track = createTrack(BACK);
     const white = track.pad(60, { centreZ: 0, topY: 0.25 });
     white.geometry.computeBoundingBox();
     const half = white.geometry.boundingBox?.max.y ?? 0;
-    const nearEdge = HIT_Z - (white.position.z + half);
-    const farEdge = HIT_Z - (white.position.z - half);
+    const nearEdge = white.position.z - half - (HIT_Z + HIT_LINE_DEPTH);
+    const farEdge = white.position.z + half - (HIT_Z + HIT_LINE_DEPTH);
     expect(white.position.y).toBeGreaterThan(0.25);
     expect(nearEdge).toBeCloseTo(PAD_MARGIN);
     expect(farEdge).toBeCloseTo(1 - PAD_MARGIN);
@@ -67,13 +68,71 @@ describe("track", () => {
     expect(moved.position.z - flat.position.z).toBeCloseTo(1.2);
   });
 
-  it("shares geometry by key kind and material by colour", () => {
+  it("shares geometry by key kind and gives each pad its own material", () => {
     const track = createTrack(BACK);
     const a = track.pad(60, { centreZ: 0, topY: 0 });
     const b = track.pad(72, { centreZ: 0, topY: 0 });
     const black = track.pad(61, { centreZ: 0, topY: 0 });
     expect(a.geometry).toBe(b.geometry);
-    expect(a.material).toBe(b.material);
+    expect(a.material).not.toBe(b.material);
     expect(a.geometry).not.toBe(black.geometry);
+  });
+});
+
+describe("pad feedback", () => {
+  const effect = (extra: Partial<PadEffect>): PadEffect => ({
+    glow: false,
+    flash: 0,
+    pulse: 0,
+    wrong: 0,
+    ...extra,
+  });
+  const hex = (pad: Mesh): string =>
+    (pad.material as MeshBasicMaterial).color.getHexString();
+  const frameOf = (pad: Mesh): Mesh => pad.children[0] as Mesh;
+
+  it("starts with the 2D colours and no frame", () => {
+    const track = createTrack(BACK);
+    const pad = track.pad(60, { centreZ: 0, topY: 0 });
+    expect(hex(pad)).toBe(colourOf(60).replace("#", "").toLowerCase());
+    expect(frameOf(pad).visible).toBe(false);
+  });
+
+  it("flashes a pad white and shows a white frame, then goes back", () => {
+    const track = createTrack(BACK);
+    const pad = track.pad(60, { centreZ: 0, topY: 0 });
+    const base = hex(pad);
+    track.apply(new Map([[60, effect({ flash: 1 })]]));
+    expect(hex(pad)).not.toBe(base);
+    expect(frameOf(pad).visible).toBe(true);
+    track.apply(new Map());
+    expect(hex(pad)).toBe(base);
+    expect(frameOf(pad).visible).toBe(false);
+  });
+
+  it("shows a red pad with a red frame for a wrong key", () => {
+    const track = createTrack(BACK);
+    const pad = track.pad(62, { centreZ: 0, topY: 0 });
+    track.apply(new Map([[62, effect({ wrong: 1 })]]));
+    const frame = frameOf(pad).material as MeshBasicMaterial;
+    expect(frame.color.getHexString()).toBe("ff0000");
+    expect(Number.parseInt(hex(pad).slice(0, 2), 16)).toBeGreaterThan(200);
+  });
+
+  it("changes only the pads that have an effect", () => {
+    const track = createTrack(BACK);
+    const lit = track.pad(60, { centreZ: 0, topY: 0 });
+    const other = track.pad(62, { centreZ: 0, topY: 0 });
+    const before = hex(other);
+    track.apply(new Map([[60, effect({ pulse: 1 })]]));
+    expect(hex(other)).toBe(before);
+    expect(frameOf(lit).visible).toBe(true);
+  });
+
+  it("lists the effects of the last frame", () => {
+    const track = createTrack(BACK);
+    expect(track.states()).toEqual([]);
+    track.apply(new Map([[64, effect({ wrong: 0.5 })]]));
+    expect(track.states()).toEqual([{ pitch: 64, ...effect({ wrong: 0.5 }) }]);
   });
 });

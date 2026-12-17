@@ -70,17 +70,17 @@ test("a click on a 3D key plays the note and the key moves down", async ({
 }) => {
   await openPlay3d(page);
   const size = VIEWPORTS.landscape;
-  const at = keyPoint(64, size);
+  const at = keyPoint(76, size);
   const clip = { x: at.x - 40, y: at.y - 40, width: 80, height: 80 };
   const before = await page.screenshot({ clip });
   await page.mouse.move(at.x, at.y);
   await page.mouse.down();
-  await expect.poll(() => noteEvents(page)).toContain("noteOn:64");
+  await expect.poll(() => noteEvents(page)).toContain("noteOn:76");
   await page.waitForTimeout(200);
   const during = await page.screenshot({ clip });
   expect(during.equals(before)).toBe(false);
   await page.mouse.up();
-  await expect.poll(() => noteEvents(page)).toContain("noteOff:64");
+  await expect.poll(() => noteEvents(page)).toContain("noteOff:76");
 });
 
 test("a tap on a black 3D key plays the black note", async ({ page }) => {

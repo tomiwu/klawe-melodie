@@ -5,7 +5,26 @@ declare global {
   interface Window {
     __midiOut: number[][];
     __midiOutStamps: (number | null)[];
-    __playBars?: () => { pitch: number; frontZ: number; backZ: number }[];
+    __playBars?: () => {
+      pitch: number;
+      frontZ: number;
+      backZ: number;
+      x: number;
+      finger: number | null;
+    }[];
+    __playHand?: () => {
+      visible: boolean;
+      x: number;
+      finger: number | null;
+      down: number[];
+    };
+    __playPads?: () => {
+      pitch: number;
+      glow: boolean;
+      flash: number;
+      pulse: number;
+      wrong: number;
+    }[];
     __midiReplay: (recording: Recording, factor?: number) => Promise<void>;
   }
 }

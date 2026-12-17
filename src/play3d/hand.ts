@@ -1,0 +1,154 @@
+import {
+  BoxGeometry,
+  CapsuleGeometry,
+  Group,
+  Mesh,
+  MeshStandardMaterial,
+  Sprite,
+  SpriteMaterial,
+} from "three";
+import { fingerX } from "../hand/layout";
+import type { HandCue } from "../hand/guide";
+import type { HandPose } from "../hand/motion";
+import { FINGERS, type BadgeSet } from "./badges";
+import { ELEVATION_DEG } from "./camera";
+import { HIT_LINE_DEPTH, HIT_LINE_LIFT } from "./track";
+import { HIT_Z } from "./timing";
+
+export const FINGER_LENGTHS = [1.7, 2.2, 2.4, 2.2, 1.8] as const;
+export const FINGER_RADIUS = 0.2;
+export const REST_ANGLE = 0.3;
+export const PRESS_ANGLE = 0.75;
+export const KNUCKLE_Z = 2.2;
+export const BADGE_Y = 2.1;
+export const BADGE_SIZE = 0.8;
+export const BADGE_CURRENT = 1.35;
+export const BADGE_OTHER = 0.8;
+export const BADGE_OTHER_OPACITY = 0.55;
+export const HIT_LINE_CLEARANCE = 0.3;
+
+const SKIN = "#f1c7a0";
+const SLEEVE = "#1e5bb8";
+const PALM_Y = 1.45;
+
+export interface HandState {
+  visible: boolean;
+  x: number;
+  finger: number | null;
+  down: number[];
+}
+
+export interface Hand {
+  group: Group;
+  fingers: readonly Group[];
+  badges: readonly Sprite[];
+  apply: (pose: HandPose, cue: HandCue | null) => void;
+  state: () => HandState;
+}
+
+export function fingerLength(finger: number): number {
+  return FINGER_LENGTHS[finger - 1] ?? 2;
+}
+
+export function knuckleY(finger: number): number {
+  return fingerLength(finger) * Math.sin(PRESS_ANGLE) + FINGER_RADIUS;
+}
+
+export function fingerAngle(down: number): number {
+  return REST_ANGLE + (PRESS_ANGLE - REST_ANGLE) * down;
+}
+
+export function sightlineZ(z: number, y: number): number {
+  const slope = Math.tan((ELEVATION_DEG * Math.PI) / 180);
+  return z - (y - HIT_LINE_LIFT) / slope;
+}
+
+export function hitLineGuard(): number {
+  return HIT_Z + HIT_LINE_DEPTH + HIT_LINE_CLEARANCE;
+}
+
+function skin(): MeshStandardMaterial {
+  return new MeshStandardMaterial({ color: SKIN, roughness: 0.6 });
+}
+
+function box(
+  size: readonly [number, number, number],
+  material: MeshStandardMaterial,
+  at: readonly [number, number, number],
+): Mesh {
+  const mesh = new Mesh(new BoxGeometry(...size), material);
+  mesh.position.set(...at);
+  return mesh;
+}
+
+function buildFinger(finger: number, material: MeshStandardMaterial): Group {
+  const length = fingerLength(finger);
+  const group = new Group();
+  const bone = new Mesh(
+    new CapsuleGeometry(FINGER_RADIUS, length - 2 * FINGER_RADIUS, 6, 12),
+    material,
+  );
+  bone.rotation.x = Math.PI / 2;
+  bone.position.z = -length / 2;
+  group.add(bone);
+  group.position.set(fingerX(finger), knuckleY(finger), KNUCKLE_Z);
+  group.rotation.x = -REST_ANGLE;
+  return group;
+}
+
+function buildBadge(finger: number, badges: BadgeSet): Sprite {
+  const map = badges.texture(finger);
+  const sprite = new Sprite(
+    new SpriteMaterial({ map, transparent: true, depthWrite: false }),
+  );
+  sprite.visible = map !== null;
+  sprite.position.set(fingerX(finger), BADGE_Y, KNUCKLE_Z - 0.2);
+  sprite.scale.set(BADGE_SIZE, BADGE_SIZE, 1);
+  return sprite;
+}
+
+function poseBadges(badges: readonly Sprite[], current: number | null): void {
+  for (const [at, sprite] of badges.entries()) {
+    const isCurrent = current === at + 1;
+    const size = BADGE_SIZE * (isCurrent ? BADGE_CURRENT : BADGE_OTHER);
+    sprite.scale.set(size, size, 1);
+    sprite.material.opacity = isCurrent ? 1 : BADGE_OTHER_OPACITY;
+  }
+}
+
+export function createHand(badges: BadgeSet): Hand {
+  const material = skin();
+  const group = new Group();
+  const fingers = FINGERS.map((finger) => buildFinger(finger, material));
+  const sprites = FINGERS.map((finger) => buildBadge(finger, badges));
+  const palm = box([4.8, 0.5, 1.3], material, [2, PALM_Y, KNUCKLE_Z + 0.55]);
+  const sleeve = box(
+    [4.2, 0.9, 3],
+    new MeshStandardMaterial({ color: SLEEVE, roughness: 0.6 }),
+    [2, 1.25, KNUCKLE_Z + 2.9],
+  );
+  group.add(palm, sleeve, ...fingers, ...sprites);
+  group.visible = false;
+  let finger: number | null = null;
+  let down: number[] = [];
+
+  const apply = (pose: HandPose, cue: HandCue | null): void => {
+    finger = cue?.finger ?? null;
+    down = [...pose.down];
+    group.visible = cue !== null;
+    group.position.x = pose.x;
+    for (const [at, bone] of fingers.entries()) {
+      bone.rotation.x = -fingerAngle(pose.down[at] ?? 0);
+    }
+    poseBadges(sprites, finger);
+  };
+
+  const state = (): HandState => ({
+    visible: group.visible,
+    x: group.position.x,
+    finger,
+    down,
+  });
+
+  return { group, fingers, badges: sprites, apply, state };
+}

@@ -1,8 +1,15 @@
 import type { Camera, Scene } from "three";
 import { describe, expect, it } from "vitest";
+import type { HandCue } from "../hand/guide";
+import type { HandPose } from "../hand/motion";
 import type { GameScene } from "../render/blocks";
 import type { PlayScene } from "./scene";
-import { MAX_PIXEL_RATIO, cappedPixelRatio, createPlayView } from "./view";
+import {
+  MAX_PIXEL_RATIO,
+  MAX_STEP_MS,
+  cappedPixelRatio,
+  createPlayView,
+} from "./view";
 
 function setup() {
   let now = 0;
@@ -12,6 +19,11 @@ function setup() {
   const resized: { width: number; height: number }[] = [];
   const marks: string[] = [];
   const updates: (GameScene | null)[] = [];
+  const times: number[] = [];
+  const hands: { pose: HandPose; cue: HandCue | null }[] = [];
+  const cues: (HandCue | null)[] = [
+    { index: 0, pitch: 67, position: 0, finger: 5 },
+  ];
   const game = { songSec: 1 } as unknown as GameScene;
   const order: string[] = [];
   const cancelled: number[] = [];
@@ -19,9 +31,14 @@ function setup() {
     scene: {},
     camera: {},
     fit: (aspect: number) => fits.push(aspect),
-    update: (next: GameScene | null) => {
+    update: (next: GameScene | null, nowMs: number) => {
       order.push("update");
       updates.push(next);
+      times.push(nowMs);
+    },
+    setHand: (pose: HandPose, next: HandCue | null) => {
+      order.push("hand");
+      hands.push({ pose, cue: next });
     },
     bars: () => [],
     mark: (pitch: number, kind: string, on: boolean) =>
@@ -31,6 +48,7 @@ function setup() {
   const view = createPlayView({
     scene,
     sceneAt: (nowMs) => (nowMs > 16 ? null : game),
+    cue: () => cues[0] ?? null,
     renderer: {
       render: (s, c) => {
         order.push("render");
@@ -67,6 +85,9 @@ function setup() {
     updates,
     game,
     order,
+    times,
+    hands,
+    cues,
   };
 }
 
@@ -94,7 +115,36 @@ describe("play view", () => {
     frame();
     frame();
     expect(updates).toEqual([game, null]);
-    expect(order).toEqual(["update", "render", "update", "render"]);
+    expect(order).toEqual([
+      "hand",
+      "update",
+      "render",
+      "hand",
+      "update",
+      "render",
+    ]);
+  });
+
+  it("gives the scene the frame time and the pose of the hand", () => {
+    const { view, frame, times, hands, cues } = setup();
+    view.start();
+    frame();
+    frame();
+    expect(times).toEqual([16, 32]);
+    expect(hands[0]?.cue).toBe(cues[0]);
+    expect(hands[0]?.pose.index).toBe(0);
+    expect(hands[1]?.pose.down[4]).toBeGreaterThan(hands[0]?.pose.down[4] ?? 1);
+  });
+
+  it("limits one step of the hand and starts again after a stop", () => {
+    const { view, frame, hands } = setup();
+    view.start();
+    frame();
+    view.stop();
+    view.start();
+    frame();
+    expect(hands[1]?.pose.down[4]).toBe(0);
+    expect(MAX_STEP_MS).toBe(100);
   });
 
   it("stops the loop", () => {

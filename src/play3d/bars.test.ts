@@ -17,6 +17,7 @@ import {
   createBarPool,
   dotOffset,
 } from "./bars";
+import { createBadges } from "./badges";
 import { NO_LABELS, createLabels } from "./labels";
 import { FAR_Z, HIT_Z, UNITS_PER_SECOND } from "./timing";
 
@@ -51,7 +52,13 @@ describe("bar placement", () => {
     expect(front).toBeCloseTo(HIT_Z, 10);
     expect(body.scale.z).toBeCloseTo(2 * UNITS_PER_SECOND, 10);
     expect(pool.snapshot()).toEqual([
-      { pitch: 64, frontZ: HIT_Z, backZ: HIT_Z - 2 * UNITS_PER_SECOND },
+      {
+        pitch: 64,
+        frontZ: HIT_Z,
+        backZ: HIT_Z - 2 * UNITS_PER_SECOND,
+        x: keyX(64),
+        finger: null,
+      },
     ]);
   });
 
@@ -221,5 +228,78 @@ describe("bar labels", () => {
     expect((short?.children[1] as Mesh).visible).toBe(false);
     pool.update(frame([note(60, 1, 2)], 1, { hints: false }));
     expect((slotsOf(pool)[0]?.children[1] as Mesh).visible).toBe(false);
+  });
+});
+
+const fakeCanvas = () =>
+  ({
+    width: 0,
+    height: 0,
+    getContext: () => createFakeCanvas(),
+  }) as unknown as HTMLCanvasElement;
+
+describe("finger badge on a bar", () => {
+  const notes = [note(60, 5, 3), note(62, 5, 3)];
+  const withFinger = (index: number, number: number, songSec = 5) => ({
+    ...frame(notes, songSec),
+    finger: { index, number },
+  });
+
+  it("shows the number on the front end of the bar of the current note only", () => {
+    const pool = createBarPool(NO_LABELS, createBadges(fakeCanvas));
+    pool.update(withFinger(1, 3));
+    const [first, second] = slotsOf(pool);
+    expect(first?.children[3]?.visible).toBe(false);
+    const badge = second?.children[3] as Mesh;
+    expect(badge.visible).toBe(true);
+    expect(badge.position.z).toBeGreaterThan(0);
+    expect(pool.snapshot().map((bar) => bar.finger)).toEqual([null, 3]);
+  });
+
+  it("uses a different badge texture for each finger number", () => {
+    const pool = createBarPool(NO_LABELS, createBadges(fakeCanvas));
+    pool.update(withFinger(0, 1));
+    const one = (slotsOf(pool)[0]?.children[3] as Mesh).material;
+    pool.update(withFinger(0, 5));
+    const five = (slotsOf(pool)[0]?.children[3] as Mesh).material;
+    expect(one).not.toBe(five);
+  });
+
+  it("hides the badge when the bar is too short, or there is no badge texture", () => {
+    const pool = createBarPool(NO_LABELS, createBadges(fakeCanvas));
+    pool.update({
+      ...frame([note(60, 5, 0.1)], 5),
+      finger: { index: 0, number: 2 },
+    });
+    expect(slotsOf(pool)[0]?.children[3]?.visible).toBe(false);
+    const bare = createBarPool(NO_LABELS);
+    bare.update(withFinger(0, 2));
+    expect(slotsOf(bare)[0]?.children[3]?.visible).toBe(false);
+    expect(bare.snapshot()[0]?.finger).toBeNull();
+  });
+
+  it("moves the label back to leave room for the badge", () => {
+    const pool = createBarPool(
+      createLabels(fakeCanvas),
+      createBadges(fakeCanvas),
+    );
+    pool.update({ ...withFinger(0, 2), hints: true });
+    const label = slotsOf(pool)[0]?.children[1] as Mesh;
+    expect(label.position.z).toBeLessThan(0);
+    pool.update({ ...frame(notes, 5), hints: true });
+    expect((slotsOf(pool)[0]?.children[1] as Mesh).position.z).toBe(0);
+  });
+});
+
+describe("shake of a bar", () => {
+  it("moves only the bar of the shaken note along x", () => {
+    const pool = createBarPool(NO_LABELS);
+    const notes = [note(60, 5), note(62, 5)];
+    pool.update({ ...frame(notes, 5), sway: { index: 1, offset: 0.2 } });
+    const [first, second] = slotsOf(pool);
+    expect(first?.position.x).toBe(keyX(60));
+    expect(second?.position.x).toBeCloseTo((keyX(62) ?? 0) + 0.2);
+    pool.update(frame(notes, 5));
+    expect(slotsOf(pool)[1]?.position.x).toBe(keyX(62));
   });
 });

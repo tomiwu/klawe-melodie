@@ -24,6 +24,7 @@ import {
   type GameScene,
 } from "./render/blocks";
 import { createPointerKeys, toNdc } from "./play3d/pointer";
+import type { PlayScene } from "./play3d/scene";
 import { createStage, type StageView } from "./play3d/stage";
 import { createLoop, type Loop, type Surface } from "./render/loop";
 import { createComputerKeys } from "./ui/computer-keys";
@@ -161,10 +162,24 @@ interface HandStage {
   mark: KeyboardView["mark"];
 }
 
+function exposeForTests(
+  scene: Pick<PlayScene, "bars" | "hand" | "pads">,
+): void {
+  const hooks = {
+    __playBars: scene.bars,
+    __playHand: scene.hand,
+    __playPads: scene.pads,
+  };
+  for (const [name, value] of Object.entries(hooks)) {
+    Object.defineProperty(window, name, { value, configurable: true });
+  }
+}
+
 async function loadPlayView(
   container: HTMLElement,
   input: KeyboardInput,
   sceneAt: (nowMs: number) => GameScene | null,
+  cue: () => HandCue | null,
   onLost: () => void,
 ): Promise<StageView | null> {
   try {
@@ -180,10 +195,7 @@ async function loadPlayView(
     const scene = createPlayScene({
       makeCanvas: () => document.createElement("canvas"),
     });
-    Object.defineProperty(window, "__playBars", {
-      value: scene.bars,
-      configurable: true,
-    });
+    exposeForTests(scene);
     const environment = new three.PMREMGenerator(renderer);
     scene.scene.environment = environment.fromScene(
       new RoomEnvironment(),
@@ -201,6 +213,7 @@ async function loadPlayView(
     const view = createPlayView({
       scene,
       sceneAt,
+      cue,
       renderer,
       surface: {
         cssSize: () => ({
@@ -258,8 +271,10 @@ function buildHandStage(
   sceneAt: (nowMs: number) => GameScene | null,
   onVisible: (visible: boolean) => void,
 ): HandStage {
+  let current: HandCue | null = null;
   const stage = createStage({
-    load: (onLost) => loadPlayView(container, input, sceneAt, onLost),
+    load: (onLost) =>
+      loadPlayView(container, input, sceneAt, () => current, onLost),
     render: (visible, state) => {
       container.hidden = !visible;
       if (state === null) delete container.dataset["state"];
@@ -272,6 +287,7 @@ function buildHandStage(
     show: stage.show,
     mark: stage.mark,
     setCue: (next) => {
+      current = next;
       container.dataset["finger"] = String(next?.finger ?? "");
       container.dataset["position"] = String(next?.position ?? "");
       container.dataset["pitch"] = String(next?.pitch ?? "");

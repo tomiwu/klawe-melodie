@@ -23,10 +23,16 @@ import { KEY_COLOURS, colourOf, isMiddleC } from "../notes/colours";
 import { BLACK_PITCHES, WHITE_PITCHES, keyX } from "../hand/layout";
 import type { KeyboardView, Mark } from "../ui/keyboard";
 import type { GameScene } from "../render/blocks";
+import { padEffects, type PadEffects } from "../render/pads";
+import type { HandCue } from "../hand/guide";
+import type { HandPose } from "../hand/motion";
+import { NO_BADGES, createBadges, type BadgeSet } from "./badges";
 import { createBarPool, type BarInfo } from "./bars";
 import { FOV, KEYBOARD_BACK_Z, fitCamera } from "./camera";
+import { barFrameOf } from "./frame";
+import { createHand, type HandState } from "./hand";
 import { NO_LABELS, createLabels, type LabelSet } from "./labels";
-import { createTrack, type Track } from "./track";
+import { createTrack, type PadState, type Track } from "./track";
 
 export const KEY_LENGTH = 6;
 export const KEY_HEIGHT = 0.5;
@@ -59,8 +65,11 @@ export interface PlayScene {
   keys: ReadonlyMap<number, Mesh>;
   lanes: ReadonlyMap<number, Mesh>;
   mark: KeyboardView["mark"];
-  update: (game: GameScene | null) => void;
+  update: (game: GameScene | null, nowMs: number) => void;
+  setHand: (pose: HandPose, cue: HandCue | null) => void;
   bars: () => BarInfo[];
+  hand: () => HandState;
+  pads: () => PadState[];
   fit: (aspect: number) => void;
   pick: (x: number, y: number) => number | null;
 }
@@ -324,13 +333,19 @@ export function createPlayScene(options: PlayOptions = {}): PlayScene {
     options.makeCanvas === undefined
       ? NO_LABELS
       : createLabels(options.makeCanvas);
-  const pool = createBarPool(labels);
+  const badges: BadgeSet =
+    options.makeCanvas === undefined
+      ? NO_BADGES
+      : createBadges(options.makeCanvas);
+  const pool = createBarPool(labels, badges);
+  const hand = createHand(badges);
   scene.add(
     keyboard.group,
     buildBody(),
     lanes.group,
     shared.track.hitLine,
     pool.group,
+    hand.group,
     ...buildLights(),
   );
   const camera = new PerspectiveCamera(FOV, 1, 1, 600);
@@ -350,6 +365,16 @@ export function createPlayScene(options: PlayOptions = {}): PlayScene {
     if (kind === "pressed") markKey(keyboard.keys.get(pitch), pitch, on);
   };
 
+  const noEffects: PadEffects = new Map();
+  const update = (game: GameScene | null, nowMs: number): void => {
+    pool.update(barFrameOf(game, nowMs));
+    shared.track.apply(
+      game === null
+        ? noEffects
+        : padEffects(game.notes, game.songSec, game.pads, nowMs),
+    );
+  };
+
   const pick = (x: number, y: number): number | null => {
     scene.updateMatrixWorld(true);
     raycaster.setFromCamera(new Vector2(x, y), camera);
@@ -365,8 +390,11 @@ export function createPlayScene(options: PlayOptions = {}): PlayScene {
     keys: keyboard.keys,
     lanes: lanes.lanes,
     mark,
-    update: pool.update,
+    update,
+    setHand: hand.apply,
     bars: pool.snapshot,
+    hand: hand.state,
+    pads: shared.track.states,
     fit,
     pick,
   };
