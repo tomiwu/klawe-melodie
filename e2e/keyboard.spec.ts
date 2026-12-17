@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { installFakeMidi, removeWebMidi } from "./fake-midi";
 import { replay } from "./replay";
@@ -18,11 +19,11 @@ const noteEvents = (page: Page) =>
 const keyboardHeight = (page: Page) =>
   page.locator("#keyboard").evaluate((el) => el.getBoundingClientRect().height);
 
-test("computer key A makes noteOn 60 on the bus", async ({ page }) => {
+test("computer key Z makes noteOn 60 on the bus", async ({ page }) => {
   await removeWebMidi(page);
   await page.goto("./");
   await expect(page.getByRole("button", { name: "Graj" })).toBeVisible();
-  await page.keyboard.press("A");
+  await page.keyboard.press("Z");
   expect(await noteEvents(page)).toEqual(["noteOn:60", "noteOff:60"]);
 });
 
@@ -30,10 +31,10 @@ test("a held computer key sends one noteOn", async ({ page }) => {
   await removeWebMidi(page);
   await page.goto("./");
   await expect(page.getByRole("button", { name: "Graj" })).toBeVisible();
-  await page.keyboard.down("A");
-  await page.keyboard.down("A");
-  await page.keyboard.down("A");
-  await page.keyboard.up("A");
+  await page.keyboard.down("Z");
+  await page.keyboard.down("Z");
+  await page.keyboard.down("Z");
+  await page.keyboard.up("Z");
   expect(await noteEvents(page)).toEqual(["noteOn:60", "noteOff:60"]);
 });
 
@@ -90,4 +91,56 @@ test("replayed MIDI notes reach the bus", async ({ page }) => {
   const events = await noteEvents(page);
   expect(events).toHaveLength(16);
   expect(events[0]).toBe("noteOn:60");
+});
+
+const CODE_FOR_NOTE = new Map<number, string>([
+  [60, "KeyZ"],
+  [62, "KeyX"],
+  [64, "KeyC"],
+  [65, "KeyV"],
+  [67, "KeyB"],
+  [69, "KeyN"],
+  [71, "KeyM"],
+  [72, "KeyQ"],
+  [74, "KeyW"],
+  [76, "KeyE"],
+  [77, "KeyR"],
+  [79, "KeyT"],
+  [81, "KeyY"],
+  [83, "KeyU"],
+  [84, "KeyI"],
+]);
+
+test("every on-screen key shows the label of its computer key", async ({
+  page,
+}) => {
+  await removeWebMidi(page);
+  await page.goto("./");
+  await expect(page.locator('#keyboard [data-midi="60"] .shortcut')).toHaveText(
+    "Z",
+  );
+  await expect(page.locator('#keyboard [data-midi="73"] .shortcut')).toHaveText(
+    "2",
+  );
+  await expect(page.locator("#keyboard .shortcut")).toHaveCount(25);
+});
+
+test("computer keys play Cicha noc above C5 and end with Brawo!", async ({
+  page,
+}) => {
+  await removeWebMidi(page);
+  await page.goto("./");
+  await page.getByRole("button", { name: "Cicha noc", exact: true }).click();
+  await page.getByRole("button", { name: "Graj" }).click();
+  await expect(page.getByRole("heading", { name: "Cicha noc" })).toBeVisible();
+  const song = JSON.parse(
+    readFileSync("public/songs/cicha-noc.json", "utf8"),
+  ) as { steps: [number, number][] };
+  expect(song.steps.some(([note]) => note > 72)).toBe(true);
+  for (const [note] of song.steps) {
+    const code = CODE_FOR_NOTE.get(note);
+    if (code === undefined) throw new Error(`no key for note ${String(note)}`);
+    await page.keyboard.press(code);
+  }
+  await expect(page.getByText("Brawo!")).toBeVisible();
 });

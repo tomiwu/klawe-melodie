@@ -2,6 +2,7 @@ import type { NoteBus, NoteListener } from "../input/bus";
 import { DEFAULT_VELOCITY } from "../midi/output";
 import { colourOf, noteNameOf } from "../notes/colours";
 import { createLayout } from "../render/layout";
+import { keyLabelForNote } from "./keymap";
 
 export interface KeyModel {
   pitch: number;
@@ -10,6 +11,7 @@ export interface KeyModel {
   width: number;
   strip: string | null;
   label: string;
+  shortcut: string | undefined;
 }
 
 export type Mark = "target" | "pressed";
@@ -42,6 +44,7 @@ export function keyModels(): KeyModel[] {
       width: lane.width,
       strip: lane.black ? null : colourOf(pitch),
       label: pitchLabel(pitch),
+      shortcut: keyLabelForNote(pitch),
     };
   });
 }

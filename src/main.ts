@@ -428,6 +428,12 @@ function makeKey(model: KeyModel, input: KeyboardInput): HTMLElement {
     strip.style.background = model.strip;
     key.append(strip);
   }
+  if (model.shortcut !== undefined) {
+    const hint = document.createElement("div");
+    hint.className = "shortcut";
+    hint.textContent = model.shortcut;
+    key.append(hint);
+  }
   key.addEventListener("pointerdown", () => {
     input.down(model.pitch);
   });

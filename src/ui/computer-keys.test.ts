@@ -20,8 +20,8 @@ const press = (code: string, extra: Partial<KeyInput> = {}): KeyInput => ({
 describe("computer keys", () => {
   it("sends Note On on key down and Note Off on key up", () => {
     const { keys, events } = setup();
-    keys.down(press("KeyA"));
-    keys.up(press("KeyA"));
+    keys.down(press("KeyZ"));
+    keys.up(press("KeyZ"));
     expect(events).toEqual([
       { type: "noteOn", note: 60, velocity: 90 },
       { type: "noteOff", note: 60, velocity: 0 },
@@ -30,22 +30,22 @@ describe("computer keys", () => {
 
   it("ignores key repeat", () => {
     const { keys, events } = setup();
-    keys.down(press("KeyA"));
-    keys.down(press("KeyA", { repeat: true }));
-    keys.down(press("KeyA"));
+    keys.down(press("KeyZ"));
+    keys.down(press("KeyZ", { repeat: true }));
+    keys.down(press("KeyZ"));
     expect(events).toHaveLength(1);
   });
 
   it("ignores keys that are not in the map", () => {
     const { keys, events } = setup();
-    keys.down(press("KeyQ"));
-    keys.up(press("KeyQ"));
+    keys.down(press("KeyK"));
+    keys.up(press("KeyK"));
     expect(events).toEqual([]);
   });
 
   it("ignores a key up without a key down", () => {
     const { keys, events } = setup();
-    keys.up(press("KeyA"));
+    keys.up(press("KeyZ"));
     expect(events).toEqual([]);
   });
 
@@ -53,24 +53,24 @@ describe("computer keys", () => {
     "ignores a key down with %s",
     (modifier) => {
       const { keys, events } = setup();
-      keys.down(press("KeyA", { [modifier]: true }));
+      keys.down(press("KeyZ", { [modifier]: true }));
       expect(events).toEqual([]);
     },
   );
 
   it("still releases a key when a modifier is held at key up", () => {
     const { keys, events } = setup();
-    keys.down(press("KeyA"));
-    keys.up(press("KeyA", { ctrlKey: true }));
+    keys.down(press("KeyZ"));
+    keys.up(press("KeyZ", { ctrlKey: true }));
     expect(events.map((event) => event.type)).toEqual(["noteOn", "noteOff"]);
   });
 
   it("plays a chord of several keys", () => {
     const { keys, events } = setup();
-    keys.down(press("KeyA"));
-    keys.down(press("KeyD"));
-    keys.up(press("KeyA"));
-    keys.up(press("KeyD"));
+    keys.down(press("KeyZ"));
+    keys.down(press("KeyC"));
+    keys.up(press("KeyZ"));
+    keys.up(press("KeyC"));
     expect(
       events.map((event) => `${event.type}:${String(event.note)}`),
     ).toEqual(["noteOn:60", "noteOn:64", "noteOff:60", "noteOff:64"]);
@@ -78,8 +78,8 @@ describe("computer keys", () => {
 
   it("releases all held keys", () => {
     const { keys, events } = setup();
-    keys.down(press("KeyA"));
-    keys.down(press("KeyW"));
+    keys.down(press("KeyZ"));
+    keys.down(press("KeyS"));
     keys.releaseAll();
     keys.releaseAll();
     expect(events.filter((event) => event.type === "noteOff")).toHaveLength(2);
