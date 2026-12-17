@@ -1,4 +1,5 @@
 import type { Camera, Scene } from "three";
+import type { GameScene } from "../render/blocks";
 import { createLoop, type Surface } from "../render/loop";
 import type { PlayScene } from "./scene";
 
@@ -14,6 +15,7 @@ export interface RendererLike {
 
 interface PlayViewDeps {
   scene: PlayScene;
+  sceneAt: (nowMs: number) => GameScene | null;
   renderer: RendererLike;
   surface: Surface;
   clock: { now: () => number };
@@ -24,6 +26,7 @@ interface PlayViewDeps {
 export interface PlayView {
   mark: PlayScene["mark"];
   pick: PlayScene["pick"];
+  bars: PlayScene["bars"];
   start: () => void;
   stop: () => void;
 }
@@ -35,6 +38,7 @@ export function createPlayView(deps: PlayViewDeps): PlayView {
     requestFrame: deps.requestFrame,
     cancelFrame: deps.cancelFrame,
     draw: (frame) => {
+      deps.scene.update(deps.sceneAt(frame.nowMs));
       deps.scene.fit(frame.size.width / Math.max(frame.size.height, 1));
       deps.renderer.render(deps.scene.scene, deps.scene.camera);
     },
@@ -42,6 +46,7 @@ export function createPlayView(deps: PlayViewDeps): PlayView {
   return {
     mark: deps.scene.mark,
     pick: deps.scene.pick,
+    bars: deps.scene.bars,
     start: loop.start,
     stop: loop.stop,
   };

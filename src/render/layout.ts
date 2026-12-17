@@ -2,7 +2,7 @@ import { isBlackKey } from "../notes/colours";
 
 export const HIT_LINE_RATIO = 0.85;
 
-const BLACK_PAD_HEIGHT_RATIO = 0.6;
+export const BLACK_PAD_HEIGHT_RATIO = 0.6;
 const PAD_GAP = 4;
 
 export const VISIBLE_SECONDS = 4;

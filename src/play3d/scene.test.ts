@@ -9,6 +9,8 @@ import {
 import { describe, expect, it } from "vitest";
 import { KEY_COLOURS, colourOf } from "../notes/colours";
 import { BLACK_PITCHES, WHITE_PITCHES, keyX } from "../hand/layout";
+import { HIT_Z, UNITS_PER_SECOND } from "./timing";
+import { padColour } from "./track";
 import {
   BLACK_RISE,
   BLACK_HEIGHT,
@@ -76,7 +78,7 @@ describe("keys of the play scene", () => {
         colourOf(pitch).replace("#", "").toLowerCase(),
       );
     }
-    expect(keys.get(61)?.children).toHaveLength(0);
+    expect(keys.get(61)?.children).toHaveLength(1);
   });
 
   it("draws the strips with unlit materials and shares them by colour", () => {
@@ -235,5 +237,76 @@ describe("key lookup from a raycast hit", () => {
   it("returns null for no hits or a hit outside the keys", () => {
     expect(keyOfHits(keys, [])).toBeNull();
     expect(keyOfHits(keys, [{ object: other }])).toBeNull();
+  });
+});
+
+describe("target zone, hit line and bars of the play scene", () => {
+  const note = { pitch: 64, startSec: 5, durationSec: 1 };
+  const game = (songSec: number) => ({
+    notes: [note],
+    songSec,
+    hints: false,
+    large: false,
+    shake: null,
+    pads: { pulse: [], cues: [], flashOnStart: false },
+  });
+
+  it("puts one pad on each key, in the sticker colour or dark", () => {
+    const { keys } = createPlayScene();
+    for (const pitch of [...WHITE_PITCHES, ...BLACK_PITCHES]) {
+      const children = keys.get(pitch)?.children ?? [];
+      const pad = children[children.length - 1] as Mesh;
+      const colour = (pad.material as MeshBasicMaterial).color.getHexString();
+      expect(colour).toBe(padColour(pitch).slice(1).toLowerCase());
+    }
+  });
+
+  it("moves a pad down with its key", () => {
+    const { keys, mark } = createPlayScene();
+    const pad = keys.get(61)?.children[0] as Mesh;
+    const before = new Vector3();
+    pad.getWorldPosition(before);
+    mark(61, "pressed", true);
+    keys.get(61)?.updateMatrixWorld(true);
+    const after = new Vector3();
+    pad.getWorldPosition(after);
+    expect(before.y - after.y).toBeCloseTo(KEY_TRAVEL);
+  });
+
+  it("keeps the pads behind the hit line", () => {
+    const { keys, scene } = createPlayScene();
+    scene.updateMatrixWorld(true);
+    for (const pitch of [60, 61]) {
+      const children = keys.get(pitch)?.children ?? [];
+      const pad = children[children.length - 1] as Mesh;
+      const at = new Vector3();
+      pad.getWorldPosition(at);
+      expect(at.z).toBeLessThan(HIT_Z);
+    }
+  });
+
+  it("has no bar before the first frame", () => {
+    expect(createPlayScene().bars()).toEqual([]);
+  });
+
+  it("puts the front end of the bar on the hit line at the start time", () => {
+    const play = createPlayScene();
+    play.update(game(note.startSec));
+    expect(play.bars()).toEqual([
+      { pitch: 64, frontZ: HIT_Z, backZ: HIT_Z - UNITS_PER_SECOND },
+    ]);
+    play.update(null);
+    expect(play.bars()).toEqual([]);
+  });
+
+  it("makes the bar cast a shadow on the lanes that receive it", () => {
+    const play = createPlayScene();
+    expect([...play.lanes.values()].every((lane) => lane.receiveShadow)).toBe(
+      true,
+    );
+    const sun = play.scene.children.find(
+      (child): child is DirectionalLight => child instanceof DirectionalLight,
+    );
+    expect(sun?.castShadow).toBe(true);
   });
 });
