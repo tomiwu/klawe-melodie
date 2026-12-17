@@ -89,7 +89,8 @@ export function bind(model: Object3D) {
       for (const move of fingers) move(pose);
       const end = pose.finger ? bones[pose.finger * 5 - 1] : null;
       end?.getWorldPosition(tip);
-      const dx = pose.key === null ? 0 : pose.key - tip.x;
+      const dx =
+        pose.key === null ? 0 : Math.max(-0.8, Math.min(0.8, pose.key - tip.x));
       const dy = end ? Math.max(-0.5, Math.min(0.45, 0.05 - tip.y)) : 0;
       shift += Math.max(-0.35, Math.min(0.35, (dx - shift) * 0.45));
       lift += (dy - lift) * 0.45;

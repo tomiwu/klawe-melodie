@@ -60,16 +60,33 @@ export function solve(hand: TrackedHand, map: KeyboardMap) {
   const index = direction(at(0), at(5)),
     pinky = direction(at(0), at(17));
   const yaw = clamp(
-    Math.atan2(index.x + pinky.x, Math.abs(index.y + pinky.y)),
-    0.55,
+    Math.atan2(
+      Math.sign(map.step) * (index.x + pinky.x),
+      Math.abs(index.y + pinky.y),
+    ),
+    0.38,
   );
-  const roll = clamp((index.z - pinky.z) * (hand.side === "R" ? 1 : -1), 0.4);
+  const roll = clamp(
+    (index.z - pinky.z) * (playingSide(hand, map) === "R" ? 1 : -1),
+    0.24,
+  );
   const bones = Array.from({ length: 15 }, (_, i) => {
     const j = 1 + i + Math.floor(i / 3);
     const v = direction(at(j), at(j + 1));
     return { x: v.x, y: clamp(-v.z, 0.7), z: -Math.abs(v.y) };
   });
-  return { x: map.x(wrist), depth: map.depth(wrist), yaw, roll, bones };
+  const center =
+    hand.tips
+      .slice(1, 4)
+      .map(map.x)
+      .sort((a, b) => a - b)[1] ?? map.x(wrist);
+  return {
+    x: center - 3.4 * Math.sin(yaw * 0.45),
+    depth: map.depth(wrist),
+    yaw,
+    roll,
+    bones,
+  };
 }
 
 const blend = (a: number, b: number, t: number) => a + clamp((b - a) * t, 0.18);
@@ -87,6 +104,7 @@ export function follower(side: Side) {
     const hand = frame?.hands.find(
       (h) => h.score >= 0.5 && playingSide(h, map) === side,
     );
+    const acquired = now - seen > 500;
     if (hand && frame) {
       seen = frame.atMs;
       target = solve(hand, map);
@@ -95,7 +113,10 @@ export function follower(side: Side) {
     const t = 1 - Math.exp(-Math.max(0, now - last) / 85);
     last = now;
     const aim = tracked ? target : null;
-    x = blend(x, aim?.x ?? x, t);
+    if (aim) {
+      if (acquired) x = aim.x;
+      else if (Math.abs(aim.x - x) > 0.045) x = blend(x, aim.x, t);
+    }
     depth = blend(depth, aim?.depth ?? 0, t);
     yaw = blend(yaw, aim?.yaw ?? 0, t);
     roll = blend(roll, aim?.roll ?? 0, t);

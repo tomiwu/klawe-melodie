@@ -65,6 +65,41 @@ test("a mislabeled right hand cannot create a second skin", () => {
   expect(left(null, map, 1111).visible).toBe(false);
 });
 
+test("small tip noise and wrist drift do not move a stationary hand", () => {
+  const follow = follower("R"),
+    map = keyboardMap(null, null);
+  const frame = fixtureFrame(0, 0);
+  const start = follow(frame, map, 0).position.x;
+  const hands = frame.hands.map((h) => ({
+    ...h,
+    image: h.image?.map((p) => ({ ...p, x: p.x + 0.2 })) ?? [],
+    tips: h.tips.map((p) => ({ ...p, x: p.x + 0.002 })),
+  }));
+  expect(follow({ hands, atMs: 80 }, map, 80).position.x).toBe(start);
+  expect(
+    follow(fixtureFrame(1000, 3000), map, 1000).position.x,
+  ).toBeGreaterThan(start + 4);
+});
+
+test("a distant cue cannot pull the wrist a key away and release restores it", async () => {
+  const data = new Uint8Array(readFileSync("public/hands/right.glb"));
+  const rig = bind((await new GLTFLoader().parseAsync(data.buffer, "")).scene);
+  const pose = follower("R")(fixtureFrame(0, 0), keyboardMap(null, null), 0);
+  const x = pose.position.x;
+  const play = (key: number | null) => {
+    for (let i = 0; i < 20; i++)
+      rig.apply({
+        ...pose,
+        position: { ...pose.position },
+        key,
+        finger: key === null ? null : 3,
+      });
+    return rig.root.position.x;
+  };
+  expect(play(14.5) - x).toBeLessThan(1);
+  expect(play(null)).toBeCloseTo(x);
+});
+
 test("both local skins deform from the fixture", async () => {
   for (const name of ["left", "right"]) {
     const data = new Uint8Array(readFileSync(`public/hands/${name}.glb`));
