@@ -81,15 +81,13 @@ export function createTree(deps: TreeDeps): Tree {
     return answered;
   };
 
-  const readState = async (): Promise<ResponseLike | null> => {
-    const response = await call("/api/state");
-    return response?.ok === true ? response : null;
-  };
-
   const readEffect = async (): Promise<string | null> => {
-    const response = await readState();
-    if (response === null) deps.onFailure();
-    return response === null ? null : effectOf(await response.json());
+    const response = await call("/api/state");
+    if (response?.ok !== true) {
+      deps.onFailure();
+      return null;
+    }
+    return effectOf(await response.json());
   };
 
   return {
@@ -104,17 +102,8 @@ export function createTree(deps: TreeDeps): Tree {
       if (response === null) return "network";
       return response.ok ? "ok" : "http";
     },
-    readEffect: async () =>
-      (await sender.submit(async () => safely(readEffect), true)) ?? null,
+    readEffect: () => sender.submit(readEffect, true),
     command: async (body) =>
       (await sender.submit(async () => post(body), true)) ?? false,
   };
-}
-
-async function safely<T>(run: () => Promise<T | null>): Promise<T | null> {
-  try {
-    return await run();
-  } catch {
-    return null;
-  }
 }

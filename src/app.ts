@@ -280,7 +280,7 @@ export function createApp(deps: AppDeps): App {
     );
 
   const newGame = (): Game | null => {
-    const song = deps.songs.find((item) => item.id === ui.songId);
+    const song = songPlayed();
     if (!song) return null;
     const rule = RULES[ui.options.mode];
     if (rule === undefined) return newListenGame(song);
@@ -349,14 +349,22 @@ export function createApp(deps: AppDeps): App {
     if (redraw) draw();
   };
 
-  const checkTree = (text: string): void => {
-    const result = parseAddress(text);
-    if (!result.ok) {
+  const saveTreeAddress = (text: string): boolean => {
+    if (!parseAddress(text).ok) {
       treeStatus = "badAddress";
       draw();
-      return;
+      return false;
     }
     change(setTreeAddress(ui, text), false);
+    return true;
+  };
+
+  const changeTreeAddress = (text: string): void => {
+    saveTreeAddress(text);
+  };
+
+  const checkTree = (text: string): void => {
+    if (!saveTreeAddress(text)) return;
     treeStatus = "checking";
     draw();
     void tree.check().then((answer) => {
@@ -364,15 +372,6 @@ export function createApp(deps: AppDeps): App {
       if (answer === "ok") treeWarned = false;
       draw();
     });
-  };
-
-  const changeTreeAddress = (text: string): void => {
-    if (!parseAddress(text).ok) {
-      treeStatus = "badAddress";
-      draw();
-      return;
-    }
-    change(setTreeAddress(ui, text), false);
   };
 
   const toggleKeyboard = (): void => {
