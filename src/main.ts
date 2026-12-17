@@ -26,6 +26,8 @@ import {
 import { toHandFrame } from "./camera/landmarks";
 import type { HandFrame } from "./camera/types";
 import { fixtureFrame } from "./camera/fixture";
+import { follower, keyboardMap, type Pose } from "./hands3d/retarget";
+let mapping = keyboardMap(null, null);
 
 const synthetic =
   new URLSearchParams(location.search).get("hands") === "fixture";
@@ -59,7 +61,7 @@ import {
 import { isMonitorShortcut, type MonitorView } from "./ui/monitor-panel";
 import { loadSongs } from "./songs/load";
 import type { Song } from "./songs/types";
-import type { FingeringMethod, Mode } from "./settings";
+import { loadOptions, type FingeringMethod, type Mode } from "./settings";
 import type {
   Choice,
   HomeForm,
@@ -214,6 +216,39 @@ async function loadPlayView(
       makeCanvas: () => document.createElement("canvas"),
     });
     exposeForTests(scene);
+    let rigs: Awaited<ReturnType<typeof import("./hands3d/rig").loadPair>> = [];
+    let requested = false;
+    const followers = [follower("L"), follower("R")];
+    let poses: Pose[] = [];
+    Object.assign(window, { __trackedHands: () => poses });
+    function updateHands(now: number) {
+      if (!trackHands()) return;
+      if (!requested) {
+        requested = true;
+        void import("./hands3d/rig")
+          .then((m) => m.loadPair())
+          .then((pair) => {
+            rigs = pair;
+            for (const rig of rigs) {
+              rig.root.visible = false;
+              scene.scene.add(rig.root);
+            }
+          })
+          .catch((error: unknown) => {
+            console.error("Hand models unavailable", error);
+          });
+      }
+      poses = rigs.map((rig, i) => {
+        const pose = (followers[i] as ReturnType<typeof follower>)(
+          latest,
+          mapping,
+          now,
+        );
+        rig.root.visible = true;
+        rig.apply(pose);
+        return pose;
+      });
+    }
     const environment = new three.PMREMGenerator(renderer);
     scene.scene.environment = environment.fromScene(
       new RoomEnvironment(),
@@ -230,7 +265,10 @@ async function loadPlayView(
     container.replaceChildren(canvas);
     const view = createPlayView({
       scene,
-      sceneAt,
+      sceneAt: (now) => {
+        updateHands(now);
+        return sceneAt(now);
+      },
       cue,
       renderer,
       surface: {
@@ -274,6 +312,8 @@ async function loadPlayView(
       start: view.start,
       stop: () => {
         view.stop();
+        poses = [];
+        for (const rig of rigs) rig.root.visible = false;
         pointer.releaseAll();
       },
     };
@@ -792,6 +832,9 @@ function buildCameraPanel(container: HTMLElement): CameraPanel {
 function buildFingerCheck(container: HTMLElement): FingerCheck {
   const panel = buildCameraPanel(container);
   const check = createFingerCheck({
+    onCalibration: (cal) => {
+      mapping = keyboardMap(cal, panel.detection());
+    },
     open: async () => {
       const source = await openSource(panel.video);
       return {
@@ -816,6 +859,7 @@ function buildFingerCheck(container: HTMLElement): FingerCheck {
     stop: () => {
       check.stop();
       latest = null;
+      mapping = keyboardMap(null, null);
     },
     press: (...args) => {
       if (!panel.settingUp()) check.press(...args);
@@ -918,6 +962,11 @@ function start(
     (nowMs) => app.frame(nowMs),
     (visible) => {
       handVisible = visible;
+      if (
+        handBox.dataset["state"] === "unavailable" &&
+        !loadOptions(localStorage).cameraCheck
+      )
+        check.stop();
       applyKeyboard();
     },
   );
@@ -932,6 +981,7 @@ function start(
   const panel = buildPanel(monitorBox, (action) => {
     app.dispatch(action);
   });
+  const check = buildFingerCheck(cameraBox);
   const app = createApp({
     debug: new URLSearchParams(location.search).get("debug") === "1",
     renderMonitor: panel.show,
@@ -947,7 +997,7 @@ function start(
     },
     onTarget: link.setTargets,
     onHand: handStage.setCue,
-    check: buildFingerCheck(cameraBox),
+    check,
     trackHands,
     onNoteIndex: (index) => {
       root.dataset["noteIndex"] = String(index);

@@ -47,6 +47,7 @@ export interface CheckView {
 }
 
 export interface CheckDeps {
+  onCalibration?: (value: ReturnType<Checker["calibration"]>) => void;
   open: () => Promise<Source>;
   clock: { now: () => number };
   schedule: (run: () => void, ms: number) => () => void;
@@ -193,6 +194,7 @@ export function createFingerCheck(deps: CheckDeps): FingerCheck {
       if (run?.source == null) return;
       const frame = buffer.closest(nowMs, MAX_GAP_MS);
       showResult(run.checker.press(pitch, expected, frame));
+      deps.onCalibration?.(run.checker.calibration());
     },
   };
 }

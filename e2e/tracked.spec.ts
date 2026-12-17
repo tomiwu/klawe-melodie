@@ -1,10 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
 import { installFakeMidi } from "./replay";
 import type { HandFrame } from "../src/camera/types";
+import type { Pose } from "../src/hands3d/retarget";
 
 declare global {
   interface Window {
     __handFrame: () => HandFrame | null;
+    __trackedHands: () => Pose[];
   }
 }
 async function start(page: Page) {
@@ -22,11 +24,26 @@ test("synthetic tracking runs without the model or remote requests", async ({
   const requests: string[] = [];
   page.on("request", (r) => requests.push(r.url()));
   await start(page);
+  await expect(page.locator("#hand")).toHaveAttribute("data-state", "ready");
   await expect
     .poll(() =>
       page.evaluate(() => window.__handFrame()?.hands[0]?.world?.length),
     )
     .toBe(21);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => window.__trackedHands().filter((p) => p.visible).length,
+      ),
+    )
+    .toBe(2);
+  await expect
+    .poll(() => page.evaluate(() => window.__trackedHands()[1]?.state))
+    .toBe("rest");
+  await expect
+    .poll(() => page.evaluate(() => window.__trackedHands()[1]?.state))
+    .toBe("tracked");
+  await page.screenshot({ path: "astra-out/tracked.png" });
   expect(
     requests.filter(
       (url) =>

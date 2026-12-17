@@ -5,6 +5,7 @@ import {
 } from "./calibration";
 import { judgeNote, type Expected, type Verdict } from "./judge";
 import type { HandFrame, Range } from "./types";
+import type { Calibration } from "./mapping";
 
 export const MAX_MISSES = 4;
 
@@ -14,6 +15,7 @@ export interface CheckResult {
 }
 
 export interface Checker {
+  calibration: () => Calibration | null;
   press: (
     pitch: number,
     expected: Expected | null,
@@ -58,6 +60,7 @@ export function createChecker(range: Range): Checker {
         ? judging(state.calibration, pitch, expected, frame)
         : calibrating(pitch, frame),
     step: () => state.step,
+    calibration: () => (state.step === "ready" ? state.calibration : null),
     reset: () => {
       state = startCalibration();
       misses = 0;
