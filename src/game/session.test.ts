@@ -296,3 +296,40 @@ describe("hand cue (issue 34)", () => {
     expect(session.frame(30).finger).toBeNull();
   });
 });
+
+describe("wrong presses (issue 59)", () => {
+  it("starts at zero", () => {
+    expect(setup().session.wrong()).toBe(0);
+  });
+
+  it("counts each wrong press and not the right ones", () => {
+    const { session } = setup();
+    session.onNote(on(61), 100);
+    session.onNote(on(62), 200);
+    session.onNote(on(60), 300);
+    session.onNote(on(60), 400);
+    expect(session.wrong()).toBe(3);
+  });
+
+  it("counts a wrong key of the colour rule and not a key of the same colour", () => {
+    const { session } = setup(100, true, "colour");
+    session.onNote(on(72), 100);
+    session.onNote(on(61), 200);
+    expect(session.wrong()).toBe(1);
+  });
+
+  it("ignores note off events", () => {
+    const { session } = setup();
+    session.onNote(off(61), 100);
+    expect(session.wrong()).toBe(0);
+  });
+
+  it("does not count presses after the song is over", () => {
+    const { session, done } = setup();
+    session.onNote(on(60), 100);
+    session.onNote(on(62), 200);
+    expect(done()).toBe(1);
+    session.onNote(on(61), 300);
+    expect(session.wrong()).toBe(0);
+  });
+});

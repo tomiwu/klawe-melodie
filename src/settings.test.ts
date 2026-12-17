@@ -115,6 +115,8 @@ describe("game options (PRD D6, D11, D12)", () => {
       handView: false,
       fingering: "oneHand",
       cameraCheck: false,
+      tree: false,
+      treeAddress: "192.168.20.12",
     });
     expect(loadOptions(fakeStorage())).toEqual(DEFAULT_OPTIONS);
   });
@@ -129,6 +131,8 @@ describe("game options (PRD D6, D11, D12)", () => {
       handView: true,
       fingering: "twoHands",
       cameraCheck: true,
+      tree: true,
+      treeAddress: "choinka.local:8080",
     } as const;
     saveOptions(storage, options);
     expect(JSON.parse(storage.data[OPTIONS_KEY] ?? "")).toEqual(options);
@@ -161,6 +165,8 @@ describe("game options (PRD D6, D11, D12)", () => {
       handView: false,
       fingering: "oneHand",
       cameraCheck: false,
+      tree: false,
+      treeAddress: "192.168.20.12",
     });
   });
 
@@ -236,5 +242,62 @@ describe("fingering option", () => {
     expect(loadOptions(fakeStorage({ [OPTIONS_KEY]: bad })).fingering).toBe(
       "oneHand",
     );
+  });
+});
+
+describe("tree options (issue 59)", () => {
+  const load = (stored: object) =>
+    loadOptions(fakeStorage({ [OPTIONS_KEY]: JSON.stringify(stored) }));
+
+  it("is off by default with the address of the living room tree", () => {
+    expect(DEFAULT_OPTIONS.tree).toBe(false);
+    expect(DEFAULT_OPTIONS.treeAddress).toBe("192.168.20.12");
+  });
+
+  it("loads options saved before the tree existed", () => {
+    const old = {
+      mode: "listen",
+      speed: 80,
+      hints: false,
+      program: 8,
+      handView: true,
+      fingering: "none",
+      cameraCheck: true,
+    };
+    expect(load(old)).toEqual({
+      ...old,
+      tree: false,
+      treeAddress: "192.168.20.12",
+    });
+  });
+
+  it("keeps a stored switch and replaces a bad one", () => {
+    expect(load({ tree: true }).tree).toBe(true);
+    expect(load({ tree: "yes" }).tree).toBe(false);
+  });
+
+  it("keeps a good address in its short form", () => {
+    expect(load({ treeAddress: "10.0.0.5:81" }).treeAddress).toBe(
+      "10.0.0.5:81",
+    );
+    expect(load({ treeAddress: " http://tree.lan/ " }).treeAddress).toBe(
+      "tree.lan",
+    );
+  });
+
+  it.each(["", "https://tree", "a b", 5, null, "tree/api"])(
+    "replaces the bad address %j",
+    (treeAddress) => {
+      expect(load({ treeAddress }).treeAddress).toBe("192.168.20.12");
+    },
+  );
+
+  it("does not save a bad address", () => {
+    const storage = fakeStorage();
+    saveOptions(storage, { ...DEFAULT_OPTIONS, treeAddress: "https://x" });
+    const stored = JSON.parse(storage.data[OPTIONS_KEY] ?? "") as {
+      treeAddress: string;
+    };
+    expect(stored.treeAddress).toBe("192.168.20.12");
   });
 });

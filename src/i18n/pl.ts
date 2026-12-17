@@ -44,6 +44,21 @@ export const pl = {
       73: "Flet",
     },
   },
+  tree: {
+    heading: "Choinka",
+    toggle: "Świeć choinką",
+    addressLabel: "Adres choinki",
+    check: "Sprawdź połączenie",
+    status: {
+      checking: "Sprawdzam połączenie…",
+      ok: "Połączono z choinką",
+      http: "Choinka odpowiedziała błędem",
+      network:
+        "Brak połączenia z choinką. Poproś rodzica: Zezwól na dostęp do sieci lokalnej w Chrome dla tej strony",
+      badAddress: "Nieprawidłowy adres choinki",
+    },
+    warning: "Choinka nie odpowiada. Gra działa dalej.",
+  },
   hands: {
     L: "L",
     R: "P",

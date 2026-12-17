@@ -10,6 +10,8 @@ import {
   setMode,
   setSong,
   setSpeed,
+  setTree,
+  setTreeAddress,
   transition,
   type Nav,
   type UiState,
@@ -101,6 +103,25 @@ describe("option changes on the home screen", () => {
     const playing = transition(home, "play");
     expect(setCameraCheck(playing, true)).toBe(playing);
   });
+
+  it("sets the tree switch on the home screen only", () => {
+    expect(home.options.tree).toBe(false);
+    expect(setTree(home, true).options.tree).toBe(true);
+    const playing = transition(home, "play");
+    expect(setTree(playing, true)).toBe(playing);
+  });
+
+  it("sets a good tree address in its short form", () => {
+    const next = setTreeAddress(home, "http://choinka.local:8080/");
+    expect(next.options.treeAddress).toBe("choinka.local:8080");
+  });
+
+  it.each(["", "https://tree", "a b"])(
+    "ignores the bad tree address %j",
+    (text) => {
+      expect(setTreeAddress(home, text)).toBe(home);
+    },
+  );
 
   it("sets the program", () => {
     expect(setProgram(home, 73).options.program).toBe(73);

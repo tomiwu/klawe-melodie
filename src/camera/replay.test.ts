@@ -108,6 +108,8 @@ async function replay(events: Timed[], poseAt: PoseAt) {
     debug: false,
     renderMonitor: () => undefined,
     download: () => undefined,
+    fetch: () => Promise.reject(new Error("no network in tests")),
+    schedule: () => () => undefined,
   });
   await app.start();
   app.setCameraAvailable(true);

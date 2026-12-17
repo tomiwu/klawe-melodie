@@ -260,3 +260,11 @@ describe("hand cue (issue 34)", () => {
     expect(session.hand()).toMatchObject({ index: 2, finger: 3 });
   });
 });
+
+describe("wrong presses (issue 59)", () => {
+  it("counts no wrong press in the mode Posłuchaj", () => {
+    const { session } = setup();
+    session.onNote({ type: "noteOn", note: 61, velocity: 90 }, 0);
+    expect(session.wrong()).toBe(0);
+  });
+});
