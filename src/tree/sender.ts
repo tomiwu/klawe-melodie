@@ -1,5 +1,5 @@
 export const MIN_GAP_MS = 50;
-export const MAX_QUEUE = 4;
+export const MAX_QUEUE = 64;
 
 export type Schedule = (run: () => void, ms: number) => () => void;
 

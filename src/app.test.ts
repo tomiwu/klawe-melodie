@@ -1548,15 +1548,14 @@ describe("app Christmas tree (issue 59)", () => {
       }
     });
 
-    it("keeps the newest 4 commands when many notes come at once", async () => {
+    it("keeps every note when many notes come at once", async () => {
       const harness = await ready();
       for (let pitch = 60; pitch < 70; pitch += 1) {
         harness.input.emit([0x90, pitch, 90]);
       }
-      await settle(harness, 500);
+      await settle(harness, 1000);
       const pitches = bodies(harness).map((body) => String(body).split(" ")[1]);
-      expect(pitches).toHaveLength(5);
-      expect(pitches.slice(1)).toEqual(["0.154", "0.231", "0.308", "0.385"]);
+      expect(pitches).toHaveLength(10);
     });
   });
 

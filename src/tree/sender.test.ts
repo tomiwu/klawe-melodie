@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fakeTime } from "../../test/support/fake-time";
-import { createSender } from "./sender";
+import { createSender, MAX_QUEUE } from "./sender";
 
 interface Call {
   name: string;
@@ -84,46 +84,54 @@ describe("sender", () => {
     }
   });
 
-  it("keeps at most 4 commands and drops the oldest", async () => {
+  it("keeps at most MAX_QUEUE commands and drops the oldest", async () => {
     const { sender, job, started, settle } = setup();
     const results: (string | null)[] = [];
-    for (const name of ["a", "b", "c", "d", "e", "f", "g"]) {
+    void sender.submit(job("first")).then((value) => results.push(value));
+    const waiting = Array.from(
+      { length: MAX_QUEUE + 2 },
+      (_, i) => `w${String(i)}`,
+    );
+    for (const name of waiting) {
       void sender.submit(job(name)).then((value) => results.push(value));
     }
     await Promise.resolve();
-    expect(started).toEqual(["a"]);
-    await settle("a");
-    expect(results).toEqual([null, null, "a"]);
+    expect(started).toEqual(["first"]);
+    await settle("first");
+    expect(results).toEqual([null, null, "first"]);
   });
 
   it("settles a dropped command with null", async () => {
     const { sender, job } = setup();
     const first = sender.submit(job("a"));
     const second = sender.submit(job("b"));
-    for (const name of ["c", "d", "e"]) void sender.submit(job(name));
-    const sixth = sender.submit(job("f"));
+    for (let i = 0; i < MAX_QUEUE; i += 1)
+      void sender.submit(job(`c${String(i)}`));
+    const last = sender.submit(job("last"));
     expect(await second).toBeNull();
     expect(first).toBeInstanceOf(Promise);
-    expect(sixth).toBeInstanceOf(Promise);
+    expect(last).toBeInstanceOf(Promise);
   });
 
   it("drops a plain command before an essential one", async () => {
     const { sender, job, settle, started, time } = setup();
     void sender.submit(job("a"));
     void sender.submit(job("keep"), true);
-    for (const name of ["b", "c", "d", "e"]) void sender.submit(job(name));
+    for (let i = 0; i < MAX_QUEUE; i += 1)
+      void sender.submit(job(`b${String(i)}`));
     await settle("a");
     time.advance(50);
     expect(started.slice(0, 2)).toEqual(["a", "keep"]);
-    expect(started).not.toContain("b");
+    expect(started).not.toContain("b0");
   });
 
   it("drops the oldest when only essential commands wait", async () => {
     const { sender, job } = setup();
     void sender.submit(job("a"));
-    const old = sender.submit(job("x1"), true);
-    for (const name of ["x2", "x3", "x4"]) void sender.submit(job(name), true);
-    void sender.submit(job("x5"), true);
+    const old = sender.submit(job("x0"), true);
+    for (let i = 1; i <= MAX_QUEUE; i += 1) {
+      void sender.submit(job(`x${String(i)}`), true);
+    }
     expect(await old).toBeNull();
   });
 
