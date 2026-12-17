@@ -89,6 +89,18 @@ const flush = async (): Promise<void> => {
 };
 
 describe("createFingerCheck", () => {
+  it("samples a synthetic pose between delayed ticks without reusing stale camera data", async () => {
+    for (const sampleOnDemand of [false, true]) {
+      const { source } = fakeSource(() => frameOf(0));
+      const test = setup(() => Promise.resolve({ ...source, sampleOnDemand }));
+      test.check.start(range);
+      await flush();
+      expect(test.check.closest?.(378)).toEqual(
+        sampleOnDemand ? frameOf(378) : null,
+      );
+    }
+  });
+
   it("shows nothing and loads nothing before start", () => {
     let opened = 0;
     const test = setup(() => {

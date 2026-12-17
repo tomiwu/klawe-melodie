@@ -23,6 +23,7 @@ export class CameraFailure extends Error {
 const PROBLEMS: readonly CameraProblem[] = ["noCamera", "denied", "model"];
 
 export interface Source {
+  sampleOnDemand?: boolean;
   detect: (nowMs: number) => HandFrame;
   close: () => void;
 }
@@ -160,8 +161,12 @@ export function createFingerCheck(deps: CheckDeps): FingerCheck {
     }, FEEDBACK_MS);
   };
 
+  const closest = (now: number) =>
+    run?.source?.sampleOnDemand
+      ? run.source.detect(now)
+      : buffer.closest(now, MAX_GAP_MS);
   return {
-    closest: (now) => buffer.closest(now, MAX_GAP_MS),
+    closest,
     start: (range) => {
       if (run !== null) return;
       const current: Run = {
@@ -194,7 +199,7 @@ export function createFingerCheck(deps: CheckDeps): FingerCheck {
     },
     press: (pitch, expected, nowMs) => {
       if (run?.source == null) return;
-      const frame = buffer.closest(nowMs, MAX_GAP_MS);
+      const frame = closest(nowMs);
       showResult(run.checker.press(pitch, expected, frame));
       deps.onCalibration?.(run.checker.calibration());
     },

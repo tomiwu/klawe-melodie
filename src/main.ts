@@ -734,6 +734,7 @@ async function openSource(
     const start = performance.now();
     const still = new URLSearchParams(location.search).has("still");
     return {
+      sampleOnDemand: true,
       detect: (now) => fixtureFrame(now, still ? 3000 : now - start),
       close: () => undefined,
     };
