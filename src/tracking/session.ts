@@ -9,6 +9,7 @@ import type { HandFrame, Joint, Side } from "../camera/types";
 import type { RecordedEvent } from "../midi/recording";
 import type { Refinement } from "./refinement";
 import type { Camera } from "../world/camera";
+import type { Controls } from "./display";
 
 export type Id = { side: Side; finger: 1 | 2 | 3 | 4 | 5 };
 export type Tip = Id & { measured: Joint; under: number | null };
@@ -65,6 +66,7 @@ export type Input =
     };
 export type Sample =
   | Input
+  | { kind: "controls"; value: Controls }
   | { kind: "midiRaw"; event: RecordedEvent }
   | {
       kind: "videoFrame";
@@ -94,6 +96,7 @@ export type Sample =
   | { kind: "mark"; t: number; text: string; onSeq?: number };
 export type Entry = { seq: number; receivedMs: number } & Sample;
 export type Session = {
+  controls?: Controls;
   version: 1 | 2;
   sessionStartMs?: number;
   sessionEndMs?: number;

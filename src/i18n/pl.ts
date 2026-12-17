@@ -68,6 +68,9 @@ export const pl = {
   },
   tracking: {
     world: "Widok świata 3D",
+    threshold: "Próg pewności palca",
+    latency: "Opóźnienie",
+    delays: ["0 klatek", "1 klatka", "2 klatki"],
     noWorld: "Widok 3D jest niedostępny.",
     visible: "Widoczne klawisze",
     projection: "Błąd reprojekcji",
@@ -119,6 +122,7 @@ export const pl = {
     scores: "Odległość · Pewność (wynik względny) · Powód · Błąd styku",
     unknown: "Brak przypisania",
     reasons: {
+      confidence: "za mała pewność palca",
       outOfView: "poza polem widzenia kamery",
       matched: "dopasowanie",
       stale: "za stara klatka",

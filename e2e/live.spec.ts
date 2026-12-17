@@ -201,7 +201,9 @@ test("records exit and return times without a note or a predicted label", async 
 }) => {
   await installFakeMidi(page);
   await page.goto("./?debug=1&hands=fixture&still");
-  await page.locator("#monitor select").selectOption({ index: 4 });
+  await page
+    .locator("#monitor fieldset:has(article) select")
+    .selectOption({ index: 4 });
   for (const name of [
     "Test na żywo",
     "Pomiń",

@@ -47,6 +47,12 @@ import {
 } from "./tracking/video";
 import { atRender, detector, proposed } from "./tracking/detection";
 import { snapshot } from "./world/snapshot";
+import {
+  confident,
+  defaults,
+  presentation,
+  type Controls,
+} from "./tracking/display";
 import type { createWorldView } from "./world/view";
 import { guide, protocols, targetKeys, type Task } from "./tracking/protocol";
 import { keyboardMap, type Pose } from "./hands3d/retarget";
@@ -296,7 +302,8 @@ async function loadPlayView(
       const output =
         lab === "review"
           ? playbackOutput
-          : (playbackOutput ?? atRender(detected, log.time(now)));
+          : (playbackOutput ??
+            atRender(displayed, log.time(now) - displayOffset));
       const pads = rigs.flatMap((rig) => rig.apply(output));
       poses = rigs.map(({ side, root, directions }) => {
         const press = output?.held.findLast((d) => d.chosen?.side === side);
@@ -731,7 +738,7 @@ const CAMERA_WIDTH = 320;
 const CAMERA_HEIGHT = 240;
 const log = recorder(
   {
-    build: "astra-world-2",
+    build: "astra-world-3",
     model: synthetic ? "fixture" : "hand_landmarker.task",
     mirrored: !synthetic,
     imageSize: [CAMERA_WIDTH, CAMERA_HEIGHT],
@@ -744,14 +751,33 @@ let observe: ((e: Entry) => void) | undefined;
 let detect = detector(alignment(log.session()));
 let detected: Output | undefined;
 let playbackOutput: Output | undefined;
+let controls = defaults;
+let displayed: Output | undefined;
+let displayOffset = 0;
+const frames = presentation();
+let drawWorld: ((o?: Output) => void) | undefined;
+function present() {
+  displayed = frames.read(controls);
+  if (lab === "review") playbackOutput = displayed;
+  displayOffset = frames.latestTime() - (displayed?.t ?? 0);
+  drawWorld?.(displayed);
+}
+function display(output: Output, kind: Entry["kind"]) {
+  if (kind === "reset") frames.clear();
+  frames.push(output, kind === "camera");
+  present();
+}
 function resetDetection() {
   detected = undefined;
+  frames.clear();
+  present();
   detect = detector(alignment(log.session()));
 }
 function publish(sample: Sample) {
   const entry = log.add(sample);
   if (isInput(entry)) {
     detected = detect(entry);
+    if (lab !== "review") display(detected, entry.kind);
     const output = log.add({ kind: "output", value: detected });
     observe?.(entry);
     observe?.(output);
@@ -819,15 +845,16 @@ function diagnostics(section: HTMLElement) {
     };
     for (const h of output?.hands ?? [])
       for (const tip of h.tips) point(tip.measured, "●", "#197bdd");
-    for (const d of output?.held ?? [])
+    for (const d of displayed?.held ?? [])
       if (d.contact) point(d.contact, "×", "#d93728");
     for (const pad of pads) point(pad, "○", "#009465");
   }
   const errors = new Map<number, string>();
   const labels = new Map<number, string>();
   const decisions = new Map<number, Decision>();
-  function detail(d: Decision) {
-    decisions.set(d.onSeq, d);
+  function detail(raw: Decision) {
+    decisions.set(raw.onSeq, raw);
+    const d = confident(raw, controls.threshold);
     const row = rows.get(d.onSeq);
     const summary = row?.querySelector("summary");
     if (!row || !summary) return;
@@ -941,7 +968,15 @@ function diagnostics(section: HTMLElement) {
     row.dataset["marked"] = "true";
     row.scrollIntoView({ block: "nearest" });
   }
-  return { show, clear, focus };
+  return {
+    show,
+    clear,
+    focus,
+    refresh: () => {
+      decisions.forEach(detail);
+      plot([]);
+    },
+  };
 }
 
 function keyName(pitch: number) {
@@ -1234,6 +1269,46 @@ function replayVideo(section: HTMLElement) {
   return { video, clear, load, sync };
 }
 
+function tuning(section: HTMLElement, change: (value: Controls) => void) {
+  const ui = pl.tracking;
+  const box = document.createElement("fieldset");
+  const threshold = document.createElement("input");
+  threshold.type = "range";
+  threshold.min = "0";
+  threshold.max = "1";
+  threshold.step = "0.01";
+  threshold.setAttribute("aria-label", ui.threshold);
+  const score = document.createElement("span");
+  const latency = document.createElement("select");
+  latency.setAttribute("aria-label", ui.latency);
+  ui.delays.forEach((name, i) => {
+    latency.add(new Option(name, String(i)));
+  });
+  box.append(
+    ui.threshold,
+    " ",
+    score,
+    threshold,
+    document.createElement("br"),
+    ui.latency,
+    ": ",
+    latency,
+  );
+  section.append(box);
+  const update = () => {
+    change({
+      threshold: threshold.valueAsNumber,
+      latency: latency.selectedIndex as Controls["latency"],
+    });
+  };
+  threshold.oninput = latency.onchange = update;
+  return (value: Controls) => {
+    threshold.value = String(value.threshold);
+    score.textContent = value.threshold.toFixed(2);
+    latency.selectedIndex = value.latency;
+  };
+}
+
 function worldPanel(section: HTMLElement) {
   const ui = pl.tracking;
   const button = document.createElement("button");
@@ -1320,7 +1395,22 @@ function sessionControls(
   );
   live.hidden = offline;
   section.append(live);
-  const drawWorld = worldPanel(section);
+  drawWorld = worldPanel(section);
+  let override = false;
+  function configure(value: Controls) {
+    controls = value;
+    showControls(value);
+    present();
+    panel.refresh();
+    if (lab === "review")
+      reviewKeys(playbackOutput?.held.map((d) => d.pitch) ?? []);
+  }
+  const showControls = tuning(section, (value) => {
+    override = true;
+    configure(value);
+    if (log.active()) log.add({ kind: "controls", value });
+  });
+  showControls(controls);
   if (!offline && !synthetic) {
     const info = document.createElement("p");
     info.textContent = pl.tracking.captureInfo;
@@ -1367,6 +1457,8 @@ function sessionControls(
     reset();
     loaded = undefined;
     log.start();
+    log.session().controls = controls;
+    override = false;
     base = sessionName(new Date());
     recording = stopVideo = undefined;
     movie.clear();
@@ -1433,7 +1525,9 @@ function sessionControls(
   function reset() {
     notice.textContent = "";
     playbackOutput = undefined;
-    drawWorld();
+    frames.clear();
+    displayed = undefined;
+    drawWorld?.();
     cancelAnimationFrame(animation);
     clock = undefined;
     panel.clear();
@@ -1454,30 +1548,35 @@ function sessionControls(
       setLab("review");
     close.hidden = lab !== "review";
     const run = detector(alignment(session));
+    if (!override) configure(session.controls ?? defaults);
+    let source: Entry["kind"] = "camera";
     clock = replay(
       session,
       (e) => {
         panel.show(e);
+        source = e.kind;
         if (saved) return;
-        playbackOutput = run(e);
-        drawWorld(playbackOutput);
+        const output = run(e);
+        display(output, e.kind);
         panel.show({
           kind: "output",
-          value: playbackOutput,
+          value: output,
           seq: e.seq,
           receivedMs: e.receivedMs,
         });
       },
       (e) => {
+        if (!override && e.kind === "controls") configure(e.value);
         if (saved && e.kind === "output") {
-          playbackOutput = e.value;
-          drawWorld(playbackOutput);
+          display(e.value, source);
+          source = "camera";
           panel.show(e);
         }
         if (e.kind === "label" || e.kind === "mark" || e.kind === "render")
           panel.show(e);
         if (e.kind === "render" && playbackOutput) {
-          playbackOutput = atRender(playbackOutput, e.t) ?? playbackOutput;
+          playbackOutput =
+            atRender(playbackOutput, e.t - displayOffset) ?? playbackOutput;
           reviewKeys(playbackOutput.held.map((d) => d.pitch));
         }
       },
@@ -1495,6 +1594,7 @@ function sessionControls(
       .text()
       .then((text) => {
         loaded = readSession(text);
+        override = false;
         stop.click();
         base = selected.name.replace(/\.json$/i, "");
         recording = stopVideo = undefined;
@@ -1622,7 +1722,6 @@ function sessionControls(
   section.append(extra);
   const panel = diagnostics(extra);
   observe = (e) => {
-    if (!clock && e.kind === "output") drawWorld(e.value);
     if (log.active() && e.kind === "midi") {
       if (noteRow(e)?.type === "noteOn") lastOn = e.seq;
       capture?.receive(e);
@@ -2064,8 +2163,10 @@ function buildFingerCheck(container: HTMLElement) {
     publish({ kind: "reset", t: log.time() });
   }
   const check = createFingerCheck({
-    assigned: (pitch) =>
-      detected?.held.find((d) => d.pitch === pitch)?.chosen ?? null,
+    assigned: (pitch) => {
+      const d = detected?.held.find((d) => d.pitch === pitch);
+      return d ? confident(d, controls.threshold).chosen : null;
+    },
     onCalibration: (cal) => {
       if (log.active())
         log.add({ kind: "calibration", t: log.time(), value: cal });
