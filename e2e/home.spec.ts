@@ -49,7 +49,7 @@ test("the options survive a reload", async ({ page }) => {
   expect(
     await page.evaluate((key) => localStorage.getItem(key), OPTIONS_KEY),
   ).toBe(
-    '{"mode":"listen","speed":35,"hints":false,"program":0,"handView":false}',
+    '{"mode":"listen","speed":35,"hints":false,"program":0,"handView":false,"fingering":"oneHand"}',
   );
   await page.reload();
   await expect(page.getByRole("button", { name: "Posłuchaj" })).toHaveAttribute(

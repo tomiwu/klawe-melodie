@@ -313,3 +313,23 @@ describe("hand view option (issue 34)", () => {
     }
   });
 });
+
+describe("fingering option", () => {
+  it("has the setting Palcowanie with the three methods, one hand by default", () => {
+    const form = buildView(home).home;
+    expect(form?.fingeringLabel).toBe("Palcowanie");
+    expect(form?.fingerings).toEqual([
+      { id: "oneHand", label: "Jedna ręka", selected: true },
+      { id: "twoHands", label: "Dwie ręce na zmianę", selected: false },
+      { id: "none", label: "Bez palców", selected: false },
+    ]);
+  });
+
+  it("marks the chosen method", () => {
+    const options = { ...DEFAULT_OPTIONS, fingering: "none" } as const;
+    const selected = buildView({ ...home, options }).home?.fingerings.find(
+      (item) => item.selected,
+    );
+    expect(selected?.id).toBe("none");
+  });
+});

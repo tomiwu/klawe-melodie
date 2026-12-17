@@ -41,7 +41,7 @@ import {
 import { isMonitorShortcut, type MonitorView } from "./ui/monitor-panel";
 import { loadSongs } from "./songs/load";
 import type { Song } from "./songs/types";
-import type { Mode } from "./settings";
+import type { FingeringMethod, Mode } from "./settings";
 import type {
   Choice,
   HomeForm,
@@ -289,6 +289,7 @@ function buildHandStage(
     setCue: (next) => {
       current = next;
       container.dataset["finger"] = String(next?.finger ?? "");
+      container.dataset["hand"] = next?.hand ?? "";
       container.dataset["position"] = String(next?.position ?? "");
       container.dataset["pitch"] = String(next?.pitch ?? "");
     },
@@ -326,6 +327,7 @@ interface HomeHandlers {
   onSpeed: (percent: number) => void;
   onHints: (on: boolean) => void;
   onHandView: (on: boolean) => void;
+  onFingering: (method: FingeringMethod) => void;
   onSound: (program: number) => void;
   onAction: (action: AppAction) => void;
 }
@@ -388,6 +390,10 @@ function makeHomeForm(form: HomeForm, on: HomeHandlers): HTMLElement[] {
     makeSlider(form.speed, on.onSpeed),
     makeSwitch("hints", form.hints, on.onHints),
     makeSwitch("hand-view", form.handView, on.onHandView),
+    makeText("span", "fingering-label", form.fingeringLabel),
+    makeChoices("fingering", form.fingerings, (id) => {
+      on.onFingering(id as FingeringMethod);
+    }),
     makeText("span", "sound-label", form.soundLabel),
     makeChoices("sound", form.sounds, (id) => {
       on.onSound(Number(id));
@@ -670,6 +676,9 @@ function start(
           },
           onHandView: (on) => {
             app.setHandView(on);
+          },
+          onFingering: (method) => {
+            app.setFingering(method);
           },
           onSound: (program) => {
             app.setProgram(program);

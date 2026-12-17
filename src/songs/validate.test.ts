@@ -101,3 +101,37 @@ describe("validateSong", () => {
     ]);
   });
 });
+
+describe("validateSong fingering override", () => {
+  const full = [
+    { hand: "R", finger: 1 },
+    { hand: "L", finger: 5 },
+  ] as const;
+
+  it("accepts a song without an override and a correct override", () => {
+    expect(validateSong(song({ fingering: full }))).toEqual([]);
+  });
+
+  it("rejects an override with a wrong number of entries", () => {
+    expect(validateSong(song({ fingering: [full[0]] }))).toEqual([
+      "fingering has 1 entries but the song has 2 notes",
+    ]);
+  });
+
+  it("rejects a hand that is not L or R", () => {
+    const fingering = [
+      { hand: "X", finger: 1 },
+      full[1],
+    ] as unknown as Song["fingering"];
+    expect(validateSong(song({ fingering }))).toEqual([
+      'fingering 0: hand "X" is not L or R',
+    ]);
+  });
+
+  it.each([0, 6, 2.5, Number.NaN])("rejects the finger %s", (finger) => {
+    const fingering = [full[0], { hand: "R", finger }] as const;
+    expect(validateSong(song({ fingering }))).toEqual([
+      `fingering 1: finger ${String(finger)} is not a whole number from 1 to 5`,
+    ]);
+  });
+});

@@ -1,6 +1,7 @@
 import { pl } from "../i18n/pl";
 import type { ProbeState } from "../midi/probe";
 import {
+  FINGERINGS,
   MODES,
   PROGRAMS,
   SPEED_MAX,
@@ -51,6 +52,8 @@ export interface HomeForm {
   speed: SpeedSlider;
   hints: KeyboardSwitch;
   handView: KeyboardSwitch;
+  fingeringLabel: string;
+  fingerings: Choice[];
   soundLabel: string;
   sounds: Choice[];
   play: ViewButton;
@@ -126,6 +129,12 @@ function homeForm(model: AppModel): HomeForm {
     },
     hints: { label: pl.home.hints, checked: options.hints },
     handView: { label: pl.home.handView, checked: options.handView },
+    fingeringLabel: pl.home.fingering,
+    fingerings: FINGERINGS.map((method) => ({
+      id: method,
+      label: pl.home.fingeringNames[method],
+      selected: method === options.fingering,
+    })),
     soundLabel: pl.home.sound,
     sounds: PROGRAMS.map((program) => ({
       id: String(program),

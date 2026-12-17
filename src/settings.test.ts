@@ -113,6 +113,7 @@ describe("game options (PRD D6, D11, D12)", () => {
       hints: true,
       program: 0,
       handView: false,
+      fingering: "oneHand",
     });
     expect(loadOptions(fakeStorage())).toEqual(DEFAULT_OPTIONS);
   });
@@ -125,6 +126,7 @@ describe("game options (PRD D6, D11, D12)", () => {
       hints: false,
       program: 73,
       handView: true,
+      fingering: "twoHands",
     } as const;
     saveOptions(storage, options);
     expect(JSON.parse(storage.data[OPTIONS_KEY] ?? "")).toEqual(options);
@@ -155,6 +157,7 @@ describe("game options (PRD D6, D11, D12)", () => {
       hints: false,
       program: 0,
       handView: false,
+      fingering: "oneHand",
     });
   });
 
@@ -206,5 +209,18 @@ describe("game options (PRD D6, D11, D12)", () => {
     const storage = fakeStorage();
     saveOptions(storage, { ...DEFAULT_OPTIONS, speed: 1000 });
     expect(loadOptions(storage).speed).toBe(100);
+  });
+});
+
+describe("fingering option", () => {
+  it("loads a stored method and falls back to one hand for a bad value", () => {
+    const good = JSON.stringify({ fingering: "twoHands" });
+    expect(loadOptions(fakeStorage({ [OPTIONS_KEY]: good })).fingering).toBe(
+      "twoHands",
+    );
+    const bad = JSON.stringify({ fingering: "threeHands" });
+    expect(loadOptions(fakeStorage({ [OPTIONS_KEY]: bad })).fingering).toBe(
+      "oneHand",
+    );
   });
 });

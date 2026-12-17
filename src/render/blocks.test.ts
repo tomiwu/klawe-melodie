@@ -472,11 +472,33 @@ describe("finger badge (issue 34)", () => {
     const canvas = createFakeCanvas();
     drawBlock(canvas, lane(72), rect, 72, false, false, 3);
     const [circle] = canvas.of("arc");
-    expect(circle?.fillStyle).toBe("white");
+    expect(circle?.fillStyle).toBe("#ffffff");
     expect(Number(circle?.args[1])).toBeGreaterThan(530 + 100);
     expect(Number(circle?.args[1])).toBeLessThan(680);
     const [text] = canvas.of("fillText");
     expect(text?.args[0]).toBe("3");
+  });
+
+  it("draws the Polish hand letter with the number on a coloured badge", () => {
+    const left = createFakeCanvas();
+    drawBlock(left, lane(72), rect, 72, false, false, 3, "L");
+    const right = createFakeCanvas();
+    drawBlock(right, lane(72), rect, 72, false, false, 3, "R");
+    expect(left.of("fillText")[0]?.args[0]).toBe("L3");
+    expect(right.of("fillText")[0]?.args[0]).toBe("P3");
+    const fills = [left, right].map((canvas) => canvas.of("arc")[0]?.fillStyle);
+    expect(fills[0]).not.toBe(fills[1]);
+    expect(fills).not.toContain("#ffffff");
+  });
+
+  it("takes the hand of the finger mark of the scene", () => {
+    const canvas = createFakeCanvas();
+    drawGame(canvas, frame, {
+      ...scene,
+      finger: { index: 1, number: 2, hand: "R" },
+    });
+    const texts = canvas.of("fillText").map((call) => call.args[0]);
+    expect(texts).toContain("P2");
   });
 
   it("moves the label above the badge", () => {

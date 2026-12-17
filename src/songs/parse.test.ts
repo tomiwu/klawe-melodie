@@ -98,3 +98,57 @@ describe("songFromJson", () => {
     ]);
   });
 });
+
+describe("songFromJson fingering override", () => {
+  const steps = [
+    [67, 1],
+    [69, 1],
+  ];
+
+  it("keeps a valid override on the song", () => {
+    const fingering = [
+      { hand: "R", finger: 3 },
+      { hand: "L", finger: 2 },
+    ];
+    const result = songFromJson({ ...valid(), steps, fingering });
+    expect(result.ok && result.song.fingering).toEqual(fingering);
+  });
+
+  it("builds a song without the field when the file has no override", () => {
+    const result = songFromJson({ ...valid(), steps });
+    expect(result.ok && "fingering" in result.song).toBe(false);
+  });
+
+  it("rejects an override that is not a list", () => {
+    expect(errorsOf({ ...valid(), steps, fingering: "R3" })).toEqual([
+      'field "fingering" is not a list',
+    ]);
+  });
+
+  it("rejects an entry that is not a hand and a finger", () => {
+    const fingering = [{ hand: "R", finger: 3 }, [2]];
+    expect(errorsOf({ ...valid(), steps, fingering })).toEqual([
+      'fingering 1 is not { "hand", "finger" }',
+    ]);
+  });
+
+  it("rejects the song with the message of the validation", () => {
+    const fingering = [
+      { hand: "R", finger: 9 },
+      { hand: "R", finger: 1 },
+    ];
+    expect(errorsOf({ ...valid(), steps, fingering })).toEqual([
+      "fingering 0: finger 9 is not a whole number from 1 to 5",
+    ]);
+  });
+
+  it("reports the shape of the override next to a missing steps field", () => {
+    const file = Object.fromEntries(
+      Object.entries(valid()).filter(([key]) => key !== "steps"),
+    );
+    expect(errorsOf({ ...file, fingering: 1 })).toEqual([
+      'field "steps" is missing',
+      'field "fingering" is not a list',
+    ]);
+  });
+});

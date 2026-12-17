@@ -27,6 +27,10 @@ export function handX(position: number): number {
   return keyX(thumb) ?? 0.5;
 }
 
+export function thumbX(thumb: number): number {
+  return keyX(thumb) ?? 0.5;
+}
+
 export function fingerX(finger: number): number {
   return finger - 1;
 }

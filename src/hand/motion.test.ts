@@ -1,13 +1,21 @@
 import { describe, expect, it } from "vitest";
 import type { HandCue } from "./guide";
 import { handX } from "./layout";
+import { POSITIONS } from "./positions";
 import { initialPose, stepPose, type HandPose } from "./motion";
 
 const cue = (
   index: number,
   position: number,
   finger: number | null,
-): HandCue => ({ index, pitch: 60, position, finger });
+): HandCue => ({
+  index,
+  pitch: 60,
+  position,
+  finger,
+  hand: null,
+  thumb: POSITIONS[position]?.keys[0] ?? 60,
+});
 
 function run(pose: HandPose, target: HandCue | null, ms: number): HandPose {
   let next = pose;

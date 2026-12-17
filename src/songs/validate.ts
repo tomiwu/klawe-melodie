@@ -1,4 +1,4 @@
-import type { Song, SongNote } from "./types";
+import type { NoteFinger, Song, SongNote } from "./types";
 
 const MIN_PITCH = 60;
 const MAX_PITCH = 84;
@@ -64,6 +64,39 @@ function orderErrors(notes: readonly SongNote[]): string[] {
   });
 }
 
+const MIN_FINGER = 1;
+const MAX_FINGER = 5;
+
+function handErrors(entry: NoteFinger, index: number): string[] {
+  const hand: string = entry.hand;
+  return hand === "L" || hand === "R"
+    ? []
+    : [`fingering ${n(index)}: hand "${hand}" is not L or R`];
+}
+
+function isFinger(value: number): boolean {
+  return Number.isInteger(value) && value >= MIN_FINGER && value <= MAX_FINGER;
+}
+
+function fingerErrors(entry: NoteFinger, index: number): string[] {
+  const finger = isFinger(entry.finger)
+    ? []
+    : [
+        `fingering ${n(index)}: finger ${n(entry.finger)} is not a whole number from ${n(MIN_FINGER)} to ${n(MAX_FINGER)}`,
+      ];
+  return [...handErrors(entry, index), ...finger];
+}
+
+function fingeringErrors(song: Song): string[] {
+  const { fingering } = song;
+  if (fingering === undefined) return [];
+  if (fingering.length !== song.notes.length)
+    return [
+      `fingering has ${n(fingering.length)} entries but the song has ${n(song.notes.length)} notes`,
+    ];
+  return fingering.flatMap(fingerErrors);
+}
+
 export function validateSong(song: Song): string[] {
   if (song.notes.length === 0)
     return [...headerErrors(song), "the song has no notes"];
@@ -71,5 +104,6 @@ export function validateSong(song: Song): string[] {
     ...headerErrors(song),
     ...song.notes.flatMap(noteErrors),
     ...orderErrors(song.notes),
+    ...fingeringErrors(song),
   ];
 }

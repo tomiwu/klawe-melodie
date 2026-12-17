@@ -1,3 +1,6 @@
+import type { Hand } from "../songs/types";
+import { planStates } from "./planner";
+
 interface HandPosition {
   readonly name: string;
   readonly keys: readonly number[];
@@ -8,11 +11,14 @@ export const POSITIONS: readonly HandPosition[] = [
   { name: "P2", keys: [67, 69, 71, 72, 74] },
   { name: "P3", keys: [72, 74, 76, 77, 79] },
   { name: "P4", keys: [79, 81, 83, 84] },
+  { name: "P5", keys: [64, 65, 67, 69, 71] },
 ];
 
 export interface HandStep {
   position: number;
   finger: number | null;
+  hand: Hand | null;
+  thumb: number;
 }
 
 export function fingerOf(position: number, pitch: number): number | null {
@@ -26,26 +32,25 @@ function positionsWith(pitch: number): number[] {
   );
 }
 
-function nearest(candidates: readonly number[], from: number): number {
-  return candidates.reduce((best, next) =>
-    Math.abs(next - from) < Math.abs(best - from) ? next : best,
-  );
+function firstFingerRank(first: number | undefined): (state: number) => number {
+  return (state) =>
+    first !== undefined && fingerOf(state, first) === 5 ? 1 : 0;
 }
 
-export function choosePosition(current: number | null, pitch: number): number {
-  const here = current ?? -1;
-  const candidates = positionsWith(pitch);
-  if (candidates.length === 0) return Math.max(here, 0);
-  if (candidates.includes(here)) return here;
-  return nearest(candidates, here);
+function stepOf(position: number, pitch: number): HandStep {
+  return {
+    position,
+    finger: fingerOf(position, pitch),
+    hand: null,
+    thumb: POSITIONS[position]?.keys[0] ?? 60,
+  };
 }
 
 export function planHand(pitches: readonly number[]): HandStep[] {
-  const steps: HandStep[] = [];
-  let current: number | null = null;
-  for (const pitch of pitches) {
-    current = choosePosition(current, pitch);
-    steps.push({ position: current, finger: fingerOf(current, pitch) });
-  }
-  return steps;
+  const states = planStates({
+    allowed: pitches.map(positionsWith),
+    count: POSITIONS.length,
+    rank: firstFingerRank(pitches[0]),
+  });
+  return states.map((state, index) => stepOf(state, pitches[index] ?? 0));
 }

@@ -22,7 +22,7 @@ function setup() {
   const times: number[] = [];
   const hands: { pose: HandPose; cue: HandCue | null }[] = [];
   const cues: (HandCue | null)[] = [
-    { index: 0, pitch: 67, position: 0, finger: 5 },
+    { index: 0, pitch: 67, position: 0, finger: 5, hand: null, thumb: 60 },
   ];
   const game = { songSec: 1 } as unknown as GameScene;
   const order: string[] = [];

@@ -10,7 +10,8 @@ import { BLACK_PITCHES, WHITE_PITCHES, keyX } from "../hand/layout";
 import { colourOf, isBlackKey, isMiddleC } from "../notes/colours";
 import type { BlockFinger, GameScene } from "../render/blocks";
 import type { FallingNote } from "../render/layout";
-import { FINGERS, NO_BADGES, type BadgeSet } from "./badges";
+import type { Hand } from "../songs/types";
+import { FINGERS, HANDS, NO_BADGES, badgeKey, type BadgeSet } from "./badges";
 import type { LabelSet } from "./labels";
 import { layoutMarks } from "./marks";
 import { backZ, frontZ, isOnTrack } from "./timing";
@@ -46,6 +47,7 @@ export interface BarInfo {
   backZ: number;
   x: number;
   finger: number | null;
+  hand: Hand | null;
 }
 
 export interface BarPool {
@@ -118,22 +120,32 @@ function createSlot(parts: Parts, fallback: MeshBasicMaterial): Slot {
     label,
     dot,
     badge,
-    info: { pitch: 0, frontZ: 0, backZ: 0, x: 0, finger: null },
+    info: { pitch: 0, frontZ: 0, backZ: 0, x: 0, finger: null, hand: null },
   };
 }
 
-function badgeMaterials(badges: BadgeSet): Map<number, MeshBasicMaterial> {
-  const map = new Map<number, MeshBasicMaterial>();
-  for (const finger of FINGERS) {
-    const texture = badges.texture(finger);
-    if (texture === null) continue;
-    map.set(finger, new MeshBasicMaterial({ map: texture, transparent: true }));
+function badgeMaterials(badges: BadgeSet): Map<string, MeshBasicMaterial> {
+  const map = new Map<string, MeshBasicMaterial>();
+  for (const hand of HANDS) {
+    for (const finger of FINGERS) {
+      const texture = badges.texture(finger, hand);
+      if (texture === null) continue;
+      const material = new MeshBasicMaterial({
+        map: texture,
+        transparent: true,
+      });
+      map.set(badgeKey(finger, hand), material);
+    }
   }
   return map;
 }
 
 export function fingerOf(frame: BarFrame, index: number): number | null {
   return frame.finger?.index === index ? frame.finger.number : null;
+}
+
+export function handOf(frame: BarFrame, index: number): Hand | null {
+  return frame.finger?.index === index ? (frame.finger.hand ?? null) : null;
 }
 
 export function swayOf(frame: BarFrame, index: number): number {
@@ -175,7 +187,9 @@ export function createBarPool(
     const width = barWidth(pitch, frame.large);
     const text = frame.hints ? labels.material(pitch, frame.large) : null;
     const finger = fingerOf(frame, index);
-    const numberLook = finger === null ? undefined : badgeLooks.get(finger);
+    const hand = handOf(frame, index);
+    const numberLook =
+      finger === null ? undefined : badgeLooks.get(badgeKey(finger, hand));
     const marks = layoutMarks(length, width, numberLook !== undefined);
     const swayed = x + swayOf(frame, index);
     slot.group.position.set(swayed, barLift(pitch), (front + back) / 2);
@@ -197,6 +211,7 @@ export function createBarPool(
     slot.info.backZ = back;
     slot.info.x = swayed;
     slot.info.finger = marks.badgeVisible ? finger : null;
+    slot.info.hand = marks.badgeVisible ? hand : null;
   };
 
   const placeAll = (frame: BarFrame): number => {

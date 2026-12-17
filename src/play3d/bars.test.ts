@@ -58,6 +58,7 @@ describe("bar placement", () => {
         backZ: HIT_Z - 2 * UNITS_PER_SECOND,
         x: keyX(64),
         finger: null,
+        hand: null,
       },
     ]);
   });
@@ -263,6 +264,23 @@ describe("finger badge on a bar", () => {
     pool.update(withFinger(0, 5));
     const five = (slotsOf(pool)[0]?.children[3] as Mesh).material;
     expect(one).not.toBe(five);
+  });
+
+  it("uses a different badge texture for each hand, and reports the hand", () => {
+    const pool = createBarPool(NO_LABELS, createBadges(fakeCanvas));
+    const withHand = (hand: "L" | "R") => ({
+      ...withFinger(0, 2),
+      finger: { index: 0, number: 2, hand },
+    });
+    pool.update(withHand("L"));
+    const left = (slotsOf(pool)[0]?.children[3] as Mesh).material;
+    expect(pool.snapshot()[0]?.hand).toBe("L");
+    pool.update(withHand("R"));
+    const right = (slotsOf(pool)[0]?.children[3] as Mesh).material;
+    expect(pool.snapshot()[0]?.hand).toBe("R");
+    expect(left).not.toBe(right);
+    pool.update(withFinger(0, 2));
+    expect(pool.snapshot()[0]?.hand).toBeNull();
   });
 
   it("hides the badge when the bar is too short, or there is no badge texture", () => {

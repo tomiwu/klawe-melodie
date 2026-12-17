@@ -21,12 +21,14 @@ import {
   saveOptions,
   saveOutChannel,
   saveShowKeyboard,
+  type FingeringMethod,
   type Mode,
   type StorageLike,
 } from "./settings";
 import type { Song } from "./songs/types";
 import {
   initialState,
+  setFingering,
   setHandView,
   setHints,
   setMode,
@@ -76,6 +78,7 @@ export interface App {
   setSpeed: (percent: number) => void;
   setHints: (on: boolean) => void;
   setHandView: (on: boolean) => void;
+  setFingering: (method: FingeringMethod) => void;
   setProgram: (program: number) => void;
 }
 
@@ -202,6 +205,7 @@ export function createApp(deps: AppDeps): App {
         speed: ui.options.speed,
         hints: ui.options.hints,
         handView: ui.options.handView,
+        fingering: ui.options.fingering,
         channel: loadOutChannel(deps.storage),
         program: ui.options.program,
       },
@@ -359,6 +363,9 @@ export function createApp(deps: AppDeps): App {
     },
     setHandView: (on) => {
       change(setHandView(ui, on));
+    },
+    setFingering: (method) => {
+      change(setFingering(ui, method));
     },
     setProgram: (program) => {
       change(setProgram(ui, program));

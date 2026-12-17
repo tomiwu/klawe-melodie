@@ -44,6 +44,9 @@ export const OPTIONS_KEY = "klawe-melodie.options";
 export const MODES = ["listen", "findColour", "waitForMe"] as const;
 export type Mode = (typeof MODES)[number];
 
+export const FINGERINGS = ["oneHand", "twoHands", "none"] as const;
+export type FingeringMethod = (typeof FINGERINGS)[number];
+
 export const SPEED_MIN = 25;
 export const SPEED_MAX = 100;
 export const SPEED_STEP = 5;
@@ -57,6 +60,7 @@ export interface Options {
   hints: boolean;
   program: Program;
   handView: boolean;
+  fingering: FingeringMethod;
 }
 
 export const DEFAULT_OPTIONS: Options = {
@@ -65,6 +69,7 @@ export const DEFAULT_OPTIONS: Options = {
   hints: true,
   program: 0,
   handView: false,
+  fingering: "oneHand",
 };
 
 export function normaliseSpeed(value: unknown): number {
@@ -83,6 +88,10 @@ function isMode(value: unknown): value is Mode {
   return MODES.some((mode) => mode === value);
 }
 
+export function isFingering(value: unknown): value is FingeringMethod {
+  return FINGERINGS.some((method) => method === value);
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -96,22 +105,28 @@ function parseObject(text: string | null): Record<string, unknown> {
   }
 }
 
+function isBoolean(value: unknown): value is boolean {
+  return typeof value === "boolean";
+}
+
+function valid<T>(
+  value: unknown,
+  accepts: (value: unknown) => value is T,
+  fallback: T,
+): T {
+  return accepts(value) ? value : fallback;
+}
+
 export function loadOptions(storage: StorageLike): Options {
   const stored = parseObject(storage.getItem(OPTIONS_KEY));
+  const { mode, hints, program, handView, fingering } = DEFAULT_OPTIONS;
   return {
-    mode: isMode(stored["mode"]) ? stored["mode"] : DEFAULT_OPTIONS.mode,
+    mode: valid(stored["mode"], isMode, mode),
     speed: normaliseSpeed(stored["speed"]),
-    hints:
-      typeof stored["hints"] === "boolean"
-        ? stored["hints"]
-        : DEFAULT_OPTIONS.hints,
-    program: isProgram(stored["program"])
-      ? stored["program"]
-      : DEFAULT_OPTIONS.program,
-    handView:
-      typeof stored["handView"] === "boolean"
-        ? stored["handView"]
-        : DEFAULT_OPTIONS.handView,
+    hints: valid(stored["hints"], isBoolean, hints),
+    program: valid(stored["program"], isProgram, program),
+    handView: valid(stored["handView"], isBoolean, handView),
+    fingering: valid(stored["fingering"], isFingering, fingering),
   };
 }
 

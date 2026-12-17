@@ -1,3 +1,4 @@
+import type { FingeringMethod } from "../settings";
 import { blockFinger, createHandGuide, type HandCue } from "../hand/guide";
 import type { MidiSink } from "../midi/types";
 import type { GameScene } from "../render/blocks";
@@ -19,6 +20,7 @@ import { songSeconds, toFallingNotes } from "./wait-mode";
 interface ListenSessionOptions extends ListenOptions {
   hints?: boolean;
   handView?: boolean;
+  fingering?: FingeringMethod;
 }
 
 export function createListenSession(
@@ -28,7 +30,8 @@ export function createListenSession(
   onDone: () => void,
 ): Game {
   const notes = toFallingNotes(song);
-  const guide = options.handView === true ? createHandGuide(song) : null;
+  const guide =
+    options.handView === true ? createHandGuide(song, options.fingering) : null;
   const schedule = buildSchedule(song, options);
   const lastMs = endMs(schedule);
   let songMs = 0;

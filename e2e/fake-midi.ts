@@ -11,11 +11,14 @@ declare global {
       backZ: number;
       x: number;
       finger: number | null;
+      hand: "L" | "R" | null;
     }[];
     __playHand?: () => {
       visible: boolean;
       x: number;
       finger: number | null;
+      hand: "L" | "R" | null;
+      mirrored: boolean;
       down: number[];
     };
     __playPads?: () => {
