@@ -5,6 +5,7 @@ export interface MidiPortLike {
 }
 
 export interface MidiMessageEventLike {
+  readonly timeStamp?: number;
   readonly data: Uint8Array | null;
 }
 

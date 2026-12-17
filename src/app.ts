@@ -73,6 +73,7 @@ interface AppDeps {
   bus: NoteBus;
   render: (view: View) => void;
   onMidiIn: (count: number) => void;
+  onRawNote?: (data: Uint8Array, stamp: number) => void;
   onTarget: (pitches: readonly number[]) => void;
   onNoteIndex: (index: number) => void;
   onHand: (cue: HandCue | null) => void;
@@ -130,12 +131,13 @@ export function createApp(deps: AppDeps): App {
   let treeWarned = false;
   const monitor = createMonitor();
   let keyboardChoice = loadShowKeyboard(deps.storage);
-  const bindInput = createInputBinder((data) => {
+  const bindInput = createInputBinder((data, stamp) => {
+    const event = midiToNoteEvent(data);
+    if (event) deps.onRawNote?.(data, stamp ?? deps.clock.now());
     monitor.add("in", deps.clock.now(), data);
     drawMonitor();
     received += 1;
     deps.onMidiIn(received);
-    const event = midiToNoteEvent(data);
     if (event) deps.bus.emit(event);
   });
 

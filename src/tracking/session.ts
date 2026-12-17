@@ -1,0 +1,102 @@
+import type { Detection } from "../camera/detect";
+import type { Calibration } from "../camera/mapping";
+import type { HandFrame, Joint, Side } from "../camera/types";
+import type { RecordedEvent } from "../midi/recording";
+
+export type Id = { side: Side; finger: 1 | 2 | 3 | 4 | 5 };
+export type Tip = Id & { measured: Joint; under: number | null };
+export type Hand = {
+  side: Side;
+  state: "tracked" | "stale" | "lost";
+  scale: number;
+  joints: Joint[];
+  tips: Tip[];
+};
+export type Choice = Id & { distanceW: number; score: number };
+export type Decision = {
+  onSeq: number;
+  pitch: number;
+  frameMs: number | null;
+  ranked: Choice[];
+  chosen: Id | null;
+  reason: string;
+  margin: number | null;
+  contact: Joint | null;
+};
+export type Output = {
+  t: number;
+  hands: Hand[];
+  held: Decision[];
+  changes: Decision[];
+  calibration: Calibration | null;
+  drift: boolean;
+};
+export type Input =
+  | { kind: "camera"; frame: HandFrame; estimatedTime: boolean }
+  | { kind: "keyboard"; t: number; result: Detection }
+  | { kind: "midi"; event: RecordedEvent };
+export type Sample =
+  | Input
+  | { kind: "output"; value: Output }
+  | { kind: "render"; t: number; pads: (Id & Joint)[] }
+  | { kind: "label"; onSeq: number; actual: Id | null }
+  | { kind: "mark"; t: number; text: string };
+export type Entry = { seq: number; receivedMs: number } & Sample;
+export type Session = {
+  version: 1;
+  build: string;
+  model: string;
+  mirrored: boolean;
+  imageSize: [number, number];
+  offsetMs: number;
+  entries: Entry[];
+};
+
+export function recorder(
+  meta: Omit<Session, "version" | "entries">,
+  now: () => number,
+) {
+  const empty = (): Session => ({ ...meta, version: 1, entries: [] });
+  let session = empty();
+  let origin = 0;
+  let active = false;
+  let seq = 0;
+  const time = (stamp = now()) => stamp - origin;
+  return {
+    time,
+    start() {
+      origin = now();
+      seq = 0;
+      session = empty();
+      active = true;
+    },
+    stop() {
+      active = false;
+    },
+    active: () => active,
+    session: () => session,
+    add(sample: Sample): Entry {
+      const entry = { ...sample, seq: ++seq, receivedMs: time() };
+      if (active) session.entries.push(entry);
+      return entry;
+    },
+  };
+}
+
+function ordered(entry: Entry, index: number, entries: Entry[]) {
+  return (
+    entry.seq === index + 1 &&
+    entry.receivedMs >= (entries[index - 1]?.receivedMs ?? 0)
+  );
+}
+
+export function readSession(text: string): Session {
+  const session = JSON.parse(text) as Partial<Session>;
+  if (
+    session.version !== 1 ||
+    !Array.isArray(session.entries) ||
+    !session.entries.every(ordered)
+  )
+    throw new Error("Invalid session");
+  return session as Session;
+}

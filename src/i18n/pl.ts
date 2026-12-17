@@ -1,4 +1,10 @@
 export const pl = {
+  tracking: {
+    title: "Sesja dłoni",
+    start: "Nagraj sesję",
+    stop: "Zatrzymaj sesję",
+    save: "Zapisz sesję",
+  },
   appTitle: "Klawe Melodie",
   solfege: ["do", "re", "mi", "fa", "sol", "la", "si"],
   colourSquareLabel: "Kolor nuty",

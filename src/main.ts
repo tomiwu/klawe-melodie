@@ -26,6 +26,7 @@ import {
 import { toHandFrame } from "./camera/landmarks";
 import type { HandFrame } from "./camera/types";
 import { fixtureFrame } from "./camera/fixture";
+import { recorder } from "./tracking/session";
 import { presses, selectFinger } from "./hands3d/press";
 import { expectedOf } from "./camera/expected";
 import { follower, keyboardMap, type Pose } from "./hands3d/retarget";
@@ -672,6 +673,45 @@ function midiRequester(): (() => Promise<MidiAccessLike>) | null {
 
 const CAMERA_WIDTH = 320;
 const CAMERA_HEIGHT = 240;
+const log = recorder(
+  {
+    build: "astra-hands-6",
+    model: synthetic ? "fixture" : "hand_landmarker.task",
+    mirrored: !synthetic,
+    imageSize: [CAMERA_WIDTH, CAMERA_HEIGHT],
+    offsetMs: 0,
+  },
+  () => performance.now(),
+);
+
+function sessionControls(container: HTMLElement) {
+  const section = document.createElement("section");
+  const title = document.createElement("h3");
+  title.textContent = pl.tracking.title;
+  section.append(title);
+  const button = (label: string, click: () => void) => {
+    const el = document.createElement("button");
+    el.textContent = label;
+    el.onclick = click;
+    section.append(el);
+    return el;
+  };
+  const start = button(pl.tracking.start, () => {
+    log.start();
+    start.disabled = true;
+    stop.disabled = false;
+  });
+  const stop = button(pl.tracking.stop, () => {
+    log.stop();
+    start.disabled = false;
+    stop.disabled = true;
+  });
+  stop.disabled = true;
+  button(pl.tracking.save, () => {
+    downloadText("hands.json", JSON.stringify(log.session()));
+  });
+  container.prepend(section);
+}
 const DOT_RADIUS = 4;
 const FINGER_COLOURS = ["#e53935", "#fb8c00", "#fdd835", "#43a047", "#1e88e5"];
 
@@ -751,13 +791,20 @@ async function openSource(
     await video.play();
     signal.throwIfAborted();
     const landmarker = await createLandmarker();
+    let capture: number | undefined;
+    const timestamp: VideoFrameRequestCallback = (_, metadata) => {
+      capture = metadata.captureTime;
+      if (!signal.aborted) video.requestVideoFrameCallback(timestamp);
+    };
+    if (typeof video.requestVideoFrameCallback === "function")
+      video.requestVideoFrameCallback(timestamp);
     return {
       detect: (nowMs) => {
         const frame = toHandFrame(
           video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA
             ? { landmarks: [], handedness: [] }
             : landmarker.detectForVideo(video, nowMs),
-          nowMs,
+          capture ?? nowMs,
         );
         video.dataset["frameMs"] = String(
           Math.round(performance.now() - nowMs),
@@ -848,6 +895,7 @@ function buildCameraPanel(container: HTMLElement): CameraPanel {
     active = false,
     accepted = false;
   let due = 0;
+  let scanned = 0;
   let prompt = "";
   Object.assign(window, {
     __keyboardDetection: () => ({
@@ -890,6 +938,7 @@ function buildCameraPanel(container: HTMLElement): CameraPanel {
       runs++;
       ms = data.ms;
       last = data.result;
+      log.add({ kind: "keyboard", t: log.time(scanned), result: last });
       next.hidden = !setup || last.guidance !== "good";
     };
     detector.onerror = () => {
@@ -911,6 +960,7 @@ function buildCameraPanel(container: HTMLElement): CameraPanel {
     if (!setup && latest?.hands.length === 2 && performance.now() - due < 700)
       return;
     due = performance.now() + (setup ? 450 : 3000);
+    scanned = performance.now();
     reader.drawImage(video, 0, 0, CAMERA_WIDTH, CAMERA_HEIGHT);
     worker ??= startWorker();
     busy = true;
@@ -1010,6 +1060,16 @@ function buildFingerCheck(container: HTMLElement): FingerCheck {
         ...source,
         detect: (now) => {
           latest = source.detect(now);
+          if (panel.video.videoWidth)
+            log.session().imageSize = [
+              panel.video.videoWidth,
+              panel.video.videoHeight,
+            ];
+          log.add({
+            kind: "camera",
+            frame: { ...latest, atMs: log.time(latest.atMs) },
+            estimatedTime: !synthetic && latest.atMs === now,
+          });
           return latest;
         },
       };
@@ -1151,6 +1211,8 @@ function start(
     app.dispatch(action);
   });
   const check = buildFingerCheck(cameraBox);
+  if (new URLSearchParams(location.search).get("debug") === "1")
+    sessionControls(monitorBox);
   let cue: HandCue | null = null;
   bus.subscribe((event) => {
     if (!handVisible || !trackHands()) return;
@@ -1178,6 +1240,12 @@ function start(
     bus,
     onMidiIn: (count) => {
       root.dataset["midiIn"] = String(count);
+    },
+    onRawNote: (bytes, stamp) => {
+      log.add({
+        kind: "midi",
+        event: { t: log.time(stamp), data: [...bytes] },
+      });
     },
     onTarget: link.setTargets,
     onHand: (next) => {
