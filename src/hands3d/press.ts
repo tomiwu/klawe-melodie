@@ -1,7 +1,7 @@
 import { keyX } from "../hand/layout";
 import type { Expected, Found } from "../camera/judge";
 import type { HandFrame, Side } from "../camera/types";
-import type { KeyboardMap } from "./retarget";
+import { playingSide, type KeyboardMap } from "./retarget";
 import { isBlackKey } from "../notes/colours";
 
 export function nearest(frame: HandFrame | null, map: KeyboardMap, x: number) {
@@ -9,7 +9,7 @@ export function nearest(frame: HandFrame | null, map: KeyboardMap, x: number) {
     .filter((h) => h.score >= 0.5)
     .flatMap((h) =>
       h.tips.map((p, i) => ({
-        side: h.side,
+        side: playingSide(h, map),
         finger: i + 1,
         distance: Math.abs(map.x(p) - x),
       })),

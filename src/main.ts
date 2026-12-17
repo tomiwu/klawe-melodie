@@ -268,7 +268,7 @@ async function loadPlayView(
         const press = held.current(pose.side);
         pose.finger = press?.finger ?? null;
         pose.key = press?.x ?? null;
-        rig.root.visible = true;
+        rig.root.visible = pose.visible;
         rig.apply(pose);
         return pose;
       });

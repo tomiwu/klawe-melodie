@@ -45,7 +45,24 @@ test("interpolates wrist and bones and rests after 500 ms", () => {
       map,
       900,
     ).state,
-  ).toBe("rest");
+  ).toBe("tracked");
+  expect(move(null, map, 1301).visible).toBe(false);
+});
+
+test("a mislabeled right hand cannot create a second skin", () => {
+  const map = keyboardMap(null, null);
+  const left = follower("L"),
+    right = follower("R");
+  const both = fixtureFrame(0, 0);
+  const one = {
+    atMs: 600,
+    hands: both.hands.slice(1).map((h) => ({ ...h, side: "L" as const })),
+  };
+  expect(left(null, map, 0).visible).toBe(false);
+  expect(right(one, map, 600).visible).toBe(true);
+  expect(left(one, map, 600).visible).toBe(false);
+  expect(left(fixtureFrame(610, 0), map, 610).visible).toBe(true);
+  expect(left(null, map, 1111).visible).toBe(false);
 });
 
 test("both local skins deform from the fixture", async () => {

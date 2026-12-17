@@ -38,6 +38,13 @@ function chooseStep(measured: number, spacing: number, error: number) {
   return measured * 0.75 + Math.sign(measured) * spacing * 0.25;
 }
 export type KeyboardMap = ReturnType<typeof keyboardMap>;
+export function playingSide(hand: TrackedHand, map: KeyboardMap): Side {
+  const index = hand.image?.[5];
+  const little = hand.image?.[17];
+  if (!index || !little) return hand.side;
+  const span = (little.x - index.x) / map.step;
+  return Math.abs(span) < 0.35 ? hand.side : span > 0 ? "R" : "L";
+}
 const zero = { x: 0, y: 0, z: 0 };
 function direction(a: Joint, b: Joint) {
   const x = b.x - a.x,
@@ -77,10 +84,12 @@ export function follower(side: Side) {
     last = 0;
   const bones = Array.from({ length: 15 }, () => ({ ...zero, z: -1 }));
   return (frame: HandFrame | null, map: KeyboardMap, now: number) => {
-    const hand = frame?.hands.find((h) => h.side === side);
+    const hand = frame?.hands.find(
+      (h) => h.score >= 0.5 && playingSide(h, map) === side,
+    );
     if (hand && frame) {
-      seen = hand.score < 0.5 ? -Infinity : frame.atMs;
-      if (hand.score >= 0.5) target = solve(hand, map);
+      seen = frame.atMs;
+      target = solve(hand, map);
     }
     const tracked = now - seen <= 500;
     const t = 1 - Math.exp(-Math.max(0, now - last) / 85);
@@ -107,7 +116,7 @@ export function follower(side: Side) {
       state: tracked ? "tracked" : "rest",
       finger: null as number | null,
       key: null as number | null,
-      visible: true,
+      visible: tracked,
     };
   };
 }
