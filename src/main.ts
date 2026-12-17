@@ -26,7 +26,17 @@ import {
 import { toHandFrame } from "./camera/landmarks";
 import type { HandFrame } from "./camera/types";
 import { fixtureFrame } from "./camera/fixture";
-import { recorder } from "./tracking/session";
+import {
+  recorder,
+  readSession,
+  type Session,
+  type Sample,
+  type Entry,
+  type Output,
+  type Id,
+  type Decision,
+} from "./tracking/session";
+import { noteRow, replay } from "./tracking/replay";
 import { presses, selectFinger } from "./hands3d/press";
 import { expectedOf } from "./camera/expected";
 import { follower, keyboardMap, type Pose } from "./hands3d/retarget";
@@ -675,7 +685,7 @@ const CAMERA_WIDTH = 320;
 const CAMERA_HEIGHT = 240;
 const log = recorder(
   {
-    build: "astra-hands-6",
+    build: "astra-hands-7",
     model: synthetic ? "fixture" : "hand_landmarker.task",
     mirrored: !synthetic,
     imageSize: [CAMERA_WIDTH, CAMERA_HEIGHT],
@@ -683,6 +693,125 @@ const log = recorder(
   },
   () => performance.now(),
 );
+
+let observe: ((e: Entry) => void) | undefined;
+function publish(sample: Sample) {
+  const entry = log.add(sample);
+  observe?.(entry);
+}
+
+function diagnostics(section: HTMLElement) {
+  const ui = pl.tracking;
+  const state = document.createElement("p");
+  const chart = document.createElement("canvas");
+  chart.width = 450;
+  chart.height = 108;
+  const ctx = chart.getContext("2d");
+  const tips = document.createElement("pre");
+  const list = document.createElement("div");
+  section.append(state, ui.chart, chart, ui.tips, tips, ui.notes, list);
+  let output: Output | undefined;
+  let frame: HandFrame | undefined;
+  const rows = new Map<number, HTMLDetailsElement>();
+  const id = (item: Id | null) =>
+    item ? `${item.side}${String(item.finger)}` : ui.unknown;
+  function plot(pads: Extract<Entry, { kind: "render" }>["pads"]) {
+    if (!ctx) return;
+    ctx.fillStyle = "#f2f6ff";
+    ctx.fillRect(0, 0, 450, 108);
+    ctx.fillStyle = "#26354c";
+    for (let i = 1; i < 15; i++) {
+      ctx.fillRect(i * 30, 0, 1, 108);
+      if (![0, 3].includes(i % 7)) ctx.fillRect(i * 30 - 9, 0, 18, 65);
+    }
+    const point = (
+      p: { x: number; z: number },
+      symbol: string,
+      color: string,
+    ) => {
+      ctx.font = "bold 18px system-ui";
+      ctx.textAlign = "center";
+      ctx.fillStyle = color;
+      ctx.fillText(symbol, p.x * 30, 60 + p.z * 18);
+    };
+    for (const h of output?.hands ?? [])
+      for (const tip of h.tips) point(tip.measured, "●", "#197bdd");
+    for (const d of output?.held ?? [])
+      if (d.contact) point(d.contact, "×", "#d93728");
+    for (const pad of pads) point(pad, "○", "#009465");
+  }
+  function detail(d: Decision, error = "—") {
+    const row = rows.get(d.onSeq);
+    const summary = row?.querySelector("summary");
+    if (!row || !summary) return;
+    summary.textContent = `${summary.dataset["note"] ?? ""} · ${id(d.chosen)}`;
+    const reason =
+      (ui.reasons as Record<string, string>)[d.reason] ?? ui.unknown;
+    const scores = d.ranked.map(
+      (c) => `${id(c)}: ${c.distanceW.toFixed(2)} W · ${c.score.toFixed(2)}`,
+    );
+    const body = document.createElement("pre");
+    body.textContent = [ui.scores, reason + " · " + error, ...scores].join(
+      "\n",
+    );
+    row.replaceChildren(summary, body);
+  }
+  function show(e: Entry) {
+    if (e.kind === "camera") frame = e.frame;
+    if (e.kind === "output") {
+      output = e.value;
+      for (const d of output.changes) detail(d);
+      tips.textContent = output.hands
+        .flatMap((h) =>
+          h.tips.map(
+            (t) =>
+              `${id(t)} · ${[t.measured.x, t.measured.y, t.measured.z].map((v) => v.toFixed(2)).join("/")} · ${String(t.under ?? "—")}`,
+          ),
+        )
+        .join("\n");
+    }
+    const age = frame ? e.receivedMs - frame.atMs : null;
+    const status =
+      !frame?.hands.length || (age ?? 0) > 500
+        ? ui.lost
+        : (age ?? 0) > 100
+          ? ui.stale
+          : ui.tracked;
+    state.textContent = `${ui.tracking}: ${status} · ${ui.age}: ${age?.toFixed() ?? "—"} ms · ${ui.calibration}: ${output?.calibration ? ui.yes : ui.no} · ${ui.drift}: ${output?.drift ? ui.yes : ui.no}`;
+    if (e.kind === "render" || e.kind === "output")
+      plot(e.kind === "render" ? e.pads : []);
+    if (e.kind === "render")
+      for (const d of output?.held ?? []) {
+        const p = e.pads.find((p) => id(p) === id(d.chosen));
+        const c = d.contact;
+        if (p && c)
+          detail(
+            d,
+            Math.hypot(p.x - c.x, p.y - c.y, p.z - c.z).toFixed(3) + " W",
+          );
+      }
+    const note = noteRow(e);
+    if (!note) return;
+    const row = document.createElement("details");
+    row.dataset["seq"] = String(note.seq);
+    const summary = document.createElement("summary");
+    summary.dataset["note"] =
+      summary.textContent = `#${String(note.seq)} · ${String(note.note)} · ${note.t.toFixed(1)} ms · ${ui[note.type]}`;
+    row.append(summary, ui.unknown);
+    list.append(row);
+    rows.set(note.seq, row);
+    list.scrollTop = list.scrollHeight;
+  }
+  function clear() {
+    frame = output = undefined;
+    tips.textContent = state.textContent = "";
+    rows.clear();
+    list.replaceChildren();
+    plot([]);
+  }
+  clear();
+  return { show, clear };
+}
 
 function sessionControls(container: HTMLElement) {
   const section = document.createElement("section");
@@ -697,19 +826,82 @@ function sessionControls(container: HTMLElement) {
     return el;
   };
   const start = button(pl.tracking.start, () => {
+    reset();
+    loaded = undefined;
     log.start();
     start.disabled = true;
     stop.disabled = false;
   });
   const stop = button(pl.tracking.stop, () => {
+    cancelAnimationFrame(animation);
     log.stop();
     start.disabled = false;
     stop.disabled = true;
   });
   stop.disabled = true;
   button(pl.tracking.save, () => {
-    downloadText("hands.json", JSON.stringify(log.session()));
+    downloadText("hands.json", JSON.stringify(loaded ?? log.session()));
   });
+  let loaded: Session | undefined;
+  let clock: ReturnType<typeof replay> | undefined;
+  let animation = 0;
+  function reset() {
+    cancelAnimationFrame(animation);
+    clock = undefined;
+    panel.clear();
+  }
+  function playback() {
+    stop.click();
+    reset();
+    clock = replay(loaded ?? log.session(), panel.show, (e) => {
+      if (e.kind === "output" || e.kind === "render") panel.show(e);
+    });
+    return clock;
+  }
+  const file = document.createElement("input");
+  file.type = "file";
+  file.accept = ".json";
+  file.hidden = true;
+  file.onchange = () => {
+    void file.files?.[0]
+      ?.text()
+      .then((text) => {
+        loaded = readSession(text);
+        playback().frame();
+        title.textContent = pl.tracking.title;
+      })
+      .catch(() => {
+        title.textContent = pl.tracking.error;
+      });
+  };
+  section.append(file);
+  button(pl.tracking.load, () => {
+    file.click();
+  });
+  button(pl.tracking.replay, () => {
+    const player = playback();
+    stop.disabled = false;
+    const origin = performance.now();
+    function tick() {
+      player.advance(performance.now() - origin);
+      if (player.peek()) animation = requestAnimationFrame(tick);
+      else stop.disabled = true;
+    }
+    tick();
+  });
+  button(pl.tracking.step, () => {
+    cancelAnimationFrame(animation);
+    (clock ?? playback()).frame();
+  });
+  button(pl.tracking.mark, () => {
+    if (log.active())
+      publish({ kind: "mark", text: pl.tracking.mark, t: log.time() });
+  });
+  const panel = diagnostics(section);
+  observe = (e) => {
+    if (!clock && (log.active() || !log.session().entries.length))
+      panel.show(e);
+  };
   container.prepend(section);
 }
 const DOT_RADIUS = 4;
@@ -938,7 +1130,7 @@ function buildCameraPanel(container: HTMLElement): CameraPanel {
       runs++;
       ms = data.ms;
       last = data.result;
-      log.add({ kind: "keyboard", t: log.time(scanned), result: last });
+      publish({ kind: "keyboard", t: log.time(scanned), result: last });
       next.hidden = !setup || last.guidance !== "good";
     };
     detector.onerror = () => {
@@ -1033,6 +1225,13 @@ function buildCameraPanel(container: HTMLElement): CameraPanel {
           Math.PI * 2,
         );
         context.fill();
+        context.fillStyle = "#fff";
+        context.font = "bold 13px system-ui";
+        context.fillText(
+          String(dot.finger),
+          dot.x * CAMERA_WIDTH + 4,
+          dot.y * CAMERA_HEIGHT - 4,
+        );
       }
     },
   };
@@ -1065,7 +1264,7 @@ function buildFingerCheck(container: HTMLElement): FingerCheck {
               panel.video.videoWidth,
               panel.video.videoHeight,
             ];
-          log.add({
+          publish({
             kind: "camera",
             frame: { ...latest, atMs: log.time(latest.atMs) },
             estimatedTime: !synthetic && latest.atMs === now,
@@ -1242,7 +1441,7 @@ function start(
       root.dataset["midiIn"] = String(count);
     },
     onRawNote: (bytes, stamp) => {
-      log.add({
+      publish({
         kind: "midi",
         event: { t: log.time(stamp), data: [...bytes] },
       });

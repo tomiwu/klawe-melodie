@@ -194,6 +194,46 @@
       #monitor[hidden] {
         display: none;
       }
+      body:has(#monitor:not([hidden]) section) #camera {
+        right: min(430px, 42vw);
+      }
+      #monitor:has(section) {
+        width: min(420px, 41vw);
+        max-height: 95vh;
+        padding: 14px;
+        background: #101927f2;
+        border-radius: 0 0 0 14px;
+        font: 13px/1.5 system-ui;
+        font-variant-numeric: tabular-nums;
+      }
+      #monitor button {
+        background: #283e58;
+        color: white;
+        margin: 2px;
+        border: 1px solid #456281;
+        border-radius: 6px;
+        padding: 6px;
+        cursor: pointer;
+      }
+      #monitor button:disabled {
+        opacity: 0.5;
+      }
+      #monitor section {
+        border-bottom: 1px solid #53657b;
+        padding-bottom: 12px;
+      }
+      #monitor h3 {
+        color: #86e6d1;
+        margin: 0 0 8px;
+      }
+      #monitor section canvas {
+        width: 100%;
+        display: block;
+      }
+      #monitor section div {
+        max-height: 150px;
+        overflow: auto;
+      }
       #monitor pre {
         margin: 8px 0 0;
         white-space: pre-wrap;
