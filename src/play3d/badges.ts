@@ -39,15 +39,11 @@ function paint(
 
 export const HANDS: readonly (Hand | null)[] = [null, "L", "R"];
 
-function keyOf(finger: number, hand: Hand | null): string {
-  return `${hand ?? "-"}${String(finger)}`;
-}
-
 export function badgeKey(
   finger: number,
   hand: Hand | null | undefined,
 ): string {
-  return keyOf(finger, hand ?? null);
+  return `${hand ?? "-"}${String(finger)}`;
 }
 
 export function createBadges(makeCanvas: () => HTMLCanvasElement): BadgeSet {
@@ -58,7 +54,7 @@ export function createBadges(makeCanvas: () => HTMLCanvasElement): BadgeSet {
       if (!paint(canvas, finger, hand)) continue;
       const texture = new CanvasTexture(canvas);
       texture.colorSpace = SRGBColorSpace;
-      textures.set(keyOf(finger, hand), texture);
+      textures.set(badgeKey(finger, hand), texture);
     }
   }
   return {
