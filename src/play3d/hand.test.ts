@@ -2,7 +2,7 @@ import { Mesh, type Object3D } from "three";
 import { describe, expect, it } from "vitest";
 import { createFakeCanvas } from "../../test/support/fake-canvas";
 import { createHandGuide } from "../hand/guide";
-import { fingerX, handX, keyX } from "../hand/layout";
+import { fingerX, handX, keyX, thumbX } from "../hand/layout";
 import { initialPose, stepPose } from "../hand/motion";
 import { POSITIONS } from "../hand/positions";
 import { songById } from "../../test/support/songs";
@@ -51,6 +51,8 @@ describe("hand model", () => {
       visible: false,
       x: 0,
       finger: null,
+      hand: null,
+      mirrored: false,
       down: [],
     });
   });
@@ -59,14 +61,17 @@ describe("hand model", () => {
     const hand = createHand(createBadges(fakeCanvas));
     const first = cue(0);
     hand.apply(initialPose(first), first);
-    expect(hand.group.position.x).toBe(handX(first?.position ?? 0));
-    const second = cue(1);
+    expect(hand.group.position.x).toBe(thumbX(first?.thumb ?? 0));
+    const moved = song.notes.findIndex(
+      (_, at) => cue(at)?.thumb !== first?.thumb,
+    );
+    const second = cue(moved);
     let pose = initialPose(first);
     pose = stepPose(pose, second, 500);
     hand.apply(pose, second);
-    expect(hand.group.position.x).toBeGreaterThan(handX(first?.position ?? 0));
+    expect(hand.group.position.x).toBeGreaterThan(thumbX(first?.thumb ?? 0));
     expect(hand.group.position.x).toBeLessThanOrEqual(
-      handX(second?.position ?? 0),
+      thumbX(second?.thumb ?? 0),
     );
   });
 
@@ -109,6 +114,41 @@ describe("hand model", () => {
     expect(hand.group.visible).toBe(true);
     hand.apply(initialPose(null), null);
     expect(hand.group.visible).toBe(false);
+  });
+
+  it("mirrors the left hand and keeps the right hand as it is", () => {
+    const song = songById("cicha-noc");
+    const hand = createHand(createBadges(fakeCanvas));
+    const left = createHandGuide(song, "twoHands").cue(0);
+    hand.apply(initialPose(left), left);
+    expect(hand.state()).toMatchObject({
+      hand: left?.hand,
+      mirrored: left?.hand === "L",
+    });
+    const cues = song.notes.map((_, at) =>
+      createHandGuide(song, "twoHands").cue(at),
+    );
+    const lefts = cues.find((item) => item?.hand === "L") ?? null;
+    const rights = cues.find((item) => item?.hand === "R") ?? null;
+    hand.apply(initialPose(lefts), lefts);
+    expect(hand.group.scale.x).toBe(-1);
+    expect(hand.state().mirrored).toBe(true);
+    hand.apply(initialPose(rights), rights);
+    expect(hand.group.scale.x).toBe(1);
+    expect(hand.state()).toMatchObject({ hand: "R", mirrored: false });
+  });
+
+  it("shows the hand letter on the badges of the fingers", () => {
+    const hand = createHand(createBadges(fakeCanvas));
+    const song = songById("cicha-noc");
+    const guide = createHandGuide(song, "twoHands");
+    const plain = hand.badges[0]?.material.map;
+    const cue = guide.cue(0);
+    hand.apply(initialPose(cue), cue);
+    expect(hand.badges[0]?.material.map).not.toBe(plain);
+    const one = createHandGuide(song, "oneHand").cue(0);
+    hand.apply(initialPose(one), one);
+    expect(hand.badges[0]?.material.map).toBe(plain);
   });
 
   it("casts no shadow", () => {

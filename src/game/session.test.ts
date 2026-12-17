@@ -278,6 +278,8 @@ describe("hand cue (issue 34)", () => {
       pitch: 60,
       position: 0,
       finger: 1,
+      hand: null,
+      thumb: 60,
     });
     expect(session.frame(0).finger).toEqual({ index: 0, number: 1 });
   });

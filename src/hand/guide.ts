@@ -1,6 +1,8 @@
 import type { BlockFinger } from "../render/blocks";
 import type { Song } from "../songs/types";
-import { planHand, type HandStep } from "./positions";
+import type { FingeringMethod } from "../settings";
+import { planFingering } from "./fingering";
+import type { HandStep } from "./positions";
 
 export interface HandCue extends HandStep {
   index: number;
@@ -11,8 +13,11 @@ interface HandGuide {
   cue: (index: number) => HandCue | null;
 }
 
-export function createHandGuide(song: Song): HandGuide {
-  const plan = planHand(song.notes.map((note) => note.pitch));
+export function createHandGuide(
+  song: Song,
+  method: FingeringMethod = "oneHand",
+): HandGuide {
+  const plan = planFingering(song, method) ?? [];
   return {
     cue: (index) => {
       const note = song.notes[index];
@@ -25,5 +30,6 @@ export function createHandGuide(song: Song): HandGuide {
 
 export function blockFinger(cue: HandCue | null): BlockFinger | null {
   if (cue === null || cue.finger === null) return null;
-  return { index: cue.index, number: cue.finger };
+  const block = { index: cue.index, number: cue.finger };
+  return cue.hand === null ? block : { ...block, hand: cue.hand };
 }

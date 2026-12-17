@@ -1,18 +1,48 @@
 import { describe, expect, it } from "vitest";
-import { choosePosition, fingerOf, planHand, POSITIONS } from "./positions";
+import { SONGS } from "../../test/support/songs";
+import { fingerOf, planHand, POSITIONS } from "./positions";
+
+function greedyMoves(pitches: readonly number[]): number {
+  let current = -1;
+  let moves = 0;
+  for (const pitch of pitches) {
+    const holders = POSITIONS.flatMap((position, index) =>
+      position.keys.includes(pitch) ? [index] : [],
+    );
+    if (holders.length === 0 || holders.includes(current)) continue;
+    const next = holders.reduce((best, at) =>
+      Math.abs(at - current) < Math.abs(best - current) ? at : best,
+    );
+    if (current !== -1) moves += 1;
+    current = next;
+  }
+  return moves;
+}
+
+function movesOf(pitches: readonly number[]): number {
+  const plan = planHand(pitches);
+  return plan.filter(
+    (step, at) => at > 0 && step.position !== plan[at - 1]?.position,
+  ).length;
+}
+
+const pitchesOf = (id: string): number[] =>
+  (SONGS.find((song) => song.id === id)?.notes ?? []).map((note) => note.pitch);
 
 describe("hand positions", () => {
-  it("has the four positions P1 to P4 of the issue", () => {
+  it("has the positions P1 to P4 of the issue and the E position P5", () => {
     expect(POSITIONS.map((position) => position.name)).toEqual([
       "P1",
       "P2",
       "P3",
       "P4",
+      "P5",
     ]);
     expect(POSITIONS[0]?.keys).toEqual([60, 62, 64, 65, 67]);
     expect(POSITIONS[1]?.keys).toEqual([67, 69, 71, 72, 74]);
     expect(POSITIONS[2]?.keys).toEqual([72, 74, 76, 77, 79]);
     expect(POSITIONS[3]?.keys).toEqual([79, 81, 83, 84]);
+    expect(POSITIONS[4]?.keys).toEqual([64, 65, 67, 69, 71]);
   });
 });
 
@@ -31,61 +61,59 @@ describe("finger of a key", () => {
   });
 });
 
-describe("choose the position", () => {
-  it("takes the lowest position for the first note", () => {
-    expect(choosePosition(null, 67)).toBe(0);
-    expect(choosePosition(null, 74)).toBe(1);
-    expect(choosePosition(null, 84)).toBe(3);
-  });
-
-  it("keeps the position while it holds the note", () => {
-    expect(choosePosition(1, 67)).toBe(1);
-    expect(choosePosition(2, 74)).toBe(2);
-  });
-
-  it("moves to the nearest position that holds the note", () => {
-    expect(choosePosition(0, 69)).toBe(1);
-    expect(choosePosition(0, 79)).toBe(2);
-    expect(choosePosition(3, 74)).toBe(2);
-    expect(choosePosition(3, 67)).toBe(1);
-  });
-
-  it("keeps the position for a key that no position holds", () => {
-    expect(choosePosition(2, 66)).toBe(2);
-    expect(choosePosition(null, 66)).toBe(0);
-  });
-});
-
-describe("plan the hand for a melody", () => {
-  it("gives a position and a finger for each note, with a move and a stay", () => {
-    const plan = planHand([67, 64, 60, 69, 74, 79]);
-    expect(plan).toEqual([
-      { position: 0, finger: 5 },
-      { position: 0, finger: 3 },
-      { position: 0, finger: 1 },
-      { position: 1, finger: 2 },
-      { position: 1, finger: 5 },
-      { position: 2, finger: 5 },
+describe("look-ahead plan for one hand", () => {
+  it("gives a position, a finger and the thumb key for each note", () => {
+    expect(planHand([67, 64, 60, 69])).toEqual([
+      { position: 0, finger: 5, hand: null, thumb: 60 },
+      { position: 0, finger: 3, hand: null, thumb: 60 },
+      { position: 0, finger: 1, hand: null, thumb: 60 },
+      { position: 1, finger: 2, hand: null, thumb: 67 },
     ]);
   });
 
-  it("moves to P4 for the top notes and gives the finger there", () => {
-    expect(planHand([72, 81, 84])).toEqual([
-      { position: 1, finger: 4 },
-      { position: 3, finger: 2 },
-      { position: 3, finger: 4 },
-    ]);
+  it("prefers the position where the first note is not played with finger 5", () => {
+    expect(planHand([67, 64]).map((step) => step.finger)).toEqual([3, 1]);
+    expect(planHand([67, 60]).map((step) => step.finger)).toEqual([5, 1]);
   });
 
-  it("has no finger for a black key and does not move", () => {
-    expect(planHand([62, 66, 64])).toEqual([
-      { position: 0, finger: 2 },
-      { position: 0, finger: null },
-      { position: 0, finger: 3 },
-    ]);
+  it("moves once, as late as the look-ahead allows", () => {
+    const plan = planHand([60, 62, 74, 72]);
+    expect(plan.map((step) => step.position)).toEqual([0, 0, 1, 1]);
+  });
+
+  it("does not move for a black key and gives it no finger", () => {
+    const plan = planHand([62, 66, 64]);
+    expect(plan.map((step) => step.position)).toEqual([0, 0, 0]);
+    expect(plan[1]?.finger).toBeNull();
   });
 
   it("gives an empty plan for no notes", () => {
     expect(planHand([])).toEqual([]);
+  });
+
+  it.each([
+    ["cicha-noc", 7],
+    ["lulajze-jezuniu", 7],
+    ["gdy-sliczna-panna", 4],
+  ])("plans %s with %i hand moves", (id, moves) => {
+    expect(movesOf(pitchesOf(id))).toBe(moves);
+  });
+
+  it.each(SONGS.map((song) => song.id))(
+    "does not move more than the old rule in %s",
+    (id) => {
+      expect(movesOf(pitchesOf(id))).toBeLessThanOrEqual(
+        greedyMoves(pitchesOf(id)),
+      );
+    },
+  );
+
+  it("gives every note of the six carols a finger from 1 to 5", () => {
+    for (const song of SONGS) {
+      for (const step of planHand(song.notes.map((note) => note.pitch))) {
+        expect(step.finger).toBeGreaterThanOrEqual(1);
+        expect(step.finger).toBeLessThanOrEqual(5);
+      }
+    }
   });
 });

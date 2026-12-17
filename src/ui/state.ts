@@ -1,6 +1,8 @@
 import {
+  isFingering,
   isProgram,
   normaliseSpeed,
+  type FingeringMethod,
   type Mode,
   type Options,
 } from "../settings";
@@ -60,4 +62,11 @@ export function setProgram(state: UiState, program: number): UiState {
 
 export function setHandView(state: UiState, handView: boolean): UiState {
   return withOptions(state, { handView });
+}
+
+export function setFingering(
+  state: UiState,
+  fingering: FingeringMethod,
+): UiState {
+  return isFingering(fingering) ? withOptions(state, { fingering }) : state;
 }

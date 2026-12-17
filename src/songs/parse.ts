@@ -1,5 +1,5 @@
 import { buildNotes, type Step } from "./build";
-import type { Song } from "./types";
+import type { NoteFinger, Song } from "./types";
 import { validateSong } from "./validate";
 
 type ParseResult = { ok: true; song: Song } | { ok: false; errors: string[] };
@@ -16,6 +16,25 @@ function isStep(value: unknown): value is Step {
     value.length === 2 &&
     typeof value[0] === "number" &&
     typeof value[1] === "number"
+  );
+}
+
+function isFingerEntry(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    typeof value["hand"] === "string" &&
+    typeof value["finger"] === "number"
+  );
+}
+
+function fingeringShapeErrors(file: Record<string, unknown>): string[] {
+  const list = file["fingering"];
+  if (!("fingering" in file)) return [];
+  if (!Array.isArray(list)) return ['field "fingering" is not a list'];
+  return list.flatMap((entry: unknown, index) =>
+    isFingerEntry(entry)
+      ? []
+      : [`fingering ${n(index)} is not { "hand", "finger" }`],
   );
 }
 
@@ -42,12 +61,20 @@ function shapeErrors(file: Record<string, unknown>): string[] {
     ...fieldError(file, "bpm", "number"),
     ...fieldError(file, "beatsPerBar", "number"),
   ];
-  if (!("steps" in file)) return [...errors, 'field "steps" is missing'];
-  return [...errors, ...stepErrors(file["steps"])];
+  const fingering = fingeringShapeErrors(file);
+  if (!("steps" in file))
+    return [...errors, 'field "steps" is missing', ...fingering];
+  return [...errors, ...stepErrors(file["steps"]), ...fingering];
 }
 
 function toSong(file: Record<string, unknown>): Song {
+  const fingering = file["fingering"] as NoteFinger[] | undefined;
   return {
+    ...(fingering === undefined
+      ? {}
+      : {
+          fingering: fingering.map(({ hand, finger }) => ({ hand, finger })),
+        }),
     id: file["id"] as string,
     title: file["title"] as string,
     bpm: file["bpm"] as number,

@@ -57,19 +57,19 @@ const seen = (page: Page) =>
       ).__padSeen,
   );
 
-test("Poczekaj na mnie: the hand is at P1 with finger 5, the bar has the same number, the pad pulses", async ({
+test("Poczekaj na mnie: the hand is at P5 with finger 3, the bar has the same number, the pad pulses", async ({
   page,
 }, testInfo) => {
   await open3d(page, "Cicha noc", "Poczekaj na mnie");
   await startSampler(page);
   const first = songById("cicha-noc").notes[0]?.pitch ?? 0;
-  await expect(page.locator(HAND)).toHaveAttribute("data-finger", "5");
-  await expect(page.locator(HAND)).toHaveAttribute("data-position", "0");
+  await expect(page.locator(HAND)).toHaveAttribute("data-finger", "3");
+  await expect(page.locator(HAND)).toHaveAttribute("data-position", "4");
   await expect
     .poll(async () => (await hand(page))?.finger, {
       timeout: SLOW_FRAMES_TIMEOUT_MS,
     })
-    .toBe(5);
+    .toBe(3);
   await expect
     .poll(
       async () => (await bars(page)).find((bar) => bar.pitch === first)?.frontZ,
@@ -77,7 +77,7 @@ test("Poczekaj na mnie: the hand is at P1 with finger 5, the bar has the same nu
     )
     .toBe(HIT_Z);
   const bar = (await bars(page)).find((item) => item.pitch === first);
-  expect(bar?.finger).toBe(5);
+  expect(bar?.finger).toBe(3);
   expect((await hand(page))?.visible).toBe(true);
   await expect.poll(async () => (await seen(page)).pulse).toBeGreaterThan(0);
   const path = testInfo.outputPath("play3d-hand-first-note.png");
@@ -101,13 +101,13 @@ test("a correct key moves the hand to the next finger and flashes the pad", asyn
       ),
     NOTE_ON,
   );
-  await expect(page.locator(HAND)).toHaveAttribute("data-finger", "2");
+  await expect(page.locator(HAND)).toHaveAttribute("data-finger", "4");
   await expect.poll(async () => (await seen(page)).flash).toBeGreaterThan(0.3);
   await expect
     .poll(async () => (await hand(page))?.finger, {
       timeout: SLOW_FRAMES_TIMEOUT_MS,
     })
-    .toBe(2);
+    .toBe(4);
 });
 
 test("a wrong key flashes the pad red and keeps the expected finger number on the hand and on the bar", async ({
@@ -119,11 +119,11 @@ test("a wrong key flashes the pad red and keeps the expected finger number on th
   await replay(page, "wrong-notes", 0.2);
   await expect(page.locator("#app")).toHaveAttribute("data-midi-in", "10");
   await expect.poll(async () => (await seen(page)).wrong).toBeGreaterThan(0.3);
-  await expect(page.locator(HAND)).toHaveAttribute("data-finger", "5");
+  await expect(page.locator(HAND)).toHaveAttribute("data-finger", "3");
   await expect(page.locator(HAND)).toHaveAttribute("data-pitch", String(first));
-  expect((await hand(page))?.finger).toBe(5);
+  expect((await hand(page))?.finger).toBe(3);
   const bar = (await bars(page)).find((item) => item.pitch === first);
-  expect(bar?.finger).toBe(5);
+  expect(bar?.finger).toBe(3);
 });
 
 test("Posłuchaj: the pad flashes when a note starts and the bar shows the finger", async ({

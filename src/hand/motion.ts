@@ -1,5 +1,5 @@
 import type { HandCue } from "./guide";
-import { handX } from "./layout";
+import { handX, thumbX } from "./layout";
 
 const SLIDE_TAU_MS = 140;
 const PRESS_TAU_MS = 60;
@@ -14,7 +14,7 @@ export interface HandPose {
 
 export function initialPose(cue: HandCue | null): HandPose {
   return {
-    x: handX(cue?.position ?? 0),
+    x: cue === null ? handX(0) : thumbX(cue.thumb),
     down: Array.from({ length: FINGERS }, () => 0),
     index: cue?.index ?? -1,
   };
@@ -41,7 +41,7 @@ export function stepPose(
   const step = Math.max(stepMs, 0);
   const slide = share(step, SLIDE_TAU_MS);
   const press = share(step, PRESS_TAU_MS);
-  const target = cue === null ? pose.x : handX(cue.position);
+  const target = cue === null ? pose.x : thumbX(cue.thumb);
   const down = released(pose, cue).map((value, at) =>
     ease(value, cue?.finger === at + 1 ? 1 : 0, press),
   );

@@ -6,10 +6,12 @@ import {
   MeshStandardMaterial,
   Sprite,
   SpriteMaterial,
+  type Texture,
 } from "three";
 import { fingerX } from "../hand/layout";
 import type { HandCue } from "../hand/guide";
 import type { HandPose } from "../hand/motion";
+import type { Hand as Side } from "../songs/types";
 import { FINGERS, type BadgeSet } from "./badges";
 import { ELEVATION_DEG } from "./camera";
 import { HIT_LINE_DEPTH, HIT_LINE_LIFT } from "./track";
@@ -35,6 +37,8 @@ export interface HandState {
   visible: boolean;
   x: number;
   finger: number | null;
+  hand: Side | null;
+  mirrored: boolean;
   down: number[];
 }
 
@@ -107,8 +111,19 @@ function buildBadge(finger: number, badges: BadgeSet): Sprite {
   return sprite;
 }
 
-function poseBadges(badges: readonly Sprite[], current: number | null): void {
+function showTexture(sprite: Sprite, map: Texture | null): void {
+  if (map === null || sprite.material.map === map) return;
+  sprite.material.map = map;
+  sprite.material.needsUpdate = true;
+}
+
+function poseBadges(
+  badges: readonly Sprite[],
+  current: number | null,
+  look: (finger: number) => Texture | null,
+): void {
   for (const [at, sprite] of badges.entries()) {
+    showTexture(sprite, look(at + 1));
     const isCurrent = current === at + 1;
     const size = BADGE_SIZE * (isCurrent ? BADGE_CURRENT : BADGE_OTHER);
     sprite.scale.set(size, size, 1);
@@ -130,23 +145,28 @@ export function createHand(badges: BadgeSet): Hand {
   group.add(palm, sleeve, ...fingers, ...sprites);
   group.visible = false;
   let finger: number | null = null;
+  let side: Side | null = null;
   let down: number[] = [];
 
   const apply = (pose: HandPose, cue: HandCue | null): void => {
     finger = cue?.finger ?? null;
+    side = cue?.hand ?? null;
+    group.scale.x = side === "L" ? -1 : 1;
     down = [...pose.down];
     group.visible = cue !== null;
     group.position.x = pose.x;
     for (const [at, bone] of fingers.entries()) {
       bone.rotation.x = -fingerAngle(pose.down[at] ?? 0);
     }
-    poseBadges(sprites, finger);
+    poseBadges(sprites, finger, (at) => badges.texture(at, side));
   };
 
   const state = (): HandState => ({
     visible: group.visible,
     x: group.position.x,
     finger,
+    hand: side,
+    mirrored: group.scale.x < 0,
     down,
   });
 

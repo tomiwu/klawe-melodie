@@ -20,20 +20,26 @@ describe("hand guide", () => {
     expect(guide.cue(0)).toEqual({
       index: 0,
       pitch: 67,
-      position: 0,
-      finger: 5,
+      position: 4,
+      finger: 3,
+      hand: null,
+      thumb: 64,
     });
     expect(guide.cue(1)).toEqual({
       index: 1,
       pitch: 64,
-      position: 0,
-      finger: 3,
+      position: 4,
+      finger: 1,
+      hand: null,
+      thumb: 64,
     });
     expect(guide.cue(2)).toEqual({
       index: 2,
       pitch: 69,
-      position: 1,
-      finger: 2,
+      position: 4,
+      finger: 4,
+      hand: null,
+      thumb: 64,
     });
   });
 
@@ -47,13 +53,20 @@ describe("hand guide", () => {
 describe("finger of a block", () => {
   it("gives the block index and the finger number", () => {
     const cue = createHandGuide(song).cue(1);
-    expect(blockFinger(cue)).toEqual({ index: 1, number: 3 });
+    expect(blockFinger(cue)).toEqual({ index: 1, number: 1 });
   });
 
   it("gives nothing without a cue or without a finger", () => {
     expect(blockFinger(null)).toBeNull();
     expect(
-      blockFinger({ index: 0, pitch: 66, position: 0, finger: null }),
+      blockFinger({
+        index: 0,
+        pitch: 66,
+        position: 0,
+        finger: null,
+        hand: null,
+        thumb: 60,
+      }),
     ).toBeNull();
   });
 });

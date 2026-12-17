@@ -1,5 +1,6 @@
 import type { NoteEvent } from "../input/bus";
 import type { GameScene, Shake } from "../render/blocks";
+import type { FingeringMethod } from "../settings";
 import { blockFinger, createHandGuide, type HandCue } from "../hand/guide";
 import { pruneCues, type PadCue } from "../render/pads";
 import type { Song } from "../songs/types";
@@ -23,6 +24,7 @@ interface SessionOptions {
   hints: boolean;
   rule: MatchRule;
   handView?: boolean;
+  fingering?: FingeringMethod;
 }
 
 export interface Game {
@@ -41,7 +43,8 @@ export function createWaitSession(
   onDone: () => void,
 ): Game {
   const notes = toFallingNotes(song);
-  const guide = options.handView === true ? createHandGuide(song) : null;
+  const guide =
+    options.handView === true ? createHandGuide(song, options.fingering) : null;
   let state: WaitState = startWait(song);
   let shake: Shake | null = null;
   let lastMs: number | null = null;

@@ -29,6 +29,12 @@ export const pl = {
     tempoValue: (percent: number) => `${String(percent)} %`,
     hints: "Podpowiedzi",
     handView: "Pokaż ułożenie rąk",
+    fingering: "Palcowanie",
+    fingeringNames: {
+      oneHand: "Jedna ręka",
+      twoHands: "Dwie ręce na zmianę",
+      none: "Bez palców",
+    },
     sound: "Brzmienie",
     soundNames: {
       0: "Fortepian",
@@ -36,6 +42,10 @@ export const pl = {
       10: "Pozytywka",
       73: "Flet",
     },
+  },
+  hands: {
+    L: "L",
+    R: "P",
   },
   hand: {
     label: "Ułożenie prawej ręki na klawiaturze",

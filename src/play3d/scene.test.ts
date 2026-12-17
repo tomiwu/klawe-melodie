@@ -305,6 +305,7 @@ describe("target zone, hit line and bars of the play scene", () => {
         backZ: HIT_Z - UNITS_PER_SECOND,
         x: keyX(64),
         finger: null,
+        hand: null,
       },
     ]);
     play.update(null, 0);
@@ -418,7 +419,7 @@ describe("feedback in the play scene", () => {
     const play = createPlayScene({ makeCanvas: fakeCanvas });
     const first = createHandGuide(songById("cicha-noc")).cue(0);
     play.setHand(initialPose(first), first);
-    expect(play.hand()).toMatchObject({ visible: true, finger: 5 });
+    expect(play.hand()).toMatchObject({ visible: true, finger: 3 });
     let sprites = 0;
     play.scene.traverse((node) => {
       if (node instanceof Sprite) sprites += 1;

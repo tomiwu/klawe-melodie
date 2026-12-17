@@ -17,6 +17,8 @@ import {
   type Layout,
   type Rect,
 } from "./layout";
+import { badgeLook } from "../hand/badge-look";
+import type { Hand } from "../songs/types";
 import type { Frame } from "./loop";
 import { padEffects, type PadEffects, type PadFeedback } from "./pads";
 import { shakeOffset } from "./shake";
@@ -79,6 +81,7 @@ function styleOf(large: boolean): BlockStyle {
 const DOT_RADIUS = 6;
 const BADGE_RADIUS = 13;
 const BADGE_MARGIN = 3;
+const BADGE_INK = "#212121";
 const BADGE_SPACE = 2 * BADGE_RADIUS + 2 * BADGE_MARGIN;
 const FULL_CIRCLE = Math.PI * 2;
 
@@ -131,19 +134,20 @@ function drawBadge(
   canvas: CanvasLike,
   lane: Lane,
   rect: Rect,
-  finger: number,
+  finger: FingerMark,
 ): void {
+  const look = badgeLook(finger.number, finger.hand ?? null);
   const x = lane.x + lane.width / 2;
   const y = rect.y + rect.height - BADGE_MARGIN - BADGE_RADIUS;
-  canvas.fillStyle = "white";
+  canvas.fillStyle = look.fill;
   canvas.beginPath();
   canvas.arc(x, y, BADGE_RADIUS, 0, FULL_CIRCLE);
   canvas.fill();
-  canvas.fillStyle = "#212121";
-  canvas.font = `bold ${String(BADGE_RADIUS * 1.4)}px sans-serif`;
+  canvas.fillStyle = BADGE_INK;
+  canvas.font = `bold ${String(BADGE_RADIUS * look.fontShare)}px sans-serif`;
   canvas.textAlign = "center";
   canvas.textBaseline = "middle";
-  canvas.fillText(String(finger), x, y);
+  canvas.fillText(look.text, x, y);
 }
 
 function labelRect(rect: Rect, badge: boolean): Rect {
@@ -157,7 +161,7 @@ function drawMarks(
   pitch: number,
   hints: boolean,
   fontSize: number,
-  finger: number | null,
+  finger: FingerMark | null,
 ): void {
   const badge = finger !== null && rect.height >= BADGE_SPACE;
   if (hints) drawLabel(canvas, lane, labelRect(rect, badge), pitch, fontSize);
@@ -173,6 +177,7 @@ export function drawBlock(
   hints: boolean,
   large = false,
   finger: number | null = null,
+  hand: Hand | null = null,
 ): void {
   const style = styleOf(large);
   canvas.fillStyle = colourOf(pitch);
@@ -183,7 +188,8 @@ export function drawBlock(
     canvas.lineWidth = OUTLINE_WIDTH;
     canvas.stroke();
   }
-  drawMarks(canvas, lane, rect, pitch, hints, style.fontSize, finger);
+  const mark = finger === null ? null : { number: finger, hand };
+  drawMarks(canvas, lane, rect, pitch, hints, style.fontSize, mark);
 }
 
 function drawBackground(canvas: CanvasLike, layout: Layout): void {
@@ -201,6 +207,10 @@ interface Sway {
   offset: number;
 }
 
+function fingerParts(finger: BlockFinger | null): [number | null, Hand | null] {
+  return [finger?.number ?? null, finger?.hand ?? null];
+}
+
 function drawNote(
   canvas: CanvasLike,
   layout: Layout,
@@ -209,7 +219,7 @@ function drawNote(
   hints: boolean,
   offset: number,
   large: boolean,
-  finger: number | null,
+  finger: BlockFinger | null,
 ): void {
   const lane = laneOf(layout, note.pitch);
   if (lane === undefined) return;
@@ -218,7 +228,8 @@ function drawNote(
   const rect = clipAtHitLine(layout, full);
   if (rect === null) return;
   const moved = { ...lane, x: lane.x + offset };
-  drawBlock(canvas, moved, rect, note.pitch, hints, large, finger);
+  const [number, hand] = fingerParts(finger);
+  drawBlock(canvas, moved, rect, note.pitch, hints, large, number, hand);
 }
 
 export function drawScene(
@@ -236,8 +247,8 @@ export function drawScene(
   drawTargetRow(canvas, layout, effects);
   for (const [index, note] of notes.entries()) {
     const offset = sway?.index === index ? sway.offset : 0;
-    const number = finger?.index === index ? finger.number : null;
-    drawNote(canvas, layout, note, songSec, hints, offset, large, number);
+    const mark = finger?.index === index ? finger : null;
+    drawNote(canvas, layout, note, songSec, hints, offset, large, mark);
   }
 }
 
@@ -265,9 +276,15 @@ export interface Shake {
   startMs: number;
 }
 
+interface FingerMark {
+  number: number;
+  hand: Hand | null;
+}
+
 export interface BlockFinger {
   index: number;
   number: number;
+  hand?: Hand | null;
 }
 
 export interface GameScene {

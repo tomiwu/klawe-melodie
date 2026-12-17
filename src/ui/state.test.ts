@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_OPTIONS } from "../settings";
 import {
   initialState,
+  setFingering,
   setHandView,
   setHints,
   setProgram,
@@ -101,6 +102,17 @@ describe("option changes on the home screen", () => {
     expect(setProgram(home, 5)).toBe(home);
   });
 
+  it("sets the fingering method on the home screen only", () => {
+    expect(setFingering(home, "twoHands").options.fingering).toBe("twoHands");
+    expect(setFingering(home, "twoHands").options.speed).toBe(
+      DEFAULT_OPTIONS.speed,
+    );
+  });
+
+  it("ignores a fingering method that does not exist", () => {
+    expect(setFingering(home, "fourHands" as never)).toBe(home);
+  });
+
   it("keeps the other options", () => {
     expect(setSpeed(home, 50).options).toEqual({
       ...DEFAULT_OPTIONS,
@@ -116,5 +128,6 @@ describe("option changes on the home screen", () => {
     expect(setSpeed(state, 30)).toBe(state);
     expect(setHints(state, false)).toBe(state);
     expect(setHandView(state, true)).toBe(state);
+    expect(setFingering(state, "none")).toBe(state);
   });
 });

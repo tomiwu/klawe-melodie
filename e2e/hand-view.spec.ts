@@ -34,23 +34,23 @@ test("option off: no hand view and no 3D scene", async ({ page }) => {
   expect(scripts.filter((url) => /three/i.test(url))).toEqual([]);
 });
 
-test("option on: the 3D hand view shows finger 5 on G4 and follows the song", async ({
+test("option on: the 3D hand view shows finger 3 on G4 and follows the song", async ({
   page,
 }) => {
   await openCichaNoc(page, true);
   await expect(page.locator(HAND)).toHaveAttribute("data-state", "ready");
   await expect(page.locator(HAND)).toBeVisible();
   await expect(page.locator(`${HAND} canvas`)).toBeVisible();
-  await expect(page.locator(HAND)).toHaveAttribute("data-finger", "5");
-  await expect(page.locator(HAND)).toHaveAttribute("data-position", "0");
+  await expect(page.locator(HAND)).toHaveAttribute("data-finger", "3");
+  await expect(page.locator(HAND)).toHaveAttribute("data-position", "4");
   await page.evaluate(() =>
     window.__midiReplay(
       { name: "one", events: [{ t: 0, data: [0x90, 67, 90] }] },
       1,
     ),
   );
-  await expect(page.locator(HAND)).toHaveAttribute("data-finger", "2");
-  await expect(page.locator(HAND)).toHaveAttribute("data-position", "1");
+  await expect(page.locator(HAND)).toHaveAttribute("data-finger", "4");
+  await expect(page.locator(HAND)).toHaveAttribute("data-position", "4");
 });
 
 test("option on: a wrong key keeps the expected finger and key", async ({
@@ -60,7 +60,7 @@ test("option on: a wrong key keeps the expected finger and key", async ({
   await expect(page.locator(HAND)).toHaveAttribute("data-state", "ready");
   await replay(page, "wrong-notes", 0.2);
   await expect(page.locator("#app")).toHaveAttribute("data-midi-in", "10");
-  await expect(page.locator(HAND)).toHaveAttribute("data-finger", "5");
+  await expect(page.locator(HAND)).toHaveAttribute("data-finger", "3");
   await expect(page.locator(HAND)).toHaveAttribute("data-pitch", "67");
 });
 

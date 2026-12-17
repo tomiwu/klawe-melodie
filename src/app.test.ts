@@ -16,10 +16,11 @@ import {
   OPTIONS_KEY,
   OUT_CHANNEL_KEY,
   SHOW_KEYBOARD_KEY,
+  type FingeringMethod,
   type Mode,
   type StorageLike,
 } from "./settings";
-import { SONGS } from "../test/support/songs";
+import { SONGS, songById } from "../test/support/songs";
 import type { MonitorView } from "./ui/monitor-panel";
 import type { View } from "./ui/views";
 
@@ -567,6 +568,7 @@ describe("app home form (PRD 4.3)", () => {
       hints: false,
       program: 0,
       handView: false,
+      fingering: "oneHand",
     });
   });
 
@@ -961,13 +963,19 @@ describe("app mode Posłuchaj", () => {
 });
 
 describe("app hand view (issue 34)", () => {
-  async function handPlaying(options: { handView?: boolean; mode?: Mode }) {
+  async function handPlaying(options: {
+    handView?: boolean;
+    mode?: Mode;
+    fingering?: FingeringMethod;
+  }) {
     const input = fakeInput();
     const harness = setup(fakeAccess([input], []));
     await harness.app.start();
     harness.app.selectSong("cicha-noc");
     if (options.handView === true) harness.app.setHandView(true);
     if (options.mode !== undefined) harness.app.setMode(options.mode);
+    if (options.fingering !== undefined)
+      harness.app.setFingering(options.fingering);
     harness.app.dispatch("play");
     return { ...harness, input };
   }
@@ -1012,8 +1020,8 @@ describe("app hand view (issue 34)", () => {
 
   it("starts on the first note and shows its finger on the block", async () => {
     const { hands, app } = await handPlaying({ handView: true });
-    expect(hands.at(-1)).toMatchObject({ pitch: 67, position: 0, finger: 5 });
-    expect(app.frame(0)?.finger).toEqual({ index: 0, number: 5 });
+    expect(hands.at(-1)).toMatchObject({ pitch: 67, position: 4, finger: 3 });
+    expect(app.frame(0)?.finger).toEqual({ index: 0, number: 3 });
   });
 
   it("follows the replayed song: stays in a position, moves when needed", async () => {
@@ -1027,11 +1035,11 @@ describe("app hand view (issue 34)", () => {
       .slice(0, 5)
       .map((cue) => [cue.pitch, cue.position, cue.finger]);
     expect(steps).toEqual([
-      [67, 0, 5],
-      [69, 1, 2],
-      [67, 1, 1],
-      [64, 0, 3],
-      [67, 0, 5],
+      [67, 4, 3],
+      [69, 4, 4],
+      [67, 4, 3],
+      [64, 4, 1],
+      [67, 4, 3],
     ]);
     expect(hands.at(-1)).toBeNull();
   });
@@ -1041,7 +1049,7 @@ describe("app hand view (issue 34)", () => {
     const before = hands.at(-1);
     for (const event of recordedEvents("wrong-notes")) input.emit(event.data);
     expect(hands.at(-1)).toEqual(before);
-    expect(app.frame(0)?.finger).toEqual({ index: 0, number: 5 });
+    expect(app.frame(0)?.finger).toEqual({ index: 0, number: 3 });
   });
 
   it("goes to the top position for the high notes of Przybieżeli", async () => {
@@ -1070,5 +1078,77 @@ describe("app hand view (issue 34)", () => {
     app.frame(0);
     advance(8000);
     expect(hands.some((cue) => cue?.index === 3)).toBe(true);
+  });
+});
+
+describe("app fingering method (issue 56)", () => {
+  async function playing(fingering: FingeringMethod) {
+    const input = fakeInput();
+    const harness = setup(fakeAccess([input], []));
+    await harness.app.start();
+    harness.app.selectSong("cicha-noc");
+    harness.app.setHandView(true);
+    harness.app.setFingering(fingering);
+    harness.app.dispatch("play");
+    return { ...harness, input };
+  }
+
+  it("has the setting Palcowanie, one hand by default, and saves the choice", async () => {
+    const { app, last, data } = setup();
+    await app.start();
+    const selected = () =>
+      last().home?.fingerings.find((item) => item.selected)?.id;
+    expect(selected()).toBe("oneHand");
+    app.setFingering("twoHands");
+    expect(selected()).toBe("twoHands");
+    expect(savedOptions(data)).toMatchObject({ fingering: "twoHands" });
+    const again = setup(fakeAccess([], []), data);
+    await again.app.start();
+    expect(again.last().home?.fingerings.find((i) => i.selected)?.id).toBe(
+      "twoHands",
+    );
+  });
+
+  it("gives every note a hand and a finger when the hands play in turn", async () => {
+    const { input, hands } = await playing("twoHands");
+    for (const event of recordedEvents("cicha-noc-correct")) {
+      input.emit(event.data);
+    }
+    const cues = new Map<number, HandCue>();
+    for (const cue of hands) if (cue) cues.set(cue.index, cue);
+    expect(cues.size).toBe(songById("cicha-noc").notes.length);
+    const letters = new Set([...cues.values()].map((cue) => cue.hand));
+    expect(letters).toEqual(new Set(["L", "R"]));
+    for (const cue of cues.values()) expect(cue.finger).not.toBeNull();
+  });
+
+  it("shows the hand on the block of the current note", async () => {
+    const { app, hands } = await playing("twoHands");
+    expect(hands.at(-1)).toMatchObject({ hand: "L", finger: 2 });
+    expect(app.frame(0)?.finger).toEqual({ index: 0, number: 2, hand: "L" });
+  });
+
+  it("gives no finger and no hand without fingers, in every mode", async () => {
+    for (const mode of ["waitForMe", "findColour", "listen"] as const) {
+      const input = fakeInput();
+      const { app, hands } = setup(fakeAccess([input], []));
+      await app.start();
+      app.selectSong("cicha-noc");
+      app.setHandView(true);
+      app.setFingering("none");
+      app.setMode(mode);
+      app.dispatch("play");
+      for (const event of recordedEvents("cicha-noc-correct")) {
+        input.emit(event.data);
+      }
+      expect(hands.every((cue) => cue === null)).toBe(true);
+      expect(app.frame(0)?.finger ?? null).toBeNull();
+    }
+  });
+
+  it("keeps the method on the play screen", async () => {
+    const { app, last } = await playing("twoHands");
+    app.setFingering("none");
+    expect(last().screen).toBe("play");
   });
 });
