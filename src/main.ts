@@ -46,6 +46,8 @@ import {
   videoType,
 } from "./tracking/video";
 import { atRender, detector, proposed } from "./tracking/detection";
+import { snapshot } from "./world/snapshot";
+import type { createWorldView } from "./world/view";
 import { guide, protocols, targetKeys, type Task } from "./tracking/protocol";
 import { keyboardMap, type Pose } from "./hands3d/retarget";
 import type { Detection } from "./camera/detect";
@@ -729,7 +731,7 @@ const CAMERA_WIDTH = 320;
 const CAMERA_HEIGHT = 240;
 const log = recorder(
   {
-    build: "astra-hands-15",
+    build: "astra-world-2",
     model: synthetic ? "fixture" : "hand_landmarker.task",
     mirrored: !synthetic,
     imageSize: [CAMERA_WIDTH, CAMERA_HEIGHT],
@@ -1232,6 +1234,57 @@ function replayVideo(section: HTMLElement) {
   return { video, clear, load, sync };
 }
 
+function worldPanel(section: HTMLElement) {
+  const ui = pl.tracking;
+  const button = document.createElement("button");
+  button.className = "during-capture";
+  button.textContent = ui.world;
+  button.setAttribute("aria-pressed", "false");
+  const figure = document.createElement("figure");
+  figure.className = "world";
+  figure.hidden = true;
+  const canvas = document.createElement("canvas");
+  canvas.setAttribute("aria-label", ui.world);
+  const caption = document.createElement("figcaption");
+  figure.append(canvas, caption);
+  section.append(button, figure);
+  let view: ReturnType<typeof createWorldView> | undefined;
+  let latest: Output | undefined;
+  function draw(output?: Output) {
+    latest = output;
+    if (!view) return;
+    const world = snapshot(output);
+    view.draw(world);
+    const error = output?.reprojection;
+    caption.textContent = [
+      output?.registered ? ui.locked : ui.fallback,
+      `${ui.visible}: ${world.visibleKeyRange?.join("–") ?? "—"} (${String(world.visibleKeys.length)}/61)`,
+      `${ui.projection}: ${error ? `${error.mm.toFixed(1)} mm · ${error.px.toFixed(1)} px` : "—"}`,
+      ui.legend,
+      ui.orbit,
+    ].join("\n");
+  }
+  button.onclick = () => {
+    figure.hidden = !figure.hidden;
+    button.setAttribute("aria-pressed", String(!figure.hidden));
+    if (figure.hidden) {
+      view?.dispose();
+      view = undefined;
+      return;
+    }
+    void import("./world/view")
+      .then(({ createWorldView }) => {
+        if (figure.hidden || view) return;
+        view = createWorldView(canvas);
+        draw(latest);
+      })
+      .catch(() => {
+        caption.textContent = ui.noWorld;
+      });
+  };
+  return draw;
+}
+
 function sessionControls(
   container: HTMLElement,
   setLab: (mode: Lab) => boolean,
@@ -1267,6 +1320,7 @@ function sessionControls(
   );
   live.hidden = offline;
   section.append(live);
+  const drawWorld = worldPanel(section);
   if (!offline && !synthetic) {
     const info = document.createElement("p");
     info.textContent = pl.tracking.captureInfo;
@@ -1379,6 +1433,7 @@ function sessionControls(
   function reset() {
     notice.textContent = "";
     playbackOutput = undefined;
+    drawWorld();
     cancelAnimationFrame(animation);
     clock = undefined;
     panel.clear();
@@ -1405,6 +1460,7 @@ function sessionControls(
         panel.show(e);
         if (saved) return;
         playbackOutput = run(e);
+        drawWorld(playbackOutput);
         panel.show({
           kind: "output",
           value: playbackOutput,
@@ -1415,6 +1471,7 @@ function sessionControls(
       (e) => {
         if (saved && e.kind === "output") {
           playbackOutput = e.value;
+          drawWorld(playbackOutput);
           panel.show(e);
         }
         if (e.kind === "label" || e.kind === "mark" || e.kind === "render")
@@ -1565,6 +1622,7 @@ function sessionControls(
   section.append(extra);
   const panel = diagnostics(extra);
   observe = (e) => {
+    if (!clock && e.kind === "output") drawWorld(e.value);
     if (log.active() && e.kind === "midi") {
       if (noteRow(e)?.type === "noteOn") lastOn = e.seq;
       capture?.receive(e);
@@ -1709,6 +1767,7 @@ async function openSource(
         publish({
           kind: "camera",
           frame: { ...frame, atMs: log.time(frame.atMs) },
+          imageSize: [video.videoWidth, video.videoHeight],
           raw,
           inferenceMs: log.time(nowMs),
           estimatedTime: metadata?.captureTime === undefined,

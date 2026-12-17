@@ -7,7 +7,9 @@ import {
 } from "../camera/mapping";
 import type { HandFrame, Side, TrackedHand } from "../camera/types";
 import { midiToNoteEvent } from "../input/bus";
-import { nominal } from "../world/camera";
+import { backProject, nominal, type Camera } from "../world/camera";
+import { lift } from "../world/lift";
+import { pixel, registration } from "../world/registration";
 import { keyAt, keyContact, pitchMm } from "../world/keys";
 import { inView } from "../world/snapshot";
 import { distance, fromTransform, measure, plane } from "./plane";
@@ -26,7 +28,7 @@ const same = (a: Id | null, b: Id) =>
   a?.side === b.side && a.finger === b.finger;
 const visible = (frame: HandFrame) => frame.hands.filter((h) => h.score >= 0.5);
 
-function calibration() {
+function calibration(registered: () => Camera | null) {
   let low: Anchor | undefined;
   let value: Calibration | null = null;
   let drift = false;
@@ -36,7 +38,10 @@ function calibration() {
     keyboard: Detection | null,
     reflected: boolean,
   ) {
-    const x = plane(value, keyboard, reflected)(point).x;
+    const camera = registered();
+    const x = camera
+      ? 4 + backProject(camera, pixel(camera, point), -6).x / pitchMm
+      : plane(value, keyboard, reflected)(point).x;
     drift = Math.abs(x - 7.5) > proposed.checkW;
     pending = false;
     if (drift) {
@@ -185,7 +190,10 @@ function history() {
   };
 }
 
-type Settings = Pick<Session, "mirrored" | "offsetMs"> & { entries?: never };
+type Settings = Pick<Session, "mirrored" | "offsetMs"> & {
+  entries?: never;
+  imageSize?: [number, number];
+};
 
 export function detector(settings: Settings) {
   let update = tracking(settings);
@@ -194,11 +202,11 @@ export function detector(settings: Settings) {
     return update(e);
   };
 }
-function tracking({ mirrored, offsetMs }: Settings) {
-  const camera = nominal();
+function tracking({ mirrored, offsetMs, imageSize }: Settings) {
+  let pose = registration(nominal(imageSize?.[0], imageSize?.[1], mirrored));
   const buffer = createFrameBuffer(1000);
   const held = new Map<number, Decision>();
-  const cal = calibration();
+  const cal = calibration(() => (pose.locked() ? pose.camera() : null));
   const track = history();
   let keyboard: Detection | null = null;
   let reflected = false;
@@ -206,11 +214,18 @@ function tracking({ mirrored, offsetMs }: Settings) {
   let model = refinement(initial());
   let latest: HandFrame = { atMs: 0, hands: [] };
   let previous: HandFrame = latest;
+  function register() {
+    const anchors = cal.value();
+    if (keyboard && anchors) pose.register(anchors, keyboard, reflected);
+  }
+  function outside(pitch: number) {
+    return pitch < 36 || pitch > 96 || !inView(pose.camera(), keyAt(pitch, 1));
+  }
   function hands(frame: HandFrame, sources?: Map<Side, TrackedHand>) {
     const map = fromTransform(model.transform());
     const unique = new Map<Side, Hand>();
     for (const h of visible(frame).toSorted((a, b) => a.score - b.score)) {
-      const hand = measure(h, map);
+      const hand = pose.locked() ? lift(pose.camera(), h) : measure(h, map);
       hand.scale = model.scale(hand.side);
       sources?.set(hand.side, h);
       unique.set(hand.side, hand);
@@ -233,15 +248,20 @@ function tracking({ mirrored, offsetMs }: Settings) {
       chosen: null,
       contact: null,
     };
-    if (pitch < 36 || pitch > 96 || !inView(camera, keyAt(pitch, 1)))
-      return { decision: { ...base, reason: "outOfView" } };
+    if (outside(pitch)) return { decision: { ...base, reason: "outOfView" } };
     if (!frame || !visible(frame).length) return { decision: base };
     if (Math.abs(frame.atMs - t) > proposed.gapMs)
       return { decision: { ...base, reason: "stale" } };
     const anchor = cal.tap(pitch, frame, keyboard, reflected);
     if (anchor) {
       held.clear();
+      if (cal.drift()) {
+        const { width, height } = pose.camera();
+        pose = registration(nominal(width, height, mirrored));
+      }
       model = refinement(initial());
+      register();
+      if (outside(pitch)) return { decision: { ...base, reason: "outOfView" } };
     }
     const sources = new Map<Side, TrackedHand>();
     const tips = hands(frame, sources).flatMap((h) => h.tips);
@@ -251,6 +271,11 @@ function tracking({ mirrored, offsetMs }: Settings) {
     const decision = assign(base, tips, down, before);
     if (anchor || !decision.chosen) return { decision };
     const source = sources.get(decision.chosen.side);
+    if (pose.locked()) {
+      const point = source?.tips[decision.chosen.finger - 1];
+      if (point) pose.refine(pitch, point);
+      return { decision };
+    }
     return {
       decision,
       refinement: source && model.add(decision, source.tips, down),
@@ -278,12 +303,20 @@ function tracking({ mirrored, offsetMs }: Settings) {
     return changes;
   }
   return (e: Arrival): Output => {
-    if (e.kind === "keyboard" && e.result.found) {
+    if (e.kind === "keyboard") {
       keyboard = e.result;
       reflected = mirrored !== (e.mirrored ?? mirrored);
-      model.rebase(initial());
+      register();
+      if (e.result.found && !pose.locked()) model.rebase(initial());
     }
     if (e.kind === "camera") {
+      if (
+        e.imageSize &&
+        !pose.locked() &&
+        (e.imageSize[0] !== pose.camera().width ||
+          e.imageSize[1] !== pose.camera().height)
+      )
+        pose = registration(nominal(...e.imageSize, mirrored));
       previous = latest;
       latest = { ...e.frame, atMs: e.frame.atMs + offsetMs };
       buffer.push(latest);
@@ -292,10 +325,18 @@ function tracking({ mirrored, offsetMs }: Settings) {
     const current = hands(latest);
     if (e.kind === "camera")
       result.changes = releaseMoved(current, latest.atMs - previous.atMs);
+    for (const [pitch, d] of held) {
+      if (!d.chosen || !outside(pitch)) continue;
+      const next = { ...d, chosen: null, contact: null, reason: "outOfView" };
+      held.set(pitch, next);
+      result.changes.push(next);
+    }
     const anchors = cal.value();
     return {
       t: e.receivedMs,
-      camera,
+      camera: pose.camera(),
+      registered: pose.locked(),
+      reprojection: pose.error(),
       hands: track(current, latest.atMs, e.receivedMs),
       held: [...held.values()],
       ...result,

@@ -237,6 +237,27 @@
         width: 100%;
         display: block;
       }
+      #monitor .world {
+        position: fixed;
+        inset: 0 min(420px, 41vw) 0 0;
+        background: #0a1019;
+        color: #a5c2de;
+        z-index: 1;
+      }
+      #monitor .world canvas {
+        height: 100%;
+        touch-action: none;
+      }
+      #monitor .world figcaption {
+        pointer-events: none;
+        position: absolute;
+        left: 4%;
+        bottom: 4%;
+        padding: 12px;
+        white-space: pre-line;
+        background: #0a1019cc;
+        border-left: 2px solid #86e6d1;
+      }
       #monitor section div {
         max-height: 150px;
         overflow: auto;

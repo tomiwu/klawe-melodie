@@ -67,6 +67,15 @@ export const pl = {
     active: "Nagrywanie sesji",
   },
   tracking: {
+    world: "Widok świata 3D",
+    noWorld: "Widok 3D jest niedostępny.",
+    visible: "Widoczne klawisze",
+    projection: "Błąd reprojekcji",
+    fallback: "Poza przybliżona · mapa płaska",
+    locked: "Poza zarejestrowana",
+    legend: "Szary: pomiar · niebieski: po korekcie · zielony: styk",
+    orbit:
+      "Przeciągnij, aby obrócić widok. Użyj kółka, aby zmienić powiększenie.",
     title: "Sesja dłoni",
     details: "Szczegóły śledzenia",
     hideDetails: "Ukryj szczegóły śledzenia",

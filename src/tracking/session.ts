@@ -33,6 +33,8 @@ export type Decision = {
 };
 export type Output = {
   camera?: Camera;
+  registered?: boolean;
+  reprojection?: { px: number; mm: number } | null;
   t: number;
   hands: Hand[];
   held: Decision[];
@@ -49,6 +51,7 @@ export type Input =
   | {
       kind: "camera";
       frame: HandFrame;
+      imageSize?: [number, number];
       estimatedTime: boolean;
       raw?: RawResult;
       inferenceMs?: number;
@@ -108,8 +111,8 @@ export type Session = {
   entries: Entry[];
 };
 
-export function alignment({ mirrored, offsetMs }: Session) {
-  return { mirrored, offsetMs };
+export function alignment({ mirrored, offsetMs, imageSize }: Session) {
+  return { mirrored, offsetMs, imageSize };
 }
 
 export function recorder(

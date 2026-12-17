@@ -8,6 +8,10 @@ test("fits sloping keys and octave gaps in the backlit keyboard band", () => {
     decode(readFileSync("test/fixtures/camera/cam-1.jpg")),
   );
   expect(d.guidance).toBe("good");
+  const middle = d.stickers.filter(({ x }) => x > 0.2 && x < 0.65);
+  const octave = [0, 2, 4, 5, 7, 9, 11];
+  expect(middle.map((s) => s.pitchClass)).toEqual([...octave, ...octave]);
+  expect(d.stickers.every((s) => Math.abs(s.y - 0.805) < 0.02)).toBe(true);
   expect(Math.abs(d.top * 4 - 562)).toBeLessThan(10);
   expect(Math.abs(d.bottom * 4 - 675)).toBeLessThan(10);
   expect(d.count).toBeGreaterThanOrEqual(17);

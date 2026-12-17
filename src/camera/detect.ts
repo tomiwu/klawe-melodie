@@ -1,10 +1,6 @@
+import { detectStickers, type Image, type Sticker } from "./stickers";
 import type { Point } from "./types";
 
-interface Image {
-  width: number;
-  height: number;
-  data: ArrayLike<number>;
-}
 interface Line {
   x: number;
   lean: number;
@@ -215,6 +211,7 @@ export function detectKeyboard(image: Image) {
   };
   return {
     ...placement,
+    stickers: detectStickers(image),
     width,
     groups,
     keys,
@@ -224,4 +221,6 @@ export function detectKeyboard(image: Image) {
     guidance: guidance(placement),
   } as const;
 }
-export type Detection = ReturnType<typeof detectKeyboard>;
+export type Detection = Omit<ReturnType<typeof detectKeyboard>, "stickers"> & {
+  stickers?: Sticker[];
+};
