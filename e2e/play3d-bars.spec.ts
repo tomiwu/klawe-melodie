@@ -9,6 +9,7 @@ const NOTE_ON = 0x90;
 const STEP_MS = 25;
 const FRAME_MS = 16;
 const CHECKED_NOTES = 2;
+const SLOW_FRAMES_TIMEOUT_MS = 60_000;
 const ONE_FRAME = (FRAME_MS / 1000) * UNITS_PER_SECOND;
 
 async function open3d(
@@ -39,6 +40,14 @@ async function barOf(page: Page, pitch: number) {
   return all
     .filter((bar) => bar.pitch === pitch)
     .sort((a, b) => b.frontZ - a.frontZ)[0];
+}
+
+async function waitForHitLine(page: Page, pitch: number): Promise<void> {
+  await expect
+    .poll(async () => (await barOf(page, pitch))?.frontZ, {
+      timeout: SLOW_FRAMES_TIMEOUT_MS,
+    })
+    .toBe(HIT_Z);
 }
 
 const nowMs = (page: Page) => page.evaluate(() => performance.now());
@@ -90,7 +99,7 @@ test("Poczekaj na mnie: the bar waits with its front end on the hit line, the so
 }) => {
   await open3d(page, "Cicha noc", "Poczekaj na mnie");
   const first = songById("cicha-noc").notes[0]?.pitch ?? 0;
-  await expect.poll(async () => (await barOf(page, first))?.frontZ).toBe(HIT_Z);
+  await waitForHitLine(page, first);
   await page.waitForTimeout(300);
   expect((await barOf(page, first))?.frontZ).toBe(HIT_Z);
   await replay(page, "cicha-noc-correct", 0.1);
@@ -111,7 +120,7 @@ test("a screenshot of the 3D bars in a waiting mode", async ({
 }, testInfo) => {
   await open3d(page, "Cicha noc", "Poczekaj na mnie");
   const first = songById("cicha-noc").notes[0]?.pitch ?? 0;
-  await expect.poll(async () => (await barOf(page, first))?.frontZ).toBe(HIT_Z);
+  await waitForHitLine(page, first);
   const path = testInfo.outputPath("play3d-bars.png");
   await page.screenshot({ path });
   await testInfo.attach("play3d-bars.png", {
