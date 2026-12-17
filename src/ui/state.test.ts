@@ -3,6 +3,7 @@ import { DEFAULT_OPTIONS } from "../settings";
 import {
   initialState,
   setFingering,
+  setCameraCheck,
   setHandView,
   setHints,
   setProgram,
@@ -92,6 +93,13 @@ describe("option changes on the home screen", () => {
 
   it("sets the hand view", () => {
     expect(setHandView(home, true).options.handView).toBe(true);
+  });
+
+  it("sets the camera check", () => {
+    expect(home.options.cameraCheck).toBe(false);
+    expect(setCameraCheck(home, true).options.cameraCheck).toBe(true);
+    const playing = transition(home, "play");
+    expect(setCameraCheck(playing, true)).toBe(playing);
   });
 
   it("sets the program", () => {

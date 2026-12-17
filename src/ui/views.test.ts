@@ -18,6 +18,7 @@ const home: AppModel = {
   inputName: null,
   outputName: null,
   keyboardVisible: true,
+  cameraAvailable: false,
   probe: { kind: "idle" },
 };
 
@@ -331,5 +332,25 @@ describe("fingering option", () => {
       (item) => item.selected,
     );
     expect(selected?.id).toBe("none");
+  });
+});
+
+describe("camera check option (issue 36)", () => {
+  const withCamera: AppModel = { ...home, cameraAvailable: true };
+
+  it("has no switch when the browser has no camera", () => {
+    expect(buildView(home).home?.cameraCheck).toBeNull();
+  });
+
+  it("has the switch Sprawdzaj palce kamerą, off by default, with a camera", () => {
+    expect(buildView(withCamera).home?.cameraCheck).toEqual({
+      label: "Sprawdzaj palce kamerą",
+      checked: false,
+    });
+    const on = {
+      ...withCamera,
+      options: { ...DEFAULT_OPTIONS, cameraCheck: true },
+    };
+    expect(buildView(on).home?.cameraCheck?.checked).toBe(true);
   });
 });

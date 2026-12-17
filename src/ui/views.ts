@@ -52,6 +52,7 @@ export interface HomeForm {
   speed: SpeedSlider;
   hints: KeyboardSwitch;
   handView: KeyboardSwitch;
+  cameraCheck: KeyboardSwitch | null;
   fingeringLabel: string;
   fingerings: Choice[];
   soundLabel: string;
@@ -89,6 +90,7 @@ export interface AppModel {
   inputName: string | null;
   outputName: string | null;
   keyboardVisible: boolean;
+  cameraAvailable: boolean;
   probe: ProbeState;
 }
 
@@ -129,6 +131,9 @@ function homeForm(model: AppModel): HomeForm {
     },
     hints: { label: pl.home.hints, checked: options.hints },
     handView: { label: pl.home.handView, checked: options.handView },
+    cameraCheck: model.cameraAvailable
+      ? { label: pl.home.cameraCheck, checked: options.cameraCheck }
+      : null,
     fingeringLabel: pl.home.fingering,
     fingerings: FINGERINGS.map((method) => ({
       id: method,

@@ -64,6 +64,10 @@ export function setHandView(state: UiState, handView: boolean): UiState {
   return withOptions(state, { handView });
 }
 
+export function setCameraCheck(state: UiState, cameraCheck: boolean): UiState {
+  return withOptions(state, { cameraCheck });
+}
+
 export function setFingering(
   state: UiState,
   fingering: FingeringMethod,

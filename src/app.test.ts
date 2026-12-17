@@ -9,6 +9,7 @@ import { readFileSync } from "node:fs";
 import { createApp } from "./app";
 import type { Synth } from "./audio/synth";
 import type { HandCue } from "./hand/guide";
+import type { FingerCheck } from "./camera/finger-check";
 import { createBus, type NoteEvent } from "./input/bus";
 import { validateRecording } from "./midi/recording";
 import {
@@ -24,10 +25,17 @@ import { SONGS, songById } from "../test/support/songs";
 import type { MonitorView } from "./ui/monitor-panel";
 import type { View } from "./ui/views";
 
+const noCheck: FingerCheck = {
+  start: () => undefined,
+  stop: () => undefined,
+  press: () => undefined,
+};
+
 function setup(
   access: FakeAccess | null | "reject" = fakeAccess([], []),
   stored: Record<string, string> = {},
   debug = false,
+  check: FingerCheck = noCheck,
 ) {
   let time = 0;
   const views: View[] = [];
@@ -74,6 +82,7 @@ function setup(
     onTarget: (pitches) => targets.push(pitches),
     onNoteIndex: (index) => indexes.push(index),
     onHand: (cue) => hands.push(cue),
+    check,
     debug,
     renderMonitor: (view) => panels.push(view),
     download: (filename, text) => downloads.push({ filename, text }),
@@ -569,6 +578,7 @@ describe("app home form (PRD 4.3)", () => {
       program: 0,
       handView: false,
       fingering: "oneHand",
+      cameraCheck: false,
     });
   });
 
@@ -1150,5 +1160,97 @@ describe("app fingering method (issue 56)", () => {
     const { app, last } = await playing("twoHands");
     app.setFingering("none");
     expect(last().screen).toBe("play");
+  });
+});
+
+describe("app finger check (issue 36)", () => {
+  function fakeCheck() {
+    const calls: string[] = [];
+    const presses: { pitch: number; expected: unknown }[] = [];
+    const check: FingerCheck = {
+      start: (range) =>
+        calls.push(`start ${String(range.low)} ${String(range.high)}`),
+      stop: () => calls.push("stop"),
+      press: (pitch, expected) => presses.push({ pitch, expected }),
+    };
+    return { check, calls, presses };
+  }
+
+  async function ready(
+    options: { available?: boolean; on?: boolean; mode?: Mode } = {},
+  ) {
+    const fake = fakeCheck();
+    const input = fakeInput();
+    const harness = setup(fakeAccess([input], []), {}, false, fake.check);
+    await harness.app.start();
+    if (options.available !== false) harness.app.setCameraAvailable(true);
+    if (options.on !== false) harness.app.setCameraCheck(true);
+    if (options.mode !== undefined) harness.app.setMode(options.mode);
+    harness.app.selectSong("cicha-noc");
+    return { ...harness, ...fake, input };
+  }
+
+  it("shows the switch only with a camera, off by default", async () => {
+    const { app, last } = setup();
+    await app.start();
+    expect(last().home?.cameraCheck).toBeNull();
+    app.setCameraAvailable(true);
+    expect(last().home?.cameraCheck).toEqual({
+      label: "Sprawdzaj palce kamerą",
+      checked: false,
+    });
+  });
+
+  it("saves the choice and loads it at start", async () => {
+    const { data } = await ready();
+    expect(savedOptions(data)).toMatchObject({ cameraCheck: true });
+    const again = setup(fakeAccess([], []), data);
+    await again.app.start();
+    again.app.setCameraAvailable(true);
+    expect(again.last().home?.cameraCheck?.checked).toBe(true);
+  });
+
+  it("starts the camera with the song range when the game starts, stops it when it ends", async () => {
+    const { app, calls } = await ready();
+    expect(calls).toEqual([]);
+    app.dispatch("play");
+    expect(calls.at(-1)).toMatch(/^start \d+ \d+$/);
+    app.dispatch("back");
+    expect(calls.at(-1)).toBe("stop");
+    app.dispatch("play");
+    app.dispatch("finish");
+    expect(calls.at(-1)).toBe("stop");
+  });
+
+  it("does not start the camera with the option off, without a camera, or when listening", async () => {
+    for (const options of [
+      { on: false },
+      { available: false },
+      { mode: "listen" as const },
+    ]) {
+      const { app, calls } = await ready(options);
+      app.dispatch("play");
+      expect(calls.filter((call) => call.startsWith("start"))).toEqual([]);
+    }
+  });
+
+  it("gives each note on with the finger expected for that note", async () => {
+    const { app, input, presses } = await ready({ mode: "waitForMe" });
+    app.dispatch("play");
+    for (const event of recordedEvents("cicha-noc-correct").slice(0, 4)) {
+      input.emit(event.data);
+    }
+    expect(presses.map((press) => press.pitch)).toEqual([67, 69]);
+    expect(presses.map((press) => press.expected)).toEqual([
+      { hand: null, finger: 3 },
+      { hand: null, finger: 4 },
+    ]);
+  });
+
+  it("shows finger numbers on the blocks while the check is on, without the hand view", async () => {
+    const { app, last } = await ready();
+    app.dispatch("play");
+    expect(app.frame(0)?.finger).toEqual({ index: 0, number: 3 });
+    expect(last().handView).toBe(false);
   });
 });

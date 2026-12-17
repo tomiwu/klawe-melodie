@@ -29,6 +29,7 @@ export const pl = {
     tempoValue: (percent: number) => `${String(percent)} %`,
     hints: "Podpowiedzi",
     handView: "Pokaż ułożenie rąk",
+    cameraCheck: "Sprawdzaj palce kamerą",
     fingering: "Palcowanie",
     fingeringNames: {
       oneHand: "Jedna ręka",
@@ -50,6 +51,21 @@ export const pl = {
   hand: {
     label: "Ułożenie prawej ręki na klawiaturze",
     fingerLabel: (finger: number) => `Palec ${String(finger)}`,
+  },
+  camera: {
+    previewLabel: "Podgląd z kamery",
+    hidePreview: "Ukryj podgląd",
+    showPreview: "Pokaż podgląd",
+    calibrateLow: "Naciśnij palcem wskazującym najniższy klawisz",
+    calibrateHigh: "Naciśnij palcem wskazującym najwyższy klawisz",
+    right: "✓ Dobrze!",
+    wrong: (finger: number, hand: "L" | "R" | null) =>
+      `Spróbuj palcem ${String(finger)}${hand === null ? "" : ` ${hand === "L" ? "lewej" : "prawej"} ręki`}`,
+    errors: {
+      noCamera: "Nie znaleziono kamery. Gramy bez sprawdzania palców.",
+      denied: "Brak zgody na kamerę. Gramy bez sprawdzania palców.",
+      model: "Nie udało się wczytać sprawdzania palców. Gramy bez niego.",
+    },
   },
   play3d: {
     label: "Klawiatura 3D z torami",

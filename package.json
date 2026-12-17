@@ -8,7 +8,9 @@
     "node": ">=26"
   },
   "scripts": {
+    "predev": "node scripts/camera-assets.ts",
     "dev": "vite",
+    "prebuild": "node scripts/camera-assets.ts",
     "build": "vite build",
     "preview": "vite preview --port 4173 --strictPort",
     "format": "prettier --write .",
@@ -38,6 +40,7 @@
     "vitest": "5.1.2"
   },
   "dependencies": {
+    "@mediapipe/tasks-vision": "1.4.0",
     "three": "0.187.0"
   }
 }
