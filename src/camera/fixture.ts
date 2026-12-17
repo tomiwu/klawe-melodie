@@ -8,13 +8,13 @@ function hand(side: Side, center: number) {
     if (!i) return { x: 0, y: 0, z: 0 };
     return {
       x: finger === 2 ? 0 : sign * (finger - 2) * (0.019 + 0.002 * joint),
-      y: (finger === 0 ? 0.03 : 0.075) + joint * 0.023,
+      y: ([0.03, 0.075, 0.083, 0.075, 0.048][finger] ?? 0.075) + joint * 0.023,
       z: 0.005 * joint ** 2,
     };
   });
   const image = world.map(({ x, y, z }) => ({
     x: center + x / (0.025 * 15),
-    y: 0.7 + y,
+    y: 0.55 + 2 * y,
     z,
   }));
   return {

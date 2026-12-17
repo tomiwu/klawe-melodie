@@ -3,14 +3,15 @@ import {
   Group,
   Mesh,
   MeshStandardMaterial,
-  Quaternion,
   SkinnedMesh,
   Vector3,
   type Bone,
   type Object3D,
 } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import type { Pose } from "./retarget";
+import { fingerChain } from "./contact";
+import type { Hand, Id, Output, Tip } from "../tracking/session";
+import type { Joint, Side } from "../camera/types";
 
 const skin = new MeshStandardMaterial({
   color: 0xd6997c,
@@ -26,69 +27,12 @@ function sleeve() {
   cuff.position.y = -1.4;
   mesh.add(cuff);
   mesh.rotation.x = Math.PI / 2;
-  mesh.scale.z = 0.78;
-  mesh.position.set(0, -0.04, 1.24);
+  mesh.scale.set(1.35, 1, 1.02);
+  mesh.position.set(0, -0.12, 1.49);
   mesh.castShadow = true;
   mesh.receiveShadow = true;
   return mesh;
 }
-function fingerDirection(
-  target: Vector3,
-  pose: Pose,
-  finger: number,
-  i: number,
-  sign: number,
-  curl: number,
-) {
-  const v = pose.bones[finger * 3 + i];
-  const down = Math.max(0, -(v?.y ?? 0)) * pose.weight;
-  const lateral = (v?.x ?? 0) * pose.weight * sign;
-  if (finger === 0) {
-    return target
-      .set(
-        -sign * (0.24 + curl * 0.21 + down * 0.09),
-        -0.83,
-        -0.53 + lateral * 0.25,
-      )
-      .normalize();
-  }
-  const pitch = [0.09, 0.48, 0.82][i] ?? 0;
-  const angle = pitch + down * 0.28 + curl * 0.2;
-  const spread = (finger - 2.35) * 0.15 + lateral * 0.24;
-  return target
-    .set(-sign * Math.sin(angle), -Math.cos(angle), spread * Math.cos(angle))
-    .normalize();
-}
-
-function chain(bones: Bone[], finger: number, sign: number) {
-  const start = finger * 5 + 1;
-  const joints = bones.slice(start, start + 4);
-  const links = joints.slice(1).map((end, i) => {
-    const bone = joints[i] as Bone;
-    return {
-      bone,
-      end,
-      axis: end.position.clone().sub(bone.position),
-      rotation: bone.quaternion.clone(),
-    };
-  });
-  const delta = new Quaternion();
-  let curl = 0;
-  const target = new Vector3(),
-    temp = new Vector3();
-  return (pose: Pose) => {
-    curl += ((pose.finger === finger + 1 ? 1 : 0) - curl) * 0.45;
-    links.forEach(({ bone, end, axis, rotation }, i) => {
-      fingerDirection(target, pose, finger, i, sign, curl);
-      delta.setFromUnitVectors(temp.copy(axis).normalize(), target);
-      bone.quaternion.copy(rotation).premultiply(delta);
-      end.position
-        .copy(bone.position)
-        .add(temp.copy(axis).applyQuaternion(delta));
-    });
-  };
-}
-
 function orient(joints: Bone[], pivot: Group, model: Object3D) {
   const left = joints[0]?.name !== "wrist";
   const bones = left ? joints.toReversed() : joints;
@@ -96,42 +40,103 @@ function orient(joints: Bone[], pivot: Group, model: Object3D) {
   model.position.sub(origin);
   pivot.quaternion.set(0.5, 0.5, 0.5, 0.5);
   if (left) pivot.rotateY(Math.PI);
-  pivot.scale.setScalar(23);
+  const at = (i: number) =>
+    (bones[i] as Bone).getWorldPosition(new Vector3()).x;
+  const spread = Math.abs(at(24) - at(4));
+  pivot.scale.setScalar(4 / spread);
+  pivot.updateMatrixWorld(true);
   return { bones, left };
 }
+
+function target(tip: Tip, output: Output) {
+  const contact = output.held.find(
+    (d) => d.chosen?.side === tip.side && d.chosen.finger === tip.finger,
+  )?.contact;
+  const p = tip.measured;
+  return (
+    contact ?? { ...p, y: Math.min(0.85, p.y + 0.16) + (p.z < 0.65 ? 0.25 : 0) }
+  );
+}
+
+function position(hand: Hand, targets: Joint[]) {
+  const center = targets
+    .reduce<Vector3>((v, p) => v.add(p), new Vector3())
+    .divideScalar(targets.length);
+  const wrist = hand.joints[0] ?? center;
+  center.x += Math.max(-0.28, Math.min(0.28, (wrist.x - center.x) * 0.2));
+  center.y = 1.34;
+  center.z = Math.min(
+    (targets[0] as Joint).z + 3.1,
+    (targets[4] as Joint).z + 3.44,
+    center.z + 3.8,
+  );
+  return center;
+}
+
+type Chain = ReturnType<typeof fingerChain>;
+function fit(root: Group, chains: Chain[], hand: Hand, targets: Joint[]) {
+  root.position.copy(position(hand, targets));
+  root.updateMatrixWorld(true);
+  chains.forEach((chain, i) => {
+    chain.start(targets[i] as Joint, hand.joints);
+  });
+  root.updateMatrixWorld(true);
+  for (let step = 0; step < 12; step++) {
+    const changed = chains.map((chain, i) =>
+      chain.correct(targets[i] as Joint),
+    );
+    if (!changed.some(Boolean)) break;
+    root.updateMatrixWorld(true);
+  }
+}
+
+function result(side: Side, chains: Chain[], targets: Joint[]) {
+  return chains.map((chain, i) => {
+    const point = chain.pad();
+    const { x, y, z } = point;
+    return {
+      side,
+      finger: (i + 1) as Id["finger"],
+      x,
+      y,
+      z,
+      unreachable: point.distanceTo(targets[i] as Joint) > 0.02,
+    };
+  });
+}
+
 export function bind(model: Object3D) {
   const root = new Group();
   const pivot = new Group();
   root.add(pivot, sleeve());
   pivot.add(model);
-  const mesh = model.getObjectByProperty("isSkinnedMesh", true);
+  const mesh = model.getObjectByProperty("isSkinnedMesh", true) as
+    SkinnedMesh | undefined;
   if (!(mesh instanceof SkinnedMesh)) throw new Error("No hand skin");
   mesh.material = skin;
   mesh.castShadow = true;
   mesh.receiveShadow = true;
   mesh.frustumCulled = false;
   const { bones, left } = orient(mesh.skeleton.bones, pivot, model);
-  let shift = 0;
-  const tips = bones.filter((b) => b.name.endsWith("-tip"));
-  const tip = new Vector3();
-  const fingers = Array.from({ length: 5 }, (_, i) =>
-    chain(bones, i, left ? -1 : 1),
+  const side: Side = left ? "L" : "R";
+  const chains = Array.from({ length: 5 }, (_, i) =>
+    fingerChain(mesh, bones, i),
   );
+  let last: Output | undefined;
+  let pads: ReturnType<typeof result> = [];
   return {
     root,
-    apply: (pose: Pose) => {
-      root.position.copy(pose.position);
-      root.rotation.set(-0.035, -pose.yaw * 0.45, pose.roll * 0.5);
-      for (const move of fingers) move(pose);
-      const end = pose.finger ? bones[pose.finger * 5 - 1] : null;
-      end?.getWorldPosition(tip);
-      const dx =
-        pose.key === null ? 0 : Math.max(-0.8, Math.min(0.8, pose.key - tip.x));
-      const lowest = Math.min(...tips.map((b) => b.getWorldPosition(tip).y));
-      shift += Math.max(-0.35, Math.min(0.35, (dx - shift) * 0.45));
-      root.position.x += shift;
-      root.position.y += (end ? 0.13 : 0.26) - lowest;
-      Object.assign(pose.position, root.position);
+    side,
+    apply: (output: Output | undefined) => {
+      const hand = output?.hands.find((h) => h.side === side);
+      root.visible = hand?.tips.length === 5;
+      if (!output || !hand || !root.visible) return [];
+      if (last === output) return pads;
+      const targets = hand.tips.map((t) => target(t, output));
+      fit(root, chains, hand, targets);
+      last = output;
+      pads = result(side, chains, targets);
+      return pads;
     },
   };
 }

@@ -73,7 +73,9 @@ export function plane(
   mirrored: boolean,
 ) {
   const project = (p: Point) =>
-    d?.found ? rectify(d, p, mirrored) : { x: p.x, z: 1 + (0.84 - p.y) * 6 };
+    d?.found
+      ? rectify(d, p, mirrored)
+      : { x: p.x, z: 1 + (0.84 - p.y) * 11.25 };
   const origin = cal ? project(cal.low.point).x : 0;
   const x0 = cal ? centre(cal.low.pitch) : 0;
   const step = cal

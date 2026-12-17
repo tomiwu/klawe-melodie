@@ -38,7 +38,7 @@ import {
 } from "./tracking/session";
 import { isInput, noteRow, replay } from "./tracking/replay";
 import { detector } from "./tracking/detection";
-import { follower, keyboardMap, type Pose } from "./hands3d/retarget";
+import { keyboardMap, type Pose } from "./hands3d/retarget";
 import type { Detection } from "./camera/detect";
 import { driftMonitor, moved } from "./camera/drift";
 import {
@@ -235,8 +235,10 @@ async function loadPlayView(
     exposeForTests(scene);
     let rigs: Awaited<ReturnType<typeof import("./hands3d/rig").loadPair>> = [];
     let requested = false;
-    const followers = [follower("L"), follower("R")];
-    let poses: Pose[] = [];
+    let poses: Pick<
+      Pose,
+      "side" | "position" | "visible" | "finger" | "state"
+    >[] = [];
     const { GHOST_Z } = await import("./play3d/hand");
     Object.assign(window, {
       __trackedHands: () => {
@@ -269,21 +271,21 @@ async function loadPlayView(
             console.error("Hand models unavailable", error);
           });
       }
-      poses = rigs.map((rig, i) => {
-        const pose = (followers[i] as ReturnType<typeof follower>)(
-          latest,
-          mapping,
-          now,
-        );
-        const press = detected?.held.findLast(
-          (d) => d.chosen?.side === pose.side,
-        );
-        pose.finger = press?.chosen?.finger ?? null;
-        pose.key = press?.contact?.x ?? null;
-        rig.root.visible = pose.visible;
-        rig.apply(pose);
-        return pose;
+      const output = playbackOutput ?? detected;
+      const pads = rigs.flatMap((rig) => rig.apply(output));
+      poses = rigs.map(({ side, root }) => {
+        const press = output?.held.findLast((d) => d.chosen?.side === side);
+        const { x, y, z } = root.position;
+        return {
+          side,
+          position: { x, y, z },
+          finger: press?.chosen?.finger ?? null,
+          visible: root.visible,
+          state: root.visible ? "tracked" : "rest",
+        };
       });
+      if (!playbackOutput && (log.active() || observe))
+        publish({ kind: "render", t: log.time(now), pads });
     }
     const environment = new three.PMREMGenerator(renderer);
     scene.scene.environment = environment.fromScene(
@@ -685,7 +687,7 @@ const CAMERA_WIDTH = 320;
 const CAMERA_HEIGHT = 240;
 const log = recorder(
   {
-    build: "astra-hands-8",
+    build: "astra-hands-9",
     model: synthetic ? "fixture" : "hand_landmarker.task",
     mirrored: !synthetic,
     imageSize: [CAMERA_WIDTH, CAMERA_HEIGHT],
@@ -697,6 +699,7 @@ const log = recorder(
 let observe: ((e: Entry) => void) | undefined;
 let detect = detector(log.session());
 let detected: Output | undefined;
+let playbackOutput: Output | undefined;
 function resetDetection() {
   detected = undefined;
   detect = detector(log.session());
@@ -858,11 +861,12 @@ function sessionControls(container: HTMLElement) {
   let clock: ReturnType<typeof replay> | undefined;
   let animation = 0;
   function reset() {
+    playbackOutput = undefined;
     cancelAnimationFrame(animation);
     clock = undefined;
     panel.clear();
   }
-  function playback() {
+  function playback(saved = false) {
     stop.click();
     reset();
     const session = loaded ?? log.session();
@@ -871,14 +875,20 @@ function sessionControls(container: HTMLElement) {
       session,
       (e) => {
         panel.show(e);
+        if (saved) return;
+        playbackOutput = run(e);
         panel.show({
           kind: "output",
-          value: run(e),
+          value: playbackOutput,
           seq: e.seq,
           receivedMs: e.receivedMs,
         });
       },
       (e) => {
+        if (saved && e.kind === "output") {
+          playbackOutput = e.value;
+          panel.show(e);
+        }
         if (e.kind === "render") panel.show(e);
       },
     );
@@ -904,8 +914,8 @@ function sessionControls(container: HTMLElement) {
   button(pl.tracking.load, () => {
     file.click();
   });
-  button(pl.tracking.replay, () => {
-    const player = playback();
+  function play(saved: boolean) {
+    const player = playback(saved);
     stop.disabled = false;
     const origin = performance.now();
     function tick() {
@@ -914,6 +924,12 @@ function sessionControls(container: HTMLElement) {
       else stop.disabled = true;
     }
     tick();
+  }
+  button(pl.tracking.replay, () => {
+    play(false);
+  });
+  button(pl.tracking.skins, () => {
+    play(true);
   });
   button(pl.tracking.step, () => {
     cancelAnimationFrame(animation);

@@ -1,11 +1,11 @@
 import { test, expect } from "vitest";
 import { readFileSync } from "node:fs";
-import { Vector3 } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { fixtureFrame } from "../camera/fixture";
 import { detectKeyboard } from "../camera/detect";
 import { decode } from "jpeg-js";
 import { bind } from "./rig";
+import { detector } from "../tracking/detection";
 import { keyboardMap, follower } from "./retarget";
 
 test("calibration determines direction and overrides large spacing errors", () => {
@@ -82,54 +82,42 @@ test("small tip noise and wrist drift do not move a stationary hand", () => {
   ).toBeGreaterThan(start + 4);
 });
 
-test("a distant cue cannot pull the wrist a key away and release restores it", async () => {
-  const data = new Uint8Array(readFileSync("public/hands/right.glb"));
-  const rig = bind((await new GLTFLoader().parseAsync(data.buffer, "")).scene);
-  const pose = follower("R")(fixtureFrame(0, 0), keyboardMap(null, null), 0);
-  const x = pose.position.x;
-  const play = (key: number | null) => {
-    for (let i = 0; i < 20; i++)
-      rig.apply({
-        ...pose,
-        position: { ...pose.position },
-        key,
-        finger: key === null ? null : 3,
-      });
-    return rig.root.position.x;
-  };
-  expect(play(14.5) - x).toBeLessThan(1);
-  expect(play(null)).toBeCloseTo(x);
-});
-
-test("each playing pad descends without pushing another tip through the keyboard", async () => {
-  const names = [
-    "thumb",
-    "index-finger",
-    "middle-finger",
-    "ring-finger",
-    "pinky-finger",
-  ];
+test("only the assigned pad descends and release restores the wrist", async () => {
   for (const name of ["left", "right"]) {
     const data = new Uint8Array(readFileSync(`public/hands/${name}.glb`));
     const { scene } = await new GLTFLoader().parseAsync(data.buffer, "");
     const rig = bind(scene);
-    const pose = follower(name === "left" ? "L" : "R")(
-      fixtureFrame(0, 0),
-      keyboardMap(null, null),
-      0,
-    );
-    const height = (joint: string) =>
-      scene.getObjectByName(joint)?.getWorldPosition(new Vector3()).y ?? -1;
-    rig.apply(pose);
-    expect(height("index-finger-phalanx-distal")).toBeGreaterThan(
-      height("index-finger-tip"),
-    );
-    for (const [i, finger] of names.entries()) {
-      for (let j = 0; j < 20; j++)
-        rig.apply({ ...pose, finger: i + 1, position: { ...pose.position } });
-      for (const f of names) expect(height(`${f}-tip`)).toBeGreaterThan(0.12);
-      expect(height(`${finger}-tip`)).toBeLessThan(0.19);
+    const run = detector({ mirrored: false, offsetMs: 0 });
+    const output = run({
+      kind: "camera",
+      seq: 1,
+      receivedMs: 0,
+      frame: fixtureFrame(0, 3000),
+      estimatedTime: false,
+    });
+    rig.apply(output);
+    const x = rig.root.position.x;
+    const pitches =
+      name === "left" ? [69, 67, 65, 64, 62] : [77, 79, 81, 83, 84];
+    let seq = 1;
+    const play = (pitch: number, v: number) =>
+      rig.apply(
+        run({
+          kind: "midi",
+          seq: ++seq,
+          receivedMs: seq,
+          event: { t: seq, data: [144, pitch, v] },
+        }),
+      );
+    for (const [i, pitch] of pitches.entries()) {
+      const pads = play(pitch, 90);
+      expect(pads[i]?.y).toBeCloseTo(-0.14, 2);
+      expect(pads.filter((p) => p.y > 0)).toHaveLength(4);
+      play(pitch, 0);
+      expect(rig.root.position.x).toBeCloseTo(x);
     }
+    play(72, 90);
+    expect(rig.root.position.x).toBeCloseTo(x);
   }
 });
 
@@ -143,11 +131,13 @@ test("both local skins deform from the fixture", async () => {
     const base = palm?.position.clone();
     const before = tip?.position.clone();
     rig.apply(
-      follower(name === "left" ? "L" : "R")(
-        fixtureFrame(100, 100),
-        keyboardMap(null, null),
-        100,
-      ),
+      detector({ mirrored: false, offsetMs: 0 })({
+        kind: "camera",
+        seq: 1,
+        receivedMs: 100,
+        frame: fixtureFrame(100, 100),
+        estimatedTime: false,
+      }),
     );
     expect(tip?.position).not.toEqual(before);
     expect(palm?.position).toEqual(base);

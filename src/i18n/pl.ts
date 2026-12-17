@@ -6,6 +6,7 @@ export const pl = {
     save: "Zapisz sesję",
     load: "Wczytaj",
     replay: "Odtwórz",
+    skins: "Odtwórz zapisane pozy",
     step: "Klatka dalej",
     mark: "Zaznacz błąd",
     error: "Nie można odczytać sesji",
