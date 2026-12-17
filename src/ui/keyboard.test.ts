@@ -43,6 +43,24 @@ describe("keyModels", () => {
     expect((last?.left ?? 0) + (last?.width ?? 0)).toBeCloseTo(100);
   });
 
+  it("gives every key the label of its computer key", () => {
+    expect(keys.map((key) => key.shortcut)).toEqual([
+      ..."ZSXDCVGBHNJMQ".split(""),
+      "2",
+      "W",
+      "3",
+      "E",
+      "R",
+      "5",
+      "T",
+      "6",
+      "Y",
+      "7",
+      "U",
+      "I",
+    ]);
+  });
+
   it("makes black keys narrower than white keys", () => {
     const white = keys.find((key) => key.pitch === 62);
     const black = keys.find((key) => key.pitch === 61);
