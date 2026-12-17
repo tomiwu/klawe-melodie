@@ -8,9 +8,11 @@ import {
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { BLACK_PITCHES, WHITE_PITCHES, keyX } from "../hand/layout";
 import { colourOf, isBlackKey, isMiddleC } from "../notes/colours";
-import type { GameScene } from "../render/blocks";
+import type { BlockFinger, GameScene } from "../render/blocks";
 import type { FallingNote } from "../render/layout";
+import { FINGERS, NO_BADGES, type BadgeSet } from "./badges";
 import type { LabelSet } from "./labels";
+import { layoutMarks } from "./marks";
 import { backZ, frontZ, isOnTrack } from "./timing";
 
 export const BAR_HEIGHT = 0.3;
@@ -25,12 +27,25 @@ export const DOT_MARGIN = 0.3;
 const BEVEL = 0.12;
 const TOP_LIFT = 0.01;
 
-export type BarFrame = Pick<GameScene, "notes" | "songSec" | "hints" | "large">;
+export interface Sway {
+  index: number;
+  offset: number;
+}
+
+export type BarFrame = Pick<
+  GameScene,
+  "notes" | "songSec" | "hints" | "large"
+> & {
+  finger?: BlockFinger | null;
+  sway?: Sway | null;
+};
 
 export interface BarInfo {
   pitch: number;
   frontZ: number;
   backZ: number;
+  x: number;
+  finger: number | null;
 }
 
 export interface BarPool {
@@ -44,6 +59,7 @@ interface Slot {
   body: Mesh;
   label: Mesh;
   dot: Mesh;
+  badge: Mesh;
   info: BarInfo;
 }
 
@@ -75,6 +91,7 @@ interface Parts {
   body: RoundedBoxGeometry;
   label: PlaneGeometry;
   dot: CircleGeometry;
+  badge: PlaneGeometry;
   white: MeshBasicMaterial;
 }
 
@@ -88,19 +105,53 @@ function createSlot(parts: Parts, fallback: MeshBasicMaterial): Slot {
   const dot = new Mesh(parts.dot, parts.white);
   dot.rotation.x = -Math.PI / 2;
   dot.position.y = BAR_HEIGHT + 2 * TOP_LIFT;
+  const badge = new Mesh(parts.badge, fallback);
+  badge.rotation.x = -Math.PI / 2;
+  badge.position.y = BAR_HEIGHT + 3 * TOP_LIFT;
+  badge.visible = false;
   const group = new Group();
-  group.add(body, label, dot);
+  group.add(body, label, dot, badge);
   group.visible = false;
-  return { group, body, label, dot, info: { pitch: 0, frontZ: 0, backZ: 0 } };
+  return {
+    group,
+    body,
+    label,
+    dot,
+    badge,
+    info: { pitch: 0, frontZ: 0, backZ: 0, x: 0, finger: null },
+  };
 }
 
-export function createBarPool(labels: LabelSet): BarPool {
+function badgeMaterials(badges: BadgeSet): Map<number, MeshBasicMaterial> {
+  const map = new Map<number, MeshBasicMaterial>();
+  for (const finger of FINGERS) {
+    const texture = badges.texture(finger);
+    if (texture === null) continue;
+    map.set(finger, new MeshBasicMaterial({ map: texture, transparent: true }));
+  }
+  return map;
+}
+
+export function fingerOf(frame: BarFrame, index: number): number | null {
+  return frame.finger?.index === index ? frame.finger.number : null;
+}
+
+export function swayOf(frame: BarFrame, index: number): number {
+  return frame.sway?.index === index ? frame.sway.offset : 0;
+}
+
+export function createBarPool(
+  labels: LabelSet,
+  badges: BadgeSet = NO_BADGES,
+): BarPool {
   const materials = materialsByColour();
+  const badgeLooks = badgeMaterials(badges);
   const fallback = materials.get(colourOf(60)) ?? new MeshBasicMaterial();
   const parts: Parts = {
     body: new RoundedBoxGeometry(1, 1, 1, 3, BEVEL),
     label: new PlaneGeometry(1, 1),
     dot: new CircleGeometry(DOT_RADIUS, 16),
+    badge: new PlaneGeometry(1, 1),
     white: new MeshBasicMaterial({ color: "#ffffff" }),
   };
   const slots = Array.from({ length: MAX_BARS }, () =>
@@ -110,35 +161,52 @@ export function createBarPool(labels: LabelSet): BarPool {
   group.add(...slots.map((slot) => slot.group));
   let shown = 0;
 
-  const place = (slot: Slot, note: FallingNote, x: number, frame: BarFrame) => {
+  const place = (
+    slot: Slot,
+    note: FallingNote,
+    index: number,
+    x: number,
+    frame: BarFrame,
+  ) => {
     const { pitch } = note;
     const front = frontZ(note, frame.songSec);
     const back = backZ(note, frame.songSec);
     const length = front - back;
     const width = barWidth(pitch, frame.large);
     const text = frame.hints ? labels.material(pitch, frame.large) : null;
-    slot.group.position.set(x, barLift(pitch), (front + back) / 2);
+    const finger = fingerOf(frame, index);
+    const numberLook = finger === null ? undefined : badgeLooks.get(finger);
+    const marks = layoutMarks(length, width, numberLook !== undefined);
+    const swayed = x + swayOf(frame, index);
+    slot.group.position.set(swayed, barLift(pitch), (front + back) / 2);
     slot.group.visible = true;
     slot.body.material = materials.get(colourOf(pitch)) ?? fallback;
     slot.body.scale.set(width, BAR_HEIGHT, length);
-    slot.label.visible = text !== null && length >= width;
+    slot.label.visible = text !== null && marks.labelVisible;
     if (text !== null) slot.label.material = text;
     slot.label.scale.set(width, width, 1);
+    slot.label.position.z = marks.labelZ;
+    slot.badge.visible = marks.badgeVisible;
+    if (numberLook !== undefined) slot.badge.material = numberLook;
+    slot.badge.scale.set(marks.badgeSize, marks.badgeSize, 1);
+    slot.badge.position.z = marks.badgeZ;
     slot.dot.visible = isMiddleC(pitch);
     slot.dot.position.z = -length / 2 + dotOffset(length);
     slot.info.pitch = pitch;
     slot.info.frontZ = front;
     slot.info.backZ = back;
+    slot.info.x = swayed;
+    slot.info.finger = marks.badgeVisible ? finger : null;
   };
 
   const placeAll = (frame: BarFrame): number => {
     let used = 0;
-    for (const note of frame.notes) {
+    for (const [index, note] of frame.notes.entries()) {
       const x = keyX(note.pitch);
       if (x === null || !isOnTrack(note, frame.songSec)) continue;
       const slot = slots[used];
       if (slot === undefined) break;
-      place(slot, note, x, frame);
+      place(slot, note, index, x, frame);
       used += 1;
     }
     return used;

@@ -4,8 +4,14 @@ import {
   MeshBasicMaterial,
   MeshPhysicalMaterial,
   Object3D,
+  Sprite,
   Vector3,
 } from "three";
+import { createFakeCanvas } from "../../test/support/fake-canvas";
+import { songById } from "../../test/support/songs";
+import { createHandGuide } from "../hand/guide";
+import { initialPose } from "../hand/motion";
+import type { GameScene } from "../render/blocks";
 import { describe, expect, it } from "vitest";
 import { KEY_COLOURS, colourOf } from "../notes/colours";
 import { BLACK_PITCHES, WHITE_PITCHES, keyX } from "../hand/layout";
@@ -273,7 +279,7 @@ describe("target zone, hit line and bars of the play scene", () => {
     expect(before.y - after.y).toBeCloseTo(KEY_TRAVEL);
   });
 
-  it("keeps the pads behind the hit line", () => {
+  it("puts the pads on the player side of the hit line, away from the bars", () => {
     const { keys, scene } = createPlayScene();
     scene.updateMatrixWorld(true);
     for (const pitch of [60, 61]) {
@@ -281,7 +287,7 @@ describe("target zone, hit line and bars of the play scene", () => {
       const pad = children[children.length - 1] as Mesh;
       const at = new Vector3();
       pad.getWorldPosition(at);
-      expect(at.z).toBeLessThan(HIT_Z);
+      expect(at.z).toBeGreaterThan(HIT_Z);
     }
   });
 
@@ -291,11 +297,17 @@ describe("target zone, hit line and bars of the play scene", () => {
 
   it("puts the front end of the bar on the hit line at the start time", () => {
     const play = createPlayScene();
-    play.update(game(note.startSec));
+    play.update(game(note.startSec), 0);
     expect(play.bars()).toEqual([
-      { pitch: 64, frontZ: HIT_Z, backZ: HIT_Z - UNITS_PER_SECOND },
+      {
+        pitch: 64,
+        frontZ: HIT_Z,
+        backZ: HIT_Z - UNITS_PER_SECOND,
+        x: keyX(64),
+        finger: null,
+      },
     ]);
-    play.update(null);
+    play.update(null, 0);
     expect(play.bars()).toEqual([]);
   });
 
@@ -310,3 +322,116 @@ describe("target zone, hit line and bars of the play scene", () => {
     expect(sun?.castShadow).toBe(true);
   });
 });
+
+describe("feedback in the play scene", () => {
+  const cues = [{ pitch: 62, kind: "wrong" as const, startMs: 1000 }];
+  const frame = (extra: Partial<GameScene> = {}): GameScene => ({
+    notes: [{ pitch: 60, startSec: 0, durationSec: 4 }],
+    songSec: 0.05,
+    hints: false,
+    large: false,
+    shake: null,
+    pads: { pulse: [], cues: [], flashOnStart: false },
+    ...extra,
+  });
+  const padOf = (play: ReturnType<typeof createPlayScene>, pitch: number) => {
+    const children = play.keys.get(pitch)?.children ?? [];
+    return children[children.length - 1] as Mesh;
+  };
+  const hexOf = (mesh: Mesh) =>
+    (mesh.material as MeshBasicMaterial).color.getHexString();
+
+  it("flashes the pad of a sounding note in Posłuchaj and fades it", () => {
+    const play = createPlayScene();
+    const listen = { pulse: [], cues: [], flashOnStart: true };
+    play.update(frame({ pads: listen }), 0);
+    const flashed = hexOf(padOf(play, 60));
+    expect(flashed).not.toBe(colourOf(60).replace("#", "").toLowerCase());
+    expect(play.pads()).toContainEqual(
+      expect.objectContaining({ pitch: 60, glow: true }),
+    );
+    play.update(frame({ pads: listen, songSec: 3 }), 0);
+    expect(hexOf(padOf(play, 60))).toBe(
+      colourOf(60).replace("#", "").toLowerCase(),
+    );
+  });
+
+  it("pulses the waiting pad", () => {
+    const play = createPlayScene();
+    const pads = { pulse: [64], cues: [], flashOnStart: false };
+    const levels = new Set<string>();
+    for (const nowMs of [0, 200, 600]) {
+      play.update(frame({ pads }), nowMs);
+      levels.add(hexOf(padOf(play, 64)));
+    }
+    expect(levels.size).toBeGreaterThan(1);
+  });
+
+  it("flashes a correct key and shows a wrong key in red", () => {
+    const play = createPlayScene();
+    const hit = [{ pitch: 60, kind: "hit" as const, startMs: 1000 }];
+    play.update(
+      frame({ pads: { pulse: [], cues: hit, flashOnStart: false } }),
+      1000,
+    );
+    expect(play.pads().find((pad) => pad.pitch === 60)?.flash).toBe(1);
+    play.update(
+      frame({ pads: { pulse: [], cues, flashOnStart: false } }),
+      1000,
+    );
+    expect(
+      Number.parseInt(hexOf(padOf(play, 62)).slice(0, 2), 16),
+    ).toBeGreaterThan(200);
+    expect(play.pads().find((pad) => pad.pitch === 62)?.wrong).toBe(1);
+    play.update(
+      frame({ pads: { pulse: [], cues, flashOnStart: false } }),
+      1300,
+    );
+    expect(play.pads().find((pad) => pad.pitch === 62)?.wrong).toBe(0);
+  });
+
+  it("does not change where the bars are", () => {
+    const quiet = createPlayScene();
+    const busy = createPlayScene();
+    quiet.update(frame(), 1000);
+    busy.update(
+      frame({ pads: { pulse: [60], cues, flashOnStart: true } }),
+      1000,
+    );
+    expect(busy.bars()).toEqual(quiet.bars());
+  });
+
+  it("shakes the bar of the current note and shows its finger number", () => {
+    const play = createPlayScene({ makeCanvas: fakeCanvas });
+    const base = frame({ finger: { index: 0, number: 2 } });
+    play.update(base, 0);
+    const still = play.bars()[0];
+    expect(still?.finger).toBe(2);
+    play.update({ ...base, shake: { index: 0, startMs: 1000 } }, 1017);
+    const moved = play.bars()[0];
+    expect(moved?.x).not.toBe(still?.x);
+    expect(moved?.finger).toBe(2);
+    expect(moved?.frontZ).toBe(still?.frontZ);
+  });
+
+  it("moves the hand and shows the finger", () => {
+    const play = createPlayScene({ makeCanvas: fakeCanvas });
+    const first = createHandGuide(songById("cicha-noc")).cue(0);
+    play.setHand(initialPose(first), first);
+    expect(play.hand()).toMatchObject({ visible: true, finger: 5 });
+    let sprites = 0;
+    play.scene.traverse((node) => {
+      if (node instanceof Sprite) sprites += 1;
+    });
+    expect(sprites).toBe(5);
+    play.setHand(initialPose(null), null);
+    expect(play.hand().visible).toBe(false);
+  });
+});
+
+const fakeCanvas = () =>
+  ({
+    width: 0,
+    height: 0,
+    getContext: () => createFakeCanvas(),
+  }) as unknown as HTMLCanvasElement;
