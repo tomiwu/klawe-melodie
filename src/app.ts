@@ -6,7 +6,7 @@ import type { MatchRule } from "./game/match";
 import { createListenSession } from "./game/listen-session";
 import { createWaitSession, type Game } from "./game/session";
 import { createSynthSink, type Synth } from "./audio/synth";
-import { midiToNoteEvent, type NoteBus } from "./input/bus";
+import { midiToNoteEvent, type NoteBus, type NoteEvent } from "./input/bus";
 import type { GameScene } from "./render/blocks";
 import { MIDDLE_C } from "./notes/colours";
 import { noteOff, noteOn } from "./midi/output";
@@ -39,6 +39,8 @@ import {
   setProgram,
   setSong,
   setSpeed,
+  setTree,
+  setTreeAddress,
   transition,
   type Nav,
   type Screen,
@@ -49,7 +51,11 @@ import {
   type MonitorAction,
   type MonitorView,
 } from "./ui/monitor-panel";
-import { buildView, type Action, type View } from "./ui/views";
+import { buildView, type Action, type TreeStatus, type View } from "./ui/views";
+import { parseAddress } from "./tree/address";
+import { createTree, type FetchLike } from "./tree/client";
+import { createFireworks, isGoodPlay } from "./tree/fireworks";
+import type { Schedule } from "./tree/sender";
 
 function songRange(song: Song): Range {
   const pitches = song.notes.map((note) => note.pitch);
@@ -75,6 +81,8 @@ interface AppDeps {
   debug: boolean;
   renderMonitor: (view: MonitorView | null) => void;
   download: (filename: string, text: string) => void;
+  fetch: FetchLike;
+  schedule: Schedule;
 }
 
 export type AppAction = Action | MonitorAction | "toggleMonitor" | "finish";
@@ -93,6 +101,9 @@ export interface App {
   setCameraCheck: (on: boolean) => void;
   setCameraAvailable: (available: boolean) => void;
   setProgram: (program: number) => void;
+  setTree: (on: boolean) => void;
+  setTreeAddress: (text: string) => void;
+  checkTree: (text: string) => void;
 }
 
 const RULES: Partial<Record<Mode, MatchRule>> = {
@@ -115,6 +126,8 @@ export function createApp(deps: AppDeps): App {
   let lastPanel = "";
   let monitorOpen = deps.debug;
   let cameraAvailable = false;
+  let treeStatus: TreeStatus | null = null;
+  let treeWarned = false;
   const monitor = createMonitor();
   let keyboardChoice = loadShowKeyboard(deps.storage);
   const bindInput = createInputBinder((data) => {
@@ -140,6 +153,8 @@ export function createApp(deps: AppDeps): App {
       outputName: selection.output ? (selection.output.name ?? "") : null,
       keyboardVisible: keyboardVisible(),
       cameraAvailable,
+      treeStatus,
+      treeWarning: treeWarned,
       probe: runner.state(),
     });
     const key = JSON.stringify(view);
@@ -147,6 +162,19 @@ export function createApp(deps: AppDeps): App {
     lastKey = key;
     deps.render(view);
   };
+
+  const tree = createTree({
+    fetch: deps.fetch,
+    schedule: deps.schedule,
+    clock: deps.clock,
+    address: () => ui.options.treeAddress,
+    onFailure: () => {
+      if (treeWarned) return;
+      treeWarned = true;
+      draw();
+    },
+  });
+  const fireworks = createFireworks({ tree, schedule: deps.schedule });
 
   const loggedSink = (output: MidiSink): MidiSink => ({
     send: (data, timestamp) => {
@@ -209,8 +237,19 @@ export function createApp(deps: AppDeps): App {
     deps.onHand(game?.hand() ?? null);
   };
 
+  const songPlayed = (): Song | undefined =>
+    deps.songs.find((item) => item.id === ui.songId);
+
+  const wasGoodPlay = (): boolean => {
+    const song = songPlayed();
+    if (!ui.options.tree || game === null || song === undefined) return false;
+    return isGoodPlay(game.wrong(), song.notes.length);
+  };
+
   const finishGame = (): void => {
+    const good = ui.screen === "play" && wasGoodPlay();
     go("finish");
+    if (good) fireworks.start();
   };
 
   const cameraWanted = (): boolean =>
@@ -244,7 +283,7 @@ export function createApp(deps: AppDeps): App {
     );
 
   const newGame = (): Game | null => {
-    const song = deps.songs.find((item) => item.id === ui.songId);
+    const song = songPlayed();
     if (!song) return null;
     const rule = RULES[ui.options.mode];
     if (rule === undefined) return newListenGame(song);
@@ -257,6 +296,7 @@ export function createApp(deps: AppDeps): App {
 
   const syncGame = (before: Screen): void => {
     if (ui.screen === before) return;
+    if (before === "done") fireworks.leave();
     game?.stop();
     game = ui.screen === "play" ? newGame() : null;
     publishGame();
@@ -270,6 +310,15 @@ export function createApp(deps: AppDeps): App {
     draw();
   };
 
+  const lightTree = (event: NoteEvent): void => {
+    const song = songPlayed();
+    if (event.type !== "noteOn" || !ui.options.tree || song === undefined) {
+      return;
+    }
+    tree.note(event.note, event.velocity, songRange(song));
+  };
+
+  deps.bus.subscribe(lightTree);
   deps.bus.subscribe((event) => {
     if (game === null) return;
     if (event.type === "noteOn") {
@@ -300,11 +349,36 @@ export function createApp(deps: AppDeps): App {
     }
   };
 
-  const change = (next: UiState): void => {
+  const change = (next: UiState, redraw = true): void => {
     const optionsChanged = next.options !== ui.options;
     ui = next;
     if (optionsChanged) saveOptions(deps.storage, ui.options);
+    if (redraw) draw();
+  };
+
+  const saveTreeAddress = (text: string): boolean => {
+    if (!parseAddress(text).ok) {
+      treeStatus = "badAddress";
+      draw();
+      return false;
+    }
+    change(setTreeAddress(ui, text), false);
+    return true;
+  };
+
+  const changeTreeAddress = (text: string): void => {
+    saveTreeAddress(text);
+  };
+
+  const checkTree = (text: string): void => {
+    if (!saveTreeAddress(text)) return;
+    treeStatus = "checking";
     draw();
+    void tree.check().then((answer) => {
+      treeStatus = answer;
+      if (answer === "ok") treeWarned = false;
+      draw();
+    });
   };
 
   const toggleKeyboard = (): void => {
@@ -339,9 +413,7 @@ export function createApp(deps: AppDeps): App {
     play: () => {
       go("play");
     },
-    finish: () => {
-      go("finish");
-    },
+    finish: finishGame,
     again: () => {
       go("again");
     },
@@ -419,5 +491,10 @@ export function createApp(deps: AppDeps): App {
     setProgram: (program) => {
       change(setProgram(ui, program));
     },
+    setTree: (on) => {
+      change(setTree(ui, on));
+    },
+    setTreeAddress: changeTreeAddress,
+    checkTree,
   };
 }

@@ -6,6 +6,7 @@ import {
   type Mode,
   type Options,
 } from "../settings";
+import { parseAddress } from "../tree/address";
 
 export type Screen = "home" | "play" | "done";
 
@@ -73,4 +74,15 @@ export function setFingering(
   fingering: FingeringMethod,
 ): UiState {
   return isFingering(fingering) ? withOptions(state, { fingering }) : state;
+}
+
+export function setTree(state: UiState, tree: boolean): UiState {
+  return withOptions(state, { tree });
+}
+
+export function setTreeAddress(state: UiState, text: string): UiState {
+  const result = parseAddress(text);
+  return result.ok
+    ? withOptions(state, { treeAddress: result.address })
+    : state;
 }

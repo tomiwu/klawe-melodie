@@ -33,6 +33,7 @@ export interface Game {
   targets: () => number[];
   index: () => number;
   hand: () => HandCue | null;
+  wrong: () => number;
   tick: (nowMs: number) => void;
   stop: () => void;
 }
@@ -49,6 +50,7 @@ export function createWaitSession(
   let shake: Shake | null = null;
   let lastMs: number | null = null;
   let cues: readonly PadCue[] = [];
+  let wrong = 0;
 
   const targets = (): number[] => {
     const note = currentNote(state);
@@ -66,6 +68,7 @@ export function createWaitSession(
     }
     if (result.outcome === "wrong") {
       shake = { index: state.index, startMs: nowMs };
+      if (!wasOver) wrong += 1;
     }
     state = result.state;
     if (result.outcome === "done" && !wasOver) onDone();
@@ -98,6 +101,7 @@ export function createWaitSession(
     targets,
     index: () => state.index,
     hand,
+    wrong: () => wrong,
     tick: () => undefined,
     stop: () => undefined,
   };

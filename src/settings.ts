@@ -1,3 +1,5 @@
+import { DEFAULT_TREE_ADDRESS, parseAddress } from "./tree/address";
+
 export const OUT_CHANNEL_KEY = "klawe-melodie.midi.outChannel";
 export const DEFAULT_OUT_CHANNEL = 1;
 
@@ -62,6 +64,8 @@ export interface Options {
   handView: boolean;
   fingering: FingeringMethod;
   cameraCheck: boolean;
+  tree: boolean;
+  treeAddress: string;
 }
 
 export const DEFAULT_OPTIONS: Options = {
@@ -72,6 +76,8 @@ export const DEFAULT_OPTIONS: Options = {
   handView: false,
   fingering: "oneHand",
   cameraCheck: false,
+  tree: false,
+  treeAddress: DEFAULT_TREE_ADDRESS,
 };
 
 export function normaliseSpeed(value: unknown): number {
@@ -111,6 +117,11 @@ function isBoolean(value: unknown): value is boolean {
   return typeof value === "boolean";
 }
 
+export function normaliseAddress(value: unknown): string {
+  const result = typeof value === "string" ? parseAddress(value) : null;
+  return result?.ok === true ? result.address : DEFAULT_TREE_ADDRESS;
+}
+
 function valid<T>(
   value: unknown,
   accepts: (value: unknown) => value is T,
@@ -121,7 +132,7 @@ function valid<T>(
 
 export function loadOptions(storage: StorageLike): Options {
   const stored = parseObject(storage.getItem(OPTIONS_KEY));
-  const { mode, hints, program, handView, fingering, cameraCheck } =
+  const { mode, hints, program, handView, fingering, cameraCheck, tree } =
     DEFAULT_OPTIONS;
   return {
     mode: valid(stored["mode"], isMode, mode),
@@ -131,10 +142,16 @@ export function loadOptions(storage: StorageLike): Options {
     handView: valid(stored["handView"], isBoolean, handView),
     fingering: valid(stored["fingering"], isFingering, fingering),
     cameraCheck: valid(stored["cameraCheck"], isBoolean, cameraCheck),
+    tree: valid(stored["tree"], isBoolean, tree),
+    treeAddress: normaliseAddress(stored["treeAddress"]),
   };
 }
 
 export function saveOptions(storage: StorageLike, options: Options): void {
-  const clean: Options = { ...options, speed: normaliseSpeed(options.speed) };
+  const clean: Options = {
+    ...options,
+    speed: normaliseSpeed(options.speed),
+    treeAddress: normaliseAddress(options.treeAddress),
+  };
   storage.setItem(OPTIONS_KEY, JSON.stringify(clean));
 }

@@ -62,6 +62,7 @@ import type {
   HomeForm,
   KeyboardSwitch,
   SpeedSlider,
+  TreeForm,
   View,
 } from "./ui/views";
 
@@ -409,6 +410,9 @@ interface HomeHandlers {
   onFingering: (method: FingeringMethod) => void;
   onCameraCheck: (on: boolean) => void;
   onSound: (program: number) => void;
+  onTree: (on: boolean) => void;
+  onTreeAddress: (text: string) => void;
+  onTreeCheck: (text: string) => void;
   onAction: (action: AppAction) => void;
 }
 
@@ -455,6 +459,39 @@ function makeSlider(
   });
   label.append(`${item.label} `, input, " ", text);
   return label;
+}
+
+function makeTreeSection(form: TreeForm, on: HomeHandlers): HTMLElement {
+  const section = document.createElement("section");
+  section.dataset["id"] = "tree";
+  const input = document.createElement("input");
+  input.type = "text";
+  input.dataset["id"] = "tree-address";
+  input.setAttribute("aria-label", form.addressLabel);
+  input.autocomplete = "off";
+  input.spellcheck = false;
+  input.value = form.address;
+  input.addEventListener("change", () => {
+    on.onTreeAddress(input.value);
+  });
+  const label = document.createElement("label");
+  label.className = "field";
+  label.append(`${form.addressLabel} `, input);
+  const check = makeText("button", "tree-check", form.checkLabel);
+  check.addEventListener("click", () => {
+    on.onTreeCheck(input.value);
+  });
+  const parts: HTMLElement[] = [
+    makeText("h3", "tree-heading", form.heading),
+    makeSwitch("tree-switch", form.toggle, on.onTree),
+    label,
+    check,
+  ];
+  if (form.status !== null) {
+    parts.push(makeText("p", "tree-status", form.status));
+  }
+  section.replaceChildren(...parts);
+  return section;
 }
 
 function makeHomeForm(form: HomeForm, on: HomeHandlers): HTMLElement[] {
@@ -504,6 +541,7 @@ function makeHomeForm(form: HomeForm, on: HomeHandlers): HTMLElement[] {
     makeChoices("sound", form.sounds, (id) => {
       on.onSound(Number(id));
     }),
+    makeTreeSection(form.tree, on),
     play,
   ];
 }
@@ -524,6 +562,7 @@ function drawView(
   if (view.chip) parts.push(makeText("p", "chip", view.chip));
   if (view.big) parts.push(makeText("div", "channel", view.big));
   if (view.message) parts.push(makeText("p", "message", view.message));
+  if (view.warning) parts.push(makeText("p", "tree-warning", view.warning));
   if (view.question) parts.push(makeText("p", "question", view.question));
   for (const item of view.buttons) {
     const button = makeText("button", item.action, item.label);
@@ -944,6 +983,13 @@ function buildCameraPanel(container: HTMLElement): CameraPanel {
   };
 }
 
+function browserSchedule(run: () => void, ms: number): () => void {
+  const id = setTimeout(run, ms);
+  return () => {
+    clearTimeout(id);
+  };
+}
+
 function buildFingerCheck(container: HTMLElement): FingerCheck {
   const panel = buildCameraPanel(container);
   let session: AbortController | null = null;
@@ -964,12 +1010,7 @@ function buildFingerCheck(container: HTMLElement): FingerCheck {
       };
     },
     clock: { now: () => performance.now() },
-    schedule: (run, ms) => {
-      const id = setTimeout(run, ms);
-      return () => {
-        clearTimeout(id);
-      };
-    },
+    schedule: browserSchedule,
     render: panel.render,
   });
   return {
@@ -1122,6 +1163,8 @@ function start(
     debug: new URLSearchParams(location.search).get("debug") === "1",
     renderMonitor: panel.show,
     download: downloadText,
+    fetch: (url, init) => fetch(url, init),
+    schedule: browserSchedule,
     requestMidi: midiRequester(),
     storage: localStorage,
     songs,
@@ -1179,6 +1222,15 @@ function start(
           },
           onSound: (program) => {
             app.setProgram(program);
+          },
+          onTree: (on) => {
+            app.setTree(on);
+          },
+          onTreeAddress: (text) => {
+            app.setTreeAddress(text);
+          },
+          onTreeCheck: (text) => {
+            app.checkTree(text);
           },
           onAction: (action) => {
             app.dispatch(action);
