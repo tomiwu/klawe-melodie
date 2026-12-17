@@ -1,5 +1,6 @@
 import { expect, test, type Page, type Request } from "@playwright/test";
 import { installFakeMidi } from "./replay";
+import { readFileSync } from "node:fs";
 
 const LABEL = "Sprawdzaj palce kamerą";
 const FAKE_CAMERA = [
@@ -37,6 +38,33 @@ test.describe("without a camera", () => {
 });
 
 test.describe("with a fake camera", () => {
+  test("outlines the keyboard and continues to calibration", async ({
+    page,
+  }) => {
+    await installFakeMidi(page);
+    await page.addInitScript(
+      (src) => {
+        navigator.mediaDevices.getUserMedia = async () => {
+          const image = new Image();
+          image.src = src;
+          await image.decode();
+          const canvas = document.createElement("canvas");
+          canvas.width = 320;
+          canvas.height = 240;
+          const stream = canvas.captureStream();
+          canvas.getContext("2d")?.drawImage(image, 0, 0, 320, 240);
+          return stream;
+        };
+      },
+      `data:image/jpeg;base64,${readFileSync("test/fixtures/camera/cam-1.jpg").toString("base64")}`,
+    );
+    await page.goto("./");
+    await page.getByRole("switch", { name: LABEL }).check();
+    await page.getByRole("button", { name: "Graj" }).click();
+    await expect(page.locator("#camera")).toContainText("Widzę klawiaturę");
+    await page.getByRole("button", { name: "Dalej", exact: true }).click();
+    await expect(page.locator("#camera")).toContainText("najniższy");
+  });
   test("the option is off by default and loads nothing until it is on", async ({
     page,
   }) => {
@@ -60,11 +88,18 @@ test.describe("with a fake camera", () => {
     await page.getByRole("switch", { name: LABEL }).check();
     await page.getByRole("button", { name: "Cicha noc", exact: true }).click();
     await page.getByRole("button", { name: "Graj" }).click();
+    await expect(page.getByText("Ustaw kamerę", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Pomiń", exact: true }).click();
     await expect(page.locator("#camera")).toContainText(
       "Naciśnij palcem wskazującym najniższy klawisz",
       { timeout: 60_000 },
     );
     const video = page.locator("#camera video");
+    await expect(video).toHaveCSS("transform", "matrix(-1, 0, 0, 1, 0, 0)");
+    await expect(page.locator("#camera .preview")).toHaveCSS(
+      "transform",
+      "none",
+    );
     await expect(video).toHaveAttribute("data-frame-ms", /^\d+$/);
     const samples: number[] = [];
     for (let i = 0; i < 20; i += 1) {

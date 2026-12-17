@@ -18,12 +18,16 @@ test("shows the songs, the three modes, the tempo and the hints", async ({
 
 test("the buttons are at least 64 px high", async ({ page }) => {
   await page.goto("./");
+  await expect(page.locator("#camera")).toBeHidden();
   for (const name of ["Graj", "Posłuchaj", "Cicha noc"]) {
-    const box = await page
-      .getByRole("button", { name, exact: true })
-      .boundingBox();
-    expect(box?.height).toBeGreaterThanOrEqual(64);
-    expect(box?.width).toBeGreaterThanOrEqual(64);
+    const button = page.getByRole("button", { name, exact: true });
+    await button.click({ trial: true });
+    await expect
+      .poll(async () => {
+        const box = await button.boundingBox();
+        return Math.min(box?.height ?? 0, box?.width ?? 0);
+      })
+      .toBeGreaterThanOrEqual(64);
   }
 });
 

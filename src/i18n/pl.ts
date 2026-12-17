@@ -53,6 +53,22 @@ export const pl = {
     fingerLabel: (finger: number) => `Palec ${String(finger)}`,
   },
   camera: {
+    setup: "Ustaw kamerę",
+    skip: "Pomiń",
+    next: "Dalej",
+    guidance: {
+      missing:
+        "Nie widzę klawiatury. Ustaw kamerę tak, żeby było widać klawisze.",
+      raise: "Podnieś kamerę wyżej",
+      lower: "Obniż kamerę",
+      left: "Przesuń kamerę w lewo",
+      right: "Przesuń kamerę w prawo",
+      away: "Odsuń kamerę dalej",
+      closer: "Przysuń kamerę bliżej",
+      straight: "Ustaw kamerę prosto",
+      angle: "Pochyl ekran w dół",
+      good: "Widzę klawiaturę",
+    },
     previewLabel: "Podgląd z kamery",
     hidePreview: "Ukryj podgląd",
     showPreview: "Pokaż podgląd",

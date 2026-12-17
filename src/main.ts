@@ -24,6 +24,7 @@ import {
   type GameScene,
 } from "./render/blocks";
 import { toHandFrame } from "./camera/landmarks";
+import { detectKeyboard, type Detection } from "./camera/detect";
 import {
   createFingerCheck,
   CameraFailure,
@@ -621,6 +622,8 @@ async function openSource(video: HTMLVideoElement): Promise<Source> {
 }
 
 interface CameraPanel {
+  settingUp: () => boolean;
+  detection: () => Detection | null;
   render: (view: CheckView) => void;
   video: HTMLVideoElement;
 }
@@ -651,18 +654,98 @@ function buildCameraPanel(container: HTMLElement): CameraPanel {
   message.dataset["id"] = "camera-message";
   const feedback = document.createElement("p");
   feedback.dataset["id"] = "camera-feedback";
-  container.replaceChildren(preview, toggle, message, feedback);
+  const title = document.createElement("h2");
+  title.textContent = pl.camera.setup;
+  const skip = document.createElement("button");
+  skip.textContent = pl.camera.skip;
+  const next = document.createElement("button");
+  next.textContent = pl.camera.next;
+  container.replaceChildren(
+    title,
+    preview,
+    toggle,
+    message,
+    feedback,
+    skip,
+    next,
+  );
   const context = dots.getContext("2d");
+  const sample = document.createElement("canvas");
+  sample.width = CAMERA_WIDTH;
+  sample.height = CAMERA_HEIGHT;
+  const reader = sample.getContext("2d", { willReadFrequently: true });
+  let last: Detection | null = null;
+  let setup = false,
+    active = false,
+    accepted = false;
+  let due = 0;
+  let prompt = "";
+  Object.assign(window, {
+    __keyboardDetection: () => ({
+      result: last,
+      guidance: message.textContent,
+    }),
+  });
+  function controls(on: boolean) {
+    container.classList.toggle("setup", on);
+    setup = on;
+    title.hidden = skip.hidden = !on;
+    next.hidden = !on || last?.guidance !== "good";
+  }
+  function finish(use: boolean) {
+    accepted = use;
+    controls(false);
+    message.textContent = prompt;
+    context?.clearRect(0, 0, CAMERA_WIDTH, CAMERA_HEIGHT);
+  }
+  skip.onclick = () => {
+    finish(false);
+  };
+  next.onclick = () => {
+    finish(true);
+  };
+  function scan() {
+    if (!reader || video.readyState < 2 || performance.now() < due) return;
+    due = performance.now() + 450;
+    reader.drawImage(video, 0, 0, CAMERA_WIDTH, CAMERA_HEIGHT);
+    last = detectKeyboard(
+      reader.getImageData(0, 0, CAMERA_WIDTH, CAMERA_HEIGHT),
+    );
+    next.hidden = last.guidance !== "good";
+  }
   return {
+    settingUp: () => setup,
+    detection: () => (accepted ? last : null),
     video,
     render: (view) => {
+      if (active !== view.visible) {
+        active = view.visible;
+        accepted = false;
+        last = null;
+        due = 0;
+        controls(active);
+      }
+      prompt = view.message ?? "";
+      if (Object.values(pl.camera.errors).some((text) => text === prompt))
+        controls(false);
       container.hidden = !view.visible;
-      message.textContent = view.message ?? "";
+      if (setup) scan();
+      message.textContent = setup
+        ? pl.camera.guidance[last?.guidance ?? "missing"]
+        : prompt;
       feedback.textContent = view.feedback?.text ?? "";
       if (view.feedback) feedback.dataset["kind"] = view.feedback.kind;
       else delete feedback.dataset["kind"];
       if (context === null) return;
       context.clearRect(0, 0, CAMERA_WIDTH, CAMERA_HEIGHT);
+      if (setup && last?.found) {
+        context.beginPath();
+        for (const p of last.corners) context.lineTo(p.x, p.y);
+        context.closePath();
+        context.strokeStyle = "#36ff77";
+        context.lineWidth = 2;
+        context.stroke();
+      }
       for (const dot of view.dots) {
         context.fillStyle = FINGER_COLOURS[dot.finger - 1] ?? "#fff";
         context.beginPath();
@@ -681,7 +764,7 @@ function buildCameraPanel(container: HTMLElement): CameraPanel {
 
 function buildFingerCheck(container: HTMLElement): FingerCheck {
   const panel = buildCameraPanel(container);
-  return createFingerCheck({
+  const check = createFingerCheck({
     open: () => openSource(panel.video),
     clock: { now: () => performance.now() },
     schedule: (run, ms) => {
@@ -692,6 +775,12 @@ function buildFingerCheck(container: HTMLElement): FingerCheck {
     },
     render: panel.render,
   });
+  return {
+    ...check,
+    press: (...args) => {
+      if (!panel.settingUp()) check.press(...args);
+    },
+  };
 }
 
 interface Panel {

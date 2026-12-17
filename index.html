@@ -198,10 +198,40 @@
       #camera .preview[hidden] {
         display: none;
       }
+      #camera.setup {
+        width: min(460px, 94vw);
+        max-height: 95vh;
+        overflow: auto;
+        color: #102449;
+        background: #fff;
+        padding: 16px;
+        box-shadow: 0 8px 36px #0006;
+      }
+      #camera.setup h2 {
+        margin: 0 0 12px;
+      }
+      #camera.setup p:not(:empty) {
+        background: #ffe17a;
+        padding: 10px;
+        border-radius: 8px;
+      }
+      #camera.setup button {
+        margin-right: 8px;
+        border: 0;
+        border-radius: 8px;
+        padding: 8px 16px;
+      }
+      #camera.setup button:last-child {
+        background: #ed6300;
+        color: white;
+        font-weight: bold;
+      }
       #camera .preview {
         position: relative;
         width: 100%;
         aspect-ratio: 4 / 3;
+      }
+      #camera video {
         transform: scaleX(-1);
       }
       #camera .preview video,
