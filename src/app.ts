@@ -212,14 +212,12 @@ export function createApp(deps: AppDeps): App {
     go("finish");
   };
 
-  const planWanted = (): boolean =>
-    ui.options.handView || ui.options.cameraCheck;
+  const cameraWanted = (): boolean =>
+    cameraAvailable && ui.options.cameraCheck && ui.options.mode !== "listen";
 
-  const checkWanted = (): boolean =>
-    ui.screen === "play" &&
-    cameraAvailable &&
-    ui.options.cameraCheck &&
-    ui.options.mode !== "listen";
+  const planWanted = (): boolean => ui.options.handView || cameraWanted();
+
+  const checkWanted = (): boolean => ui.screen === "play" && cameraWanted();
 
   const syncCheck = (): void => {
     deps.check.stop();

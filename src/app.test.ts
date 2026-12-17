@@ -1253,4 +1253,12 @@ describe("app finger check (issue 36)", () => {
     expect(app.frame(0)?.finger).toEqual({ index: 0, number: 3 });
     expect(last().handView).toBe(false);
   });
+
+  it("does not force finger numbers when the check cannot run", async () => {
+    for (const options of [{ available: false }, { mode: "listen" as const }]) {
+      const { app } = await ready(options);
+      app.dispatch("play");
+      expect(app.frame(0)?.finger).toBeNull();
+    }
+  });
 });
