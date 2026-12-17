@@ -75,6 +75,7 @@ function position(hand: Hand, targets: Joint[]) {
 
 type Chain = ReturnType<typeof fingerChain>;
 function fit(root: Group, chains: Chain[], hand: Hand, targets: Joint[]) {
+  root.scale.setScalar(hand.scale / 4);
   root.position.copy(position(hand, targets));
   root.updateMatrixWorld(true);
   chains.forEach((chain, i) => {

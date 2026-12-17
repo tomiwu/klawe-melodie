@@ -1,6 +1,8 @@
 import { expect, it } from "vitest";
 import type { Detection } from "../camera/detect";
 import { keyboardTransform, keyPoint } from "../camera/mapping";
+import { detector } from "./detection";
+import type { Input } from "./session";
 import { measure, plane } from "./plane";
 
 function pixel(x: number, z: number) {
@@ -33,6 +35,43 @@ const keyboard: Detection = {
   unit: 15,
   guidance: "good",
 };
+
+it("keeps the learned correction when another keyboard scan arrives", () => {
+  const update = detector({ mirrored: true, offsetMs: 0 });
+  let seq = 0;
+  const send = (e: Input) => update({ ...e, seq: ++seq, receivedMs: seq });
+  const scan = () =>
+    send({ kind: "keyboard", t: seq, mirrored: true, result: keyboard });
+  function tap(x: number, pitch: number) {
+    const p = pixel(x, 1);
+    const tips = [
+      { x: 0, y: 0 },
+      { x: p.x / 320, y: p.y / 240 },
+    ];
+    send({
+      kind: "camera",
+      estimatedTime: false,
+      frame: { atMs: seq, hands: [{ side: "R", score: 1, tips }] },
+    });
+    const result = send({
+      kind: "midi",
+      event: { t: seq, data: [144, pitch, 90] },
+    });
+    send({ kind: "midi", event: { t: seq, data: [128, pitch, 0] } });
+    return result;
+  }
+  scan();
+  tap(0.7, 60);
+  tap(14.7, 84);
+  const check = tap(7.5, 72);
+  expect(check.drift).toBe(false);
+  expect(check.refinement?.before).toBeCloseTo(7.3);
+  for (let i = 0; i < 15; i++) tap(7.5, 72);
+  const after = scan().hands[0]?.tips[1]?.measured;
+  expect(Math.abs(Number(after?.x) - 7.5)).toBeLessThan(0.04);
+  expect(after?.z).toBeCloseTo(1, 1);
+  expect(tap(7.5, 72).refinement?.count).toBe(17);
+});
 
 for (const reflected of [true, false]) {
   const image = (x: number, z: number) => {

@@ -702,7 +702,7 @@ const CAMERA_WIDTH = 320;
 const CAMERA_HEIGHT = 240;
 const log = recorder(
   {
-    build: "astra-hands-11",
+    build: "astra-hands-12",
     model: synthetic ? "fixture" : "hand_landmarker.task",
     mirrored: !synthetic,
     imageSize: [CAMERA_WIDTH, CAMERA_HEIGHT],
@@ -732,6 +732,8 @@ function publish(sample: Sample) {
 function diagnostics(section: HTMLElement) {
   const ui = pl.tracking;
   const state = document.createElement("p");
+  const correction = document.createElement("p");
+  const refinements = new Map<number, string>();
   const chart = document.createElement("canvas");
   chart.width = 450;
   chart.height = 108;
@@ -739,12 +741,34 @@ function diagnostics(section: HTMLElement) {
   const tips = document.createElement("pre");
   const list = document.createElement("div");
   const marks = document.createElement("div");
-  section.append(state, ui.chart, chart, ui.tips, tips, ui.notes, list, marks);
+  section.append(
+    state,
+    correction,
+    ui.chart,
+    chart,
+    ui.tips,
+    tips,
+    ui.notes,
+    list,
+    marks,
+  );
   let output: Output | undefined;
   let frame: HandFrame | undefined;
   const rows = new Map<number, HTMLDetailsElement>();
   const id = (item: Id | null) =>
     item ? `${item.side}${String(item.finger)}` : ui.unknown;
+  function refine(r: NonNullable<Output["refinement"]>) {
+    const detail = [
+      `${ui.refinement} #${String(r.count)}`,
+      id(r),
+      `X: ${r.before.toFixed(3)} → ${r.after.toFixed(3)} W`,
+      `Z: ${r.depthBefore.toFixed(3)} → ${r.depthAfter.toFixed(3)} W`,
+      `${ui.keyCentre}: ${r.targetX.toFixed(2)} W`,
+      `${ui.handScale}: ${r.scale.toFixed(3)} W`,
+    ].join(" · ");
+    correction.textContent = detail;
+    refinements.set(r.onSeq, detail);
+  }
   function plot(pads: Extract<Entry, { kind: "render" }>["pads"]) {
     if (!ctx) return;
     ctx.fillStyle = "#f2f6ff";
@@ -788,6 +812,7 @@ function diagnostics(section: HTMLElement) {
     body.textContent = [
       ui.scores,
       reason + " · " + (errors.get(d.onSeq) ?? "—"),
+      ...(refinements.has(d.onSeq) ? [refinements.get(d.onSeq)] : []),
       ...scores,
     ].join("\n");
     row.replaceChildren(summary, body);
@@ -811,6 +836,7 @@ function diagnostics(section: HTMLElement) {
     if (e.kind === "camera") frame = e.frame;
     if (e.kind === "output") {
       output = e.value;
+      if (output.refinement) refine(output.refinement);
       for (const d of output.changes) detail(d);
       tips.textContent = output.hands
         .flatMap((h) =>
@@ -862,6 +888,8 @@ function diagnostics(section: HTMLElement) {
     offset = offsetMs;
     frame = output = undefined;
     tips.textContent = state.textContent = "";
+    correction.textContent = ui.noRefinements;
+    refinements.clear();
     rows.clear();
     labels.clear();
     errors.clear();

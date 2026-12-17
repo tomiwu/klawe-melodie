@@ -1,6 +1,6 @@
 import type { Detection } from "../camera/detect";
 import { keyboardTransform, type Calibration } from "../camera/mapping";
-import { project } from "../camera/homography";
+import { project, type Homography } from "../camera/homography";
 import type { Joint, Point, TrackedHand } from "../camera/types";
 import { BLACK_PITCHES, WHITE_PITCHES, keyX } from "../hand/layout";
 import { isBlackKey } from "../notes/colours";
@@ -49,7 +49,10 @@ export function plane(
   d: Detection | null,
   reflected: boolean,
 ) {
-  const h = keyboardTransform(cal, d, reflected);
+  return fromTransform(keyboardTransform(cal, d, reflected));
+}
+
+export function fromTransform(h: Homography) {
   return (p: Point, y = 0) => ({ ...project(h, p), y });
 }
 

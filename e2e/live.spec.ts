@@ -35,6 +35,7 @@ test("reopens a marked disagreement at the same note without the camera", async 
       status,
     );
   await send(144);
+  await expect(page.locator("#monitor")).toContainText("Korekta mapy #1 · L3");
   await expect
     .poll(() => page.evaluate(() => window.__trackedHands()[0]?.finger))
     .toBe(3);
@@ -54,6 +55,13 @@ test("reopens a marked disagreement at the same note without the camera", async 
   const path = await (await download).path();
   const session = readSession(readFileSync(path, "utf8"));
   const onSeq = session.entries.find((e) => e.kind === "midi")?.seq;
+  expect(
+    session.entries.flatMap((e) =>
+      e.kind === "output" && e.value.refinement ? [e.value.refinement] : [],
+    ),
+  ).toMatchObject([
+    { onSeq, side: "L", finger: 3, pitch: 65, targetX: 3.5, count: 1 },
+  ]);
   const mark = session.entries.find(
     (e) => e.kind === "mark" && e.text === "Zaznacz błąd",
   );
@@ -92,6 +100,9 @@ test("reopens a marked disagreement at the same note without the camera", async 
     page.getByRole("button", { name: "Zamknij odtwarzanie" }),
   ).toBeVisible();
   await click("Przejdź do błędu");
+  await expect(page.locator("#monitor details[open]")).toContainText(
+    "Korekta mapy #1 · L3",
+  );
   await expect(page.locator("#monitor details[open] summary")).toContainText(
     `#${String(onSeq)} · 65`,
   );

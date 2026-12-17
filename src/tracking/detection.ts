@@ -5,10 +5,11 @@ import {
   type Anchor,
   type Calibration,
 } from "../camera/mapping";
-import type { HandFrame, Side } from "../camera/types";
+import type { HandFrame, Side, TrackedHand } from "../camera/types";
 import { midiToNoteEvent } from "../input/bus";
 import { keyX } from "../hand/layout";
-import { distance, measure, plane, surface } from "./plane";
+import { distance, fromTransform, measure, plane, surface } from "./plane";
+import { refinement } from "./refinement";
 import type { Arrival } from "./replay";
 import type { Decision, Hand, Id, Output, Session, Tip } from "./session";
 
@@ -28,22 +29,18 @@ function calibration() {
   let value: Calibration | null = null;
   let drift = false;
   let pending = false;
-  function check(point: Anchor["point"]) {
-    const x = plane(value, null, false)(point).x;
+  function check(
+    point: Anchor["point"],
+    keyboard: Detection | null,
+    reflected: boolean,
+  ) {
+    const x = plane(value, keyboard, reflected)(point).x;
     drift = Math.abs(x - 7.5) > proposed.checkW;
     pending = false;
     if (drift) {
       value = null;
       low = undefined;
     }
-  }
-  function geometry(keyboard: Detection | null, reflected: boolean) {
-    if (!value) return;
-    const anchors = { low: value.low, high: value.high };
-    value = {
-      ...anchors,
-      transform: keyboardTransform(anchors, keyboard, reflected),
-    };
   }
   function tap(
     pitch: number,
@@ -54,21 +51,26 @@ function calibration() {
     const hands = visible(frame);
     const point = hands[0]?.tips[1];
     if (hands.length !== 1 || !point) return;
-    if (pitch === 72 && pending) check(point);
-    if (value) return;
-    if (pitch === 60) low = { pitch, point };
+    if (value) {
+      if (pitch === 72 && pending) check(point, keyboard, reflected);
+      return drift;
+    }
+    if (pitch === 60) {
+      low = { pitch, point };
+      return true;
+    }
     if (pitch === 84 && low && Math.abs(point.x - low.point.x) > 0.2) {
       value = { low, high: { pitch, point } };
-      geometry(keyboard, reflected);
       pending = true;
       drift = false;
+      return true;
     }
   }
   function next() {
     if (value) return pending ? 72 : null;
     return low ? 84 : 60;
   }
-  return { tap, geometry, value: () => value, drift: () => drift, next };
+  return { tap, value: () => value, drift: () => drift, next };
 }
 
 function candidate(tip: Tip, pitch: number, previous: Tip[]) {
@@ -170,18 +172,26 @@ export function detector({
   const track = history();
   let keyboard: Detection | null = null;
   let reflected = false;
+  const initial = () => keyboardTransform(cal.value(), keyboard, reflected);
+  let model = refinement(initial());
   let latest: HandFrame = { atMs: 0, hands: [] };
   let previous: HandFrame = latest;
-  function hands(frame: HandFrame) {
-    const map = plane(cal.value(), keyboard, reflected);
+  function hands(frame: HandFrame, sources?: Map<Side, TrackedHand>) {
+    const map = fromTransform(model.transform());
     const unique = new Map<Side, Hand>();
     for (const h of visible(frame).toSorted((a, b) => a.score - b.score)) {
       const hand = measure(h, map);
+      hand.scale = model.scale(hand.side);
+      sources?.set(hand.side, h);
       unique.set(hand.side, hand);
     }
     return [...unique.values()];
   }
-  function press(pitch: number, onSeq: number, t: number) {
+  function press(
+    pitch: number,
+    onSeq: number,
+    t: number,
+  ): { decision: Decision } & Pick<Output, "refinement"> {
     const frame = buffer.closest(t, Infinity);
     const base: Decision = {
       pitch,
@@ -193,43 +203,55 @@ export function detector({
       chosen: null,
       contact: null,
     };
-    if (!frame || !visible(frame).length) return base;
+    if (!frame || !visible(frame).length) return { decision: base };
     if (Math.abs(frame.atMs - t) > proposed.gapMs)
-      return { ...base, reason: "stale" };
-    cal.tap(pitch, frame, keyboard, reflected);
-    const tips = hands(frame).flatMap((h) => h.tips);
+      return { decision: { ...base, reason: "stale" } };
+    const anchor = cal.tap(pitch, frame, keyboard, reflected);
+    if (anchor) model = refinement(initial());
+    const sources = new Map<Side, TrackedHand>();
+    const tips = hands(frame, sources).flatMap((h) => h.tips);
     const before =
       previous.atMs < frame.atMs ? hands(previous).flatMap((h) => h.tips) : [];
-    return assign(base, tips, [...held.values()], before);
+    const down = [...held.values()];
+    const decision = assign(base, tips, down, before);
+    if (anchor || !decision.chosen) return { decision };
+    const source = sources.get(decision.chosen.side);
+    return {
+      decision,
+      refinement: source && model.add(decision, source.tips, down),
+    };
   }
   function midi(e: Extract<Arrival, { kind: "midi" }>) {
     const note = midiToNoteEvent(e.event.data);
-    if (!note) return [];
+    if (!note) return { changes: [] };
     const old = held.get(note.note);
     held.delete(note.note);
-    if (note.type === "noteOff") return old ? [old] : [];
-    const d = press(note.note, e.seq, e.event.t);
-    held.set(note.note, d);
-    return [d];
+    if (note.type === "noteOff") return { changes: old ? [old] : [] };
+    const { decision, refinement } = press(note.note, e.seq, e.event.t);
+    held.set(note.note, decision);
+    return { changes: [decision], ...(refinement ? { refinement } : {}) };
   }
   return (e: Arrival): Output => {
     if (e.kind === "keyboard" && e.result.found) {
       keyboard = e.result;
       reflected = mirrored !== (e.mirrored ?? mirrored);
-      cal.geometry(keyboard, reflected);
+      model.rebase(initial());
     }
     if (e.kind === "camera") {
       previous = latest;
       latest = { ...e.frame, atMs: e.frame.atMs + offsetMs };
       buffer.push(latest);
     }
-    const changes = e.kind === "midi" ? midi(e) : [];
+    const result = e.kind === "midi" ? midi(e) : { changes: [] };
+    const anchors = cal.value();
     return {
       t: e.receivedMs,
       hands: track(hands(latest), latest.atMs, e.receivedMs),
       held: [...held.values()],
-      changes,
-      calibration: cal.value(),
+      ...result,
+      calibration: anchors
+        ? { ...anchors, transform: model.transform() }
+        : null,
       nextAnchor: cal.next(),
       drift: cal.drift(),
     };

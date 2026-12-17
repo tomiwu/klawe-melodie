@@ -2,7 +2,13 @@ import type { Point } from "./types";
 
 type Row = [number, number, number];
 export type Homography = [Row, Row, Row];
-export type Pair = { point: Point; x: number; z: number; weight?: number };
+export type Pair = {
+  point: Point;
+  x: number;
+  z: number;
+  weight?: number;
+  constrainDepth?: boolean;
+};
 
 function dot([a, b, c]: Row, p: Point) {
   return a * p.x + b * p.y + c;
@@ -66,7 +72,7 @@ function solve(rows: Float64Array[]) {
 
 function equations(pairs: Pair[], origin: Point) {
   const rows = Array.from({ length: 8 }, () => new Float64Array(9));
-  for (const { point, x, z, weight = 1 } of pairs) {
+  for (const { point, x, z, weight = 1, constrainDepth = true } of pairs) {
     const a = Math.sqrt(weight),
       u = (point.x - origin.x) * a,
       v = (point.y - origin.y) * a;
@@ -74,10 +80,40 @@ function equations(pairs: Pair[], origin: Point) {
     const depth = [0, 0, 0, u, v, a, -z * u, -z * v, z * a];
     for (const [i, row] of rows.entries()) {
       eliminate(row, pitch, i);
-      eliminate(row, depth, i);
+      if (constrainDepth) eliminate(row, depth, i);
     }
   }
   return rows;
+}
+
+function fraction(a: Homography, b: Homography, point: Point, limit: number) {
+  const p = project(a, point),
+    q = project(b, point);
+  const delta = Math.hypot(p.x - q.x, p.z - q.z);
+  if (delta <= limit) return 1;
+  const start = dot(a[2], point),
+    end = dot(b[2], point);
+  if (start * end <= 0) return 0;
+  return (limit * start) / (limit * start + (delta - limit) * end);
+}
+
+export function bounded(
+  a: Homography,
+  b: Homography,
+  probes: Pair[],
+  limit: number,
+): Homography {
+  const t = Math.min(
+    ...probes.map(({ point }) => fraction(a, b, point, limit)),
+  );
+  if (!Number.isFinite(t) || t <= 0) return a;
+  if (t >= 1) return b;
+  const mix = (u: Row, v: Row): Row => [
+    u[0] + t * (v[0] - u[0]),
+    u[1] + t * (v[1] - u[1]),
+    u[2] + t * (v[2] - u[2]),
+  ];
+  return [mix(a[0], b[0]), mix(a[1], b[1]), mix(a[2], b[2])];
 }
 
 export function fit(pairs: Pair[]): Homography | null {

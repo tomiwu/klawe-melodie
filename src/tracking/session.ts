@@ -2,6 +2,7 @@ import type { Detection } from "../camera/detect";
 import type { Calibration } from "../camera/mapping";
 import type { HandFrame, Joint, Side } from "../camera/types";
 import type { RecordedEvent } from "../midi/recording";
+import type { Refinement } from "./refinement";
 
 export type Id = { side: Side; finger: 1 | 2 | 3 | 4 | 5 };
 export type Tip = Id & { measured: Joint; under: number | null };
@@ -30,6 +31,7 @@ export type Output = {
   held: Decision[];
   changes: Decision[];
   calibration: Calibration | null;
+  refinement?: Refinement;
   nextAnchor?: number | null;
   drift: boolean;
 };
