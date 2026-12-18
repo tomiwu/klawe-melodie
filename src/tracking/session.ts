@@ -9,6 +9,8 @@ import type { HandFrame, Joint, Side } from "../camera/types";
 import type { RecordedEvent } from "../midi/recording";
 import type { Refinement } from "./refinement";
 import type { Camera } from "../world/camera";
+import type { Offset } from "../world/tags";
+import type { Tag } from "../camera/aruco";
 import type { Controls } from "./display";
 
 export type Id = { side: Side; finger: 1 | 2 | 3 | 4 | 5 };
@@ -33,6 +35,10 @@ export type Decision = {
   contact: Joint | null;
 };
 export type Output = {
+  tags?: Tag[];
+  tagSize?: number;
+  tagOffset?: Offset;
+  poseSource?: "aruco" | "stickers";
   camera?: Camera;
   registered?: boolean;
   reprojection?: { px: number; mm: number } | null;
@@ -49,6 +55,7 @@ export type Output = {
 };
 export type Input =
   | { kind: "reset"; t: number }
+  | { kind: "resetOffset"; t: number }
   | {
       kind: "camera";
       frame: HandFrame;
@@ -58,7 +65,15 @@ export type Input =
       inferenceMs?: number;
       presentedFrames?: number;
     }
-  | { kind: "keyboard"; t: number; result: Detection; mirrored?: boolean }
+  | {
+      kind: "keyboard";
+      t: number;
+      result: Detection;
+      mirrored?: boolean;
+      imageSize?: [number, number];
+      tagSize?: number;
+      blocked?: boolean;
+    }
   | {
       kind: "midi";
       event: RecordedEvent;
@@ -96,6 +111,7 @@ export type Sample =
   | { kind: "mark"; t: number; text: string; onSeq?: number };
 export type Entry = { seq: number; receivedMs: number } & Sample;
 export type Session = {
+  tagOffset?: Offset;
   controls?: Controls;
   version: 1 | 2;
   sessionStartMs?: number;
@@ -114,8 +130,13 @@ export type Session = {
   entries: Entry[];
 };
 
-export function alignment({ mirrored, offsetMs, imageSize }: Session) {
-  return { mirrored, offsetMs, imageSize };
+export function alignment({
+  mirrored,
+  offsetMs,
+  imageSize,
+  tagOffset,
+}: Session) {
+  return { mirrored, offsetMs, imageSize, tagOffset };
 }
 
 export function recorder(

@@ -54,9 +54,13 @@ function probes(camera: Camera) {
   ];
 }
 
-function equations(camera: Camera, pairs: readonly Pair[], cutoff: number) {
-  const samples = probes(camera);
-  const rows = samples.map(() => new Float64Array(7));
+function equations(
+  camera: Camera,
+  pairs: readonly Pair[],
+  cutoff: number,
+  samples = probes(camera),
+) {
+  const rows = samples.map(() => new Float64Array(samples.length + 1));
   for (const pair of pairs) {
     const weight = Math.max(0, 1 - (error(camera, pair) / cutoff) ** 2) ** 2;
     const base = project(camera, pair.world);
@@ -93,7 +97,7 @@ function solve(rows: Float64Array[]) {
       });
     }
   }
-  return rows.map((row) => Number(row[6]));
+  return rows.map((row) => Number(row[rows.length]));
 }
 
 function move(camera: Camera, delta: number[], online: boolean): Camera {
@@ -177,4 +181,69 @@ export function fitPose(camera: Camera, pairs: readonly Pair[]): Camera {
 
 export function refinePose(camera: Camera, pairs: readonly Pair[]): Camera {
   return plausible(camera, pairs) ? step(camera, pairs, true) : camera;
+}
+
+function correction(camera: Camera, pairs: readonly Pair[], yawOnly: boolean) {
+  const samples = probes(camera).filter((_, i) => !yawOnly || i < 3 || i === 4);
+  const delta = solve(equations(camera, pairs, Infinity, samples));
+  if (delta && yawOnly) return [...delta.slice(0, 3), 0, Number(delta[3]), 0];
+  return delta;
+}
+
+function loss(camera: Camera, pairs: readonly Pair[]) {
+  return pairs.reduce((sum, p) => sum + error(camera, p) ** 2, 0);
+}
+
+function descend(camera: Camera, pairs: readonly Pair[], delta: number[]) {
+  const before = loss(camera, pairs);
+  for (let scale = 1; scale >= 1 / 32; scale /= 2) {
+    const next = move(
+      camera,
+      delta.map((v) => v * scale),
+      false,
+    );
+    if (plausible(next, pairs) && loss(next, pairs) < before) return next;
+  }
+  return camera;
+}
+
+function iterate(camera: Camera, pairs: readonly Pair[], yawOnly: boolean) {
+  let pose = camera;
+  for (let i = 0; i < 20; i++) {
+    const delta = correction(pose, pairs, yawOnly);
+    if (!delta) return;
+    if (Math.hypot(...delta) < 1e-6) break;
+    const next = descend(pose, pairs, delta);
+    if (next === pose) break;
+    pose = next;
+  }
+  return pose;
+}
+
+export function fitRigid(
+  camera: Camera,
+  pairs: readonly Pair[],
+  yawOnly = false,
+) {
+  if (!plausible(camera, pairs)) return;
+  const pose = iterate(camera, pairs, yawOnly);
+  if (pose && pairs.every((pair) => error(pose, pair) <= tolerance))
+    return pose;
+}
+
+export function smoothPose(current: Camera, next: Camera) {
+  const shift = axes.map((axis) => next.center[axis] - current.center[axis]);
+  const turn = axes.map((axis) => {
+    const angle = next.angles[axis] - current.angles[axis];
+    return Math.atan2(Math.sin(angle), Math.cos(angle));
+  });
+  const mm = Math.hypot(...shift);
+  const degrees = (Math.hypot(...turn) * 180) / Math.PI;
+  if (mm < 1 && degrees < 0.2) return current;
+  if (mm > 3 || degrees > 1) return next;
+  return move(
+    current,
+    [...shift, ...turn.map((v) => v / rotationUnit)].map((v) => v * 0.35),
+    false,
+  );
 }

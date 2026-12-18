@@ -9,6 +9,7 @@ import {
 } from "three";
 import { nominal, project } from "./camera";
 import { board } from "./keys";
+import { tagCorners, type Offset } from "./tags";
 import { createWorldView } from "./view";
 
 const render = vi.fn<(scene: Scene, eye: PerspectiveCamera) => void>();
@@ -82,6 +83,7 @@ function mount() {
     boxes: layer("BoxGeometry"),
     rods: layer("CylinderGeometry"),
     dots: layer("SphereGeometry"),
+    cells: layer("PlaneGeometry"),
   };
 }
 
@@ -136,14 +138,61 @@ it("keeps all 61 key surfaces, their shoulders, and the moving front edge", () =
     index += key.top.length > 4 ? 2 : 1;
   }
   expect(boxes.count).toBe(index);
-  expect(rods.count).toBe(13);
+  expect(rods.count).toBe(19);
   view.draw({ ...world, visibleKeys: [], visibleKeyRange: null });
-  expect(rods.count).toBe(10);
+  expect(rods.count).toBe(16);
   const corner = new Vector3(0, 0.5, 0).applyMatrix4(matrix(rods, 2));
   const pixel = project(world.camera, corner);
   expect(pixel.x).toBeCloseTo(world.camera.width);
   expect(pixel.y).toBeCloseTo(world.camera.height);
   expect(boxes.count).toBe(index);
+  view.dispose();
+});
+
+it("draws both tag codes with a black border and follows the tag corners", () => {
+  const { view, cells } = mount();
+  function checkCorners(size: number, offset?: Offset) {
+    expect(cells.count).toBe(72);
+    for (const id of [0, 1] as const) {
+      const corners = [
+        [0, -0.5, 0.5],
+        [5, 0.5, 0.5],
+        [35, 0.5, -0.5],
+        [30, -0.5, -0.5],
+      ] as const;
+      const expected = tagCorners(id, size, offset);
+      corners.forEach(([cell, x, y], i) => {
+        const point = new Vector3(x, y, 0).applyMatrix4(
+          matrix(cells, id * 36 + cell),
+        );
+        const corner = expected[i];
+        if (!corner) throw new Error("Missing tag corner");
+        expect(point.distanceTo(corner)).toBeLessThan(0.001);
+      });
+    }
+  }
+  view.draw(world);
+  checkCorners(25);
+  const rows = [
+    "000000",
+    "010110",
+    "001010",
+    "000110",
+    "000100",
+    "000000",
+    "000000",
+    "000000",
+    "011110",
+    "010010",
+    "010100",
+    "000000",
+  ];
+  Array.from(rows.join("")).forEach((bit, index) => {
+    expect(tint(cells, index)).toBe(bit === "1" ? 0xffffff : 0);
+  });
+  const offset = { dx: 4, dy: 2, dz: -7, yaw: 0.3 };
+  view.draw({ ...world, tagSize: 36, offset });
+  checkCorners(36, offset);
   view.dispose();
 });
 
@@ -172,7 +221,7 @@ it("places the lens, both hand estimates, fingertip rays and known contacts", ()
   expect(new Vector3().setFromMatrixPosition(matrix(dots, 85))).toMatchObject(
     target,
   );
-  expect(rods.count).toBe(13 + 2 * (46 + 5));
+  expect(rods.count).toBe(19 + 2 * (46 + 5));
   const ray = matrix(rods, rods.count - 1);
   expect(
     new Vector3(0, -0.5, 0).applyMatrix4(ray).distanceTo(world.camera.center),
@@ -184,7 +233,7 @@ it("places the lens, both hand estimates, fingertip rays and known contacts", ()
   ).toBeLessThan(0.001);
   view.draw(world);
   expect(dots.count).toBe(1);
-  expect(rods.count).toBe(13);
+  expect(rods.count).toBe(19);
   view.dispose();
 });
 

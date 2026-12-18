@@ -1,4 +1,5 @@
 import { detectStickers, type Image, type Sticker } from "./stickers";
+import type { Tag } from "./aruco";
 import type { Point } from "./types";
 
 interface Line {
@@ -223,4 +224,5 @@ export function detectKeyboard(image: Image) {
 }
 export type Detection = Omit<ReturnType<typeof detectKeyboard>, "stickers"> & {
   stickers?: Sticker[];
+  tags?: Tag[];
 };

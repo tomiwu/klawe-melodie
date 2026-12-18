@@ -2,13 +2,14 @@ import { expect, it } from "vitest";
 import { nominal, project } from "./camera";
 import { board, keyAt } from "./keys";
 import { registration } from "./registration";
+import { tagCorners } from "./tags";
 import { lift } from "./lift";
 import { detectKeyboard } from "../camera/detect";
 import { detector } from "../tracking/detection";
 import type { Input } from "../tracking/session";
 
-function setup() {
-  const camera = { ...nominal(), center: { x: 10, y: 365, z: -498 } };
+function setup(x = 10) {
+  const camera = { ...nominal(), center: { x, y: 365, z: -498 } };
   const point = (midi: number, y = -6, z = -54) => {
     const p = project(camera, { x: keyAt(midi).x, y, z });
     return { x: p.x / camera.width, y: p.y / camera.height };
@@ -72,6 +73,92 @@ it("registers a sticker row with two taps when black tracks are absent", () => {
   pose.register(cal, { ...d, keys: [] }, false);
   expect(pose.locked()).toBe(true);
   expect(pose.camera().center.y).toBeCloseTo(camera.center.y);
+});
+
+it("filters new sticker poses with the same calibration", () => {
+  const { cal, d } = setup();
+  const pose = registration(nominal());
+  pose.register(cal, d, false);
+  pose.register(cal, setup(10.5).d, false);
+  expect(pose.camera().center.x).toBeCloseTo(10);
+  pose.register(cal, setup(12).d, false);
+  expect(pose.camera().center.x).toBeCloseTo(10.7);
+  pose.register(cal, setup(20).d, false);
+  expect(pose.camera().center.x).toBeCloseTo(20);
+  pose.register(cal, { ...setup(28).d, keys: [] }, false);
+  expect(pose.camera().center.x).toBeCloseTo(28);
+});
+
+it("uses three matched taps with tags and ignores blocked sticker scans", () => {
+  const { camera, point, d } = setup();
+  const run = detector({ mirrored: true, offsetMs: 0 });
+  const tags = ([0, 1] as const).map((id) => ({
+    id,
+    corners: tagCorners(id, 25, { dx: 3, dy: 0, dz: 0, yaw: 0 }).map((p) => {
+      const q = project(camera, p);
+      return { x: q.x / camera.width, y: q.y / camera.height };
+    }),
+  }));
+  let seq = 0;
+  const send = (e: Input) => run({ ...e, seq: ++seq, receivedMs: seq });
+  const first = send({
+    kind: "keyboard",
+    t: 0,
+    result: { ...d, tags },
+    blocked: true,
+  });
+  expect(first.registered).toBe(true);
+  expect(first.tagOffset).toBeUndefined();
+  for (const pitch of [60, 84, 72]) {
+    send({
+      kind: "camera",
+      estimatedTime: false,
+      frame: {
+        atMs: seq,
+        hands: [{ side: "R", score: 1, tips: [point(48), point(pitch)] }],
+      },
+    });
+    const result = send({
+      kind: "midi",
+      event: { t: seq, data: [144, pitch, 90] },
+    });
+    expect(result.held[0]?.pitch).toBe(pitch);
+    if (pitch === 72) expect(result.tagOffset?.dx).toBeCloseTo(3);
+    send({ kind: "midi", event: { t: seq, data: [128, pitch, 0] } });
+  }
+  const scan = (blocked: boolean) =>
+    send({ kind: "keyboard", t: seq, result: setup(23).d, blocked });
+  expect(scan(true).camera?.center.x).toBeCloseTo(10);
+  expect(scan(false).camera?.center.x).toBeCloseTo(23);
+});
+
+it("locks a rigid offset once and returns to stickers on tag loss", () => {
+  const { camera, cal, d } = setup();
+  const pose = registration(nominal());
+  const offset = { dx: 4, dy: -2, dz: 8, yaw: -2 };
+  const tags = ([0, 1] as const).map((id) => ({
+    id,
+    corners: tagCorners(id, 32, offset).map((p) => {
+      const q = project(camera, p);
+      return { x: q.x / camera.width, y: q.y / camera.height };
+    }),
+  }));
+  pose.observe(tags, 32, false);
+  pose.register(cal, { ...d, stickers: [] }, false);
+  expect(pose.offset()).toBeUndefined();
+  pose.register(cal, { ...d, keys: [] }, false);
+  const locked = pose.offset();
+  for (const key of ["dx", "dy", "dz", "yaw"] as const)
+    expect(locked?.[key]).toBeCloseTo(offset[key], 3);
+  expect(pose.error()?.mm).toBeLessThan(0.001);
+  pose.observe(tags, 32, false);
+  pose.register(cal, setup(20).d, false);
+  expect(pose.camera().center.x).toBeCloseTo(10);
+  expect(pose.offset()).toBe(locked);
+  pose.observe([], 32, false);
+  pose.register(cal, setup(20).d, false);
+  expect(pose.source()).toBe("stickers");
+  expect(pose.camera().center.x).toBeCloseTo(20);
 });
 
 it("registers in arrival order and never changes the MIDI pitch", () => {

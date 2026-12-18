@@ -54,6 +54,7 @@ import {
   type Controls,
 } from "./tracking/display";
 import type { createWorldView } from "./world/view";
+import type { Offset } from "./world/tags";
 import { guide, protocols, targetKeys, type Task } from "./tracking/protocol";
 import { keyboardMap, type Pose } from "./hands3d/retarget";
 import type { Detection } from "./camera/detect";
@@ -749,9 +750,28 @@ function midiRequester(): (() => Promise<MidiAccessLike>) | null {
 
 const CAMERA_WIDTH = 320;
 const CAMERA_HEIGHT = 240;
+const sizeKey = "klawe-melodie.tagSize";
+const offsetKey = "klawe-melodie.tagOffset";
+let tagSize = localStorage.getItem(sizeKey) === "20" ? 20 : 25;
+function readOffset() {
+  try {
+    const value = JSON.parse(
+      localStorage.getItem(offsetKey) ?? "null",
+    ) as Offset | null;
+    if (
+      value &&
+      [value.dx, value.dy, value.dz, value.yaw].every(Number.isFinite)
+    )
+      return value;
+  } catch {
+    localStorage.removeItem(offsetKey);
+  }
+}
+let tagOffset = readOffset();
 const log = recorder(
   {
-    build: "astra-world-3",
+    build: "astra-world-7",
+    tagOffset,
     model: synthetic ? "fixture" : "hand_landmarker.task",
     mirrored: !synthetic,
     imageSize: [CAMERA_WIDTH, CAMERA_HEIGHT],
@@ -784,12 +804,17 @@ function resetDetection() {
   detected = undefined;
   frames.clear();
   present();
-  detect = detector(alignment(log.session()));
+  detect = detector({ ...alignment(log.session()), tagOffset });
 }
 function publish(sample: Sample) {
   const entry = log.add(sample);
   if (isInput(entry)) {
     detected = detect(entry);
+    if (detected.tagOffset !== tagOffset) {
+      tagOffset = detected.tagOffset;
+      if (tagOffset) localStorage.setItem(offsetKey, JSON.stringify(tagOffset));
+      else localStorage.removeItem(offsetKey);
+    }
     if (lab !== "review") display(detected, entry.kind);
     const output = log.add({ kind: "output", value: detected });
     observe?.(entry);
@@ -1346,8 +1371,36 @@ function tuning(section: HTMLElement, change: (value: Controls) => void) {
   };
 }
 
+function tagControls(section: HTMLElement) {
+  const ui = pl.tracking;
+  const status = document.createElement("div");
+  status.textContent = ui.noTags;
+  const size = document.createElement("select");
+  size.setAttribute("aria-label", ui.tagSize);
+  for (const [index, label] of ui.tagSizes.entries())
+    size.append(new Option(label, index === 0 ? "25" : "20"));
+  size.value = String(tagSize);
+  size.onchange = () => {
+    tagSize = Number(size.value);
+    localStorage.setItem(sizeKey, size.value);
+    drawWorld?.(displayed);
+  };
+  const reset = document.createElement("button");
+  reset.textContent = ui.resetOffset;
+  reset.onclick = () => {
+    publish({ kind: "resetOffset", t: log.time() });
+  };
+  section.append(status, ui.tagSize, size, reset);
+  return (output?: Output) => {
+    const ids = output?.tags?.map((tag) => tag.id).sort();
+    const text = ids?.length ? ui.tags(ids) : ui.noTags;
+    if (status.textContent !== text) status.textContent = text;
+  };
+}
+
 function worldPanel(section: HTMLElement) {
   const ui = pl.tracking;
+  const showTags = tagControls(section);
   const button = document.createElement("button");
   button.className = "during-capture";
   button.textContent = ui.world;
@@ -1364,9 +1417,15 @@ function worldPanel(section: HTMLElement) {
   let latest: Output | undefined;
   function draw(output?: Output) {
     latest = output;
+    showTags(output);
     if (!view) return;
     const world = snapshot(output);
-    view.draw(world);
+    const cells = view.draw({
+      ...world,
+      tagSize: lab === "review" ? output?.tagSize : tagSize,
+      offset: output ? output.tagOffset : tagOffset,
+    });
+    canvas.dataset["tagCells"] = String(cells);
     const error = output?.reprojection;
     caption.textContent = [
       output?.registered ? ui.locked : ui.fallback,
@@ -1494,6 +1553,7 @@ function sessionControls(
     reset();
     loaded = undefined;
     log.start();
+    log.session().tagOffset = tagOffset;
     log.session().controls = controls;
     override = false;
     base = sessionName(new Date());
@@ -1784,8 +1844,8 @@ async function openStream(): Promise<MediaStream> {
   try {
     return await navigator.mediaDevices.getUserMedia({
       video: {
-        width: CAMERA_WIDTH,
-        height: CAMERA_HEIGHT,
+        width: 1280,
+        height: 720,
         facingMode: "user",
       },
       audio: false,
@@ -2003,6 +2063,7 @@ function buildCameraPanel(
     accepted = false;
   let due = 0;
   let scanned = 0;
+  let blocked = false;
   let prompt = "";
   Object.assign(window, {
     __keyboardDetection: () => ({
@@ -2013,16 +2074,20 @@ function buildCameraPanel(
       guidance: message.textContent,
     }),
   });
+  function guidance() {
+    if (detected?.poseSource === "aruco") return "good";
+    return last?.guidance ?? "missing";
+  }
   function controls(on: boolean) {
     container.classList.toggle("setup", on);
     setup = on;
     title.hidden = skip.hidden = !on;
-    next.hidden = !on || last?.guidance !== "good";
+    next.hidden = !on || guidance() !== "good";
   }
   function finish(use: boolean) {
     accepted = use;
-    baseline = last?.found ? last : null;
-    due = performance.now() + 3000;
+    baseline = last?.found || last?.tags?.length ? last : null;
+    due = 0;
     controls(false);
     resetHands();
     cameraReady?.(true);
@@ -2052,8 +2117,11 @@ function buildCameraPanel(
         t: log.time(scanned),
         result: last,
         mirrored: true,
+        imageSize: [sample.width, sample.height],
+        tagSize,
+        blocked,
       });
-      next.hidden = !setup || last.guidance !== "good";
+      next.hidden = !setup || guidance() !== "good";
     };
     detector.onerror = () => {
       busy = false;
@@ -2062,6 +2130,7 @@ function buildCameraPanel(
     return detector;
   }
   function warning() {
+    if (detected?.poseSource === "aruco") return "";
     if (!ready) return prompt;
     if (far) return pl.camera.adjust;
     if (!last) return "";
@@ -2069,17 +2138,33 @@ function buildCameraPanel(
     return baseline && moved(baseline, last) ? pl.camera.adjust : "";
   }
   function scan() {
-    if (!reader || video.readyState < 2 || performance.now() < due || busy)
+    if (
+      !active ||
+      !reader ||
+      video.readyState < 2 ||
+      performance.now() < due ||
+      busy
+    )
       return;
-    if (!setup && latest?.hands.length === 2 && performance.now() - due < 700)
-      return;
-    due = performance.now() + (setup ? 450 : 3000);
     scanned = performance.now();
-    reader.drawImage(video, 0, 0, CAMERA_WIDTH, CAMERA_HEIGHT);
+    due = scanned + 500;
+    blocked = !setup && Boolean(latest?.hands.length);
+    if (
+      sample.width !== video.videoWidth ||
+      sample.height !== video.videoHeight
+    ) {
+      sample.width = video.videoWidth;
+      sample.height = video.videoHeight;
+      preview.style.aspectRatio = `${String(sample.width)} / ${String(sample.height)}`;
+    }
+    reader.drawImage(video, 0, 0);
     worker ??= startWorker();
     busy = true;
-    worker.postMessage(reader.getImageData(0, 0, CAMERA_WIDTH, CAMERA_HEIGHT));
+    const image = reader.getImageData(0, 0, sample.width, sample.height);
+    worker.postMessage(image, [image.data.buffer]);
   }
+  video.addEventListener("loadeddata", scan);
+  video.addEventListener("timeupdate", scan);
   return {
     reset: (keepBaseline) => {
       worker?.terminate();
@@ -2133,9 +2218,7 @@ function buildCameraPanel(
       }
       container.hidden = !view.visible;
       if (active) scan();
-      message.textContent = setup
-        ? pl.camera.guidance[last?.guidance ?? "missing"]
-        : warning();
+      message.textContent = setup ? pl.camera.guidance[guidance()] : warning();
       feedback.textContent = view.feedback?.text ?? "";
       if (view.feedback) feedback.dataset["kind"] = view.feedback.kind;
       else delete feedback.dataset["kind"];
@@ -2143,11 +2226,29 @@ function buildCameraPanel(
       context.clearRect(0, 0, CAMERA_WIDTH, CAMERA_HEIGHT);
       if (setup && last?.found) {
         context.beginPath();
-        for (const p of last.corners) context.lineTo(p.x, p.y);
+        for (const p of last.corners)
+          context.lineTo(p.x, (p.y * CAMERA_HEIGHT) / last.height);
         context.closePath();
         context.strokeStyle = "#36ff77";
         context.lineWidth = 2;
         context.stroke();
+      }
+      for (const tag of last?.tags ?? []) {
+        context.strokeStyle = context.fillStyle = "#ffca28";
+        context.lineWidth = 1.5;
+        context.beginPath();
+        for (const p of tag.corners)
+          context.lineTo(p.x * CAMERA_WIDTH, p.y * CAMERA_HEIGHT);
+        context.closePath();
+        context.stroke();
+        const corner = tag.corners[0];
+        context.font = "bold 13px system-ui";
+        if (corner)
+          context.fillText(
+            String(tag.id),
+            corner.x * CAMERA_WIDTH,
+            corner.y * CAMERA_HEIGHT + 14,
+          );
       }
       for (const dot of view.dots) {
         context.fillStyle = FINGER_COLOURS[dot.finger - 1] ?? "#fff";
@@ -2189,6 +2290,8 @@ function buildFingerCheck(container: HTMLElement) {
         t: log.time(),
         result: keyboard,
         mirrored: true,
+        imageSize: [panel.video.videoWidth, panel.video.videoHeight],
+        tagSize,
       });
   });
   let session: AbortController | null = null;

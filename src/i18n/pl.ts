@@ -68,6 +68,12 @@ export const pl = {
   },
   tracking: {
     world: "Widok świata 3D",
+    tagSize: "Rozmiar znacznika",
+    tagSizes: ["25 mm", "20 mm"],
+    resetOffset: "Resetuj przesunięcie znaczników",
+    noTags: "Brak znaczników — tryb naklejek",
+    tags: (ids: number[]) =>
+      `Znaczniki ArUco: ${String(ids.length)}/2 (${ids.join(", ")})`,
     opacity: "Krycie dłoni",
     threshold: "Próg pewności palca",
     latency: "Opóźnienie",

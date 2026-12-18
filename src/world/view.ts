@@ -6,10 +6,12 @@ import {
   DirectionalLight,
   HemisphereLight,
   InstancedMesh,
+  Matrix4,
   MeshBasicMaterial,
   MeshStandardMaterial,
   Object3D,
   PerspectiveCamera,
+  PlaneGeometry,
   Scene,
   SphereGeometry,
   Vector3,
@@ -20,12 +22,21 @@ import type { Joint } from "../camera/types";
 import { ray, type Camera } from "./camera";
 import type { Key } from "./keys";
 import type { World } from "./snapshot";
+import { tagCorners, type Offset } from "./tags";
+
+type Frame = World & { readonly tagSize?: number; readonly offset?: Offset };
 
 const up = new Vector3(0, 1, 0);
 const bed = new Vector3(0, 0, -68.4);
 
 function vector(p: Joint) {
   return new Vector3(p.x, p.y, p.z);
+}
+
+function cellColor(bits: number, row: number, col: number) {
+  if ([0, 5].includes(row) || [0, 5].includes(col)) return 0;
+  const bit = 15 - (row - 1) * 4 - (col - 1);
+  return (bits & (1 << bit)) !== 0 ? 0xffffff : 0;
 }
 
 function layers(scene: Scene) {
@@ -44,7 +55,12 @@ function layers(scene: Scene) {
     new MeshBasicMaterial(),
     128,
   );
-  const meshes = [boxes, dots, rods];
+  const cells = new InstancedMesh(
+    new PlaneGeometry(),
+    new MeshBasicMaterial(),
+    2 * 6 * 6,
+  );
+  const meshes = [boxes, dots, rods, cells];
   for (const mesh of meshes) {
     mesh.frustumCulled = false;
     mesh.count = 0;
@@ -53,11 +69,45 @@ function layers(scene: Scene) {
   const transform = new Object3D();
   const tint = new Color();
 
-  function append(mesh: InstancedMesh, color: number) {
-    transform.updateMatrix();
-    mesh.setMatrixAt(mesh.count, transform.matrix);
+  function append(mesh: InstancedMesh, color: number, matrix?: Matrix4) {
+    if (!matrix) transform.updateMatrix();
+    mesh.setMatrixAt(mesh.count, matrix ?? transform.matrix);
     mesh.setColorAt(mesh.count, tint.setHex(color));
     mesh.count++;
+  }
+
+  function tag(id: 0 | 1, { tagSize = 25, offset }: Frame) {
+    const [origin, right, , bottom] = tagCorners(id, tagSize, offset).map(
+      vector,
+    );
+    if (!origin || !right || !bottom) return;
+    const across = right.sub(origin).divideScalar(6);
+    const north = bottom.sub(origin).divideScalar(-6);
+    const basis = new Matrix4().makeBasis(across, north, up);
+    const mark = (x: number, y: number) =>
+      origin.clone().addScaledVector(across, x).addScaledVector(north, y);
+    const stroke = (a: Vector3, b: Vector3) => {
+      segment(a, b, 1, 0xffca28);
+    };
+    if (id === 0) {
+      stroke(mark(2, 1), mark(2, 4));
+      stroke(mark(4, 1), mark(4, 4));
+      stroke(mark(2, 1), mark(4, 1));
+      stroke(mark(2, 4), mark(4, 4));
+    } else {
+      stroke(mark(3, 1), mark(3, 4));
+      stroke(mark(2, 3), mark(3, 4));
+    }
+    const bits = id === 0 ? 0xb532 : 0x0f9a;
+    for (let row = 0; row < 6; row++) {
+      for (let col = 0; col < 6; col++) {
+        const center = transform.position
+          .copy(origin)
+          .addScaledVector(across, col + 0.5)
+          .addScaledVector(north, -row - 0.5);
+        append(cells, cellColor(bits, row, col), basis.setPosition(center));
+      }
+    }
   }
 
   function segment(a: Joint, b: Joint, radius: number, color: number) {
@@ -168,12 +218,14 @@ function layers(scene: Scene) {
   }
 
   return {
-    update(world: World) {
+    update(world: Frame) {
       meshes.forEach((mesh) => {
         mesh.count = 0;
       });
       keyboard(world);
       lens(world.camera);
+      tag(0, world);
+      tag(1, world);
       for (const hand of world.hands) handPose(hand, world.camera.center);
       for (const { target } of world.contacts) {
         if (target) dot(target, 7, 0x31f596);
@@ -182,6 +234,7 @@ function layers(scene: Scene) {
         mesh.instanceMatrix.needsUpdate = true;
         if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
       });
+      return cells.count;
     },
     dispose() {
       for (const mesh of meshes) {
@@ -232,9 +285,10 @@ export function createWorldView(canvas: HTMLCanvasElement) {
   controls.addEventListener("change", render);
   resize();
   return {
-    draw(world: World) {
-      model.update(world);
+    draw(world: Frame) {
+      const count = model.update(world);
       render();
+      return count;
     },
     dispose() {
       observer.disconnect();

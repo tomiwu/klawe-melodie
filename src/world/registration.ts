@@ -1,9 +1,11 @@
+import type { Tag } from "../camera/aruco";
 import type { Detection } from "../camera/detect";
 import type { Calibration } from "../camera/mapping";
 import type { Point } from "../camera/types";
 import { backProject, project, type Camera } from "./camera";
 import { board, keyAt, keyContact, pitchMm, toStage, toWorld } from "./keys";
-import { fitPose, refinePose, type Pair } from "./solver";
+import { fitPose, fitRigid, refinePose, smoothPose, type Pair } from "./solver";
+import { alignment, bounded, locate, type Offset } from "./tags";
 
 const keys = board();
 const names = ["", "C#", "", "D#", "", "", "F#", "", "G#", "", "A#"];
@@ -49,8 +51,7 @@ function landmarks(
       reflected,
     ),
   );
-  const stride = black.length ? 1 : Math.ceil(stickers.length / 8);
-  return [...stickers.filter((_, i) => i % stride === 0), ...black];
+  return { stickers, black };
 }
 
 function residual(camera: Camera, pairs: readonly Pair[]) {
@@ -73,28 +74,70 @@ function anchorPairs(camera: Camera, cal: Calibration) {
   }));
 }
 
-export function registration(initial: Camera) {
+export function registration(initial: Camera, offset?: Offset) {
   let camera = initial;
   let fixed: Pair[] = [];
   let taps: Pair[] = [];
   let locked = false;
+  let correction = bounded(offset);
+  let tagsPose: Camera | undefined;
+  function update(next: Camera, pairs: Pair[]) {
+    const filtered = locked ? smoothPose(camera, next) : next;
+    if (filtered === next && next !== camera) taps = [];
+    camera = filtered;
+    fixed = pairs;
+    locked = true;
+  }
+  function observe(tags: Tag[], size: number, reflected: boolean) {
+    const result = locate(camera, tags, size, reflected, correction);
+    if (Boolean(tagsPose) !== Boolean(result)) {
+      taps = [];
+      fixed = [];
+    }
+    tagsPose = result?.pose;
+    if (result) update(result.pose, result.pairs);
+  }
+  function align(pairs: Pair[]) {
+    if (correction || !tagsPose) return;
+    const fit = alignment(tagsPose, pairs);
+    if (!fit) return;
+    correction = fit.offset;
+    tagsPose = camera = fit.pose;
+    fixed = fixed.map(fit.transform);
+    taps = [];
+  }
   function register(cal: Calibration, d: Detection, reflected: boolean) {
-    const features = landmarks(camera, cal, d, reflected);
-    if (locked) {
-      fixed = features;
+    const { stickers, black } = landmarks(camera, cal, d, reflected);
+    if (tagsPose) {
+      align(stickers);
       return;
     }
-    const anchors = anchorPairs(camera, cal);
-    const next = fitPose(camera, [...features, ...anchors]);
+    const stride = black.length ? 1 : Math.ceil(stickers.length / 8);
+    const features = [...stickers.filter((_, i) => i % stride === 0), ...black];
+    const measured = fitPose(camera, features);
+    let next = measured;
+    if (measured === camera && !locked)
+      next = fitPose(camera, [...features, ...anchorPairs(camera, cal)]);
+    if (measured === camera && locked && stickers.length >= 4)
+      next = fitRigid(camera, stickers, true) ?? camera;
     if (next === camera || next.center.z >= -136.8) return;
-    fixed = features;
-    camera = next;
-    locked = true;
+    update(next, features);
   }
   function refine(midi: number, point: Point) {
     if (!locked || fixed.length < 4) return;
     const p = pixel(camera, point);
     const key = keyAt(midi);
+    if (tagsPose) {
+      if (correction) return;
+      const world = {
+        x: key.x,
+        y: key.black ? 7 : -6,
+        z: key.black ? -95.8 : -54,
+      };
+      taps = [...taps.slice(-7), { world, pixel: p }];
+      align(taps);
+      return;
+    }
     const guess = toStage(backProject(camera, p, key.black ? 7 : -6));
     const target = toWorld(keyContact(midi, guess));
     taps = [...taps.slice(-39), { world: target, pixel: p }];
@@ -104,6 +147,15 @@ export function registration(initial: Camera) {
       camera = next;
   }
   return {
+    observe,
+    source: (): "aruco" | "stickers" => (tagsPose ? "aruco" : "stickers"),
+    offset: () => correction,
+    resetOffset() {
+      correction = undefined;
+      taps = [];
+      tagsPose = undefined;
+      fixed = [];
+    },
     register,
     refine,
     camera: () => camera,
