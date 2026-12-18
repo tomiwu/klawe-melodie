@@ -160,6 +160,7 @@ export const pl = {
   },
   home: {
     songs: "Piosenka",
+    settings: "Ustawienia",
     modes: "Tryb",
     modeNames: {
       listen: "Posłuchaj",

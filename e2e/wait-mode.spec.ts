@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { openSettings } from "./settings";
 import { installFakeMidi, replay } from "./replay";
 
 const INDEX = "#app[data-note-index]";
@@ -8,7 +9,6 @@ async function startCichaNoc(page: Page): Promise<void> {
   await page.goto("./");
   await expect(page.getByText("Klawiatura podłączona: GO:KEYS")).toBeVisible();
   await page.getByRole("button", { name: "Cicha noc", exact: true }).click();
-  await page.getByRole("button", { name: "Graj" }).click();
   await expect(page.getByRole("heading", { name: "Cicha noc" })).toBeVisible();
 }
 
@@ -46,9 +46,9 @@ test("the target key is highlighted and moves on", async ({ page }) => {
 test("hints off: no key is highlighted", async ({ page }) => {
   await installFakeMidi(page);
   await page.goto("./");
+  await openSettings(page);
   await page.getByRole("switch", { name: "Podpowiedzi" }).uncheck();
   await page.getByRole("button", { name: "Cicha noc", exact: true }).click();
-  await page.getByRole("button", { name: "Graj" }).click();
   await expect(page.locator(INDEX)).toHaveAttribute("data-note-index", "0");
   await expect(page.locator("#keyboard .key[data-target]")).toHaveCount(0);
 });
@@ -59,11 +59,11 @@ test("Znajdź kolor: Lulajże Jezuniu one octave lower ends with Brawo!", async 
   await installFakeMidi(page);
   await page.goto("./");
   await expect(page.getByText("Klawiatura podłączona: GO:KEYS")).toBeVisible();
+  await openSettings(page);
+  await page.getByRole("button", { name: "Znajdź kolor" }).click();
   await page
     .getByRole("button", { name: "Lulajże Jezuniu", exact: true })
     .click();
-  await page.getByRole("button", { name: "Znajdź kolor" }).click();
-  await page.getByRole("button", { name: "Graj" }).click();
   await expect(page.locator(INDEX)).toHaveAttribute("data-note-index", "0");
   await expect(page.locator('#keyboard .key[data-midi="64"]')).toHaveAttribute(
     "data-target",
@@ -86,7 +86,6 @@ test("the right notes of Przybieżeli do Betlejem end with Brawo!", async ({
   await page
     .getByRole("button", { name: "Przybieżeli do Betlejem", exact: true })
     .click();
-  await page.getByRole("button", { name: "Graj" }).click();
   await expect(
     page.getByRole("heading", { name: "Przybieżeli do Betlejem" }),
   ).toBeVisible();

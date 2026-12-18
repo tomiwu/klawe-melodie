@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { openSettings } from "./settings";
 import { installFakeMidi } from "./replay";
 import type { HandFrame } from "../src/camera/types";
 import type { Pose } from "../src/hands3d/retarget";
@@ -15,9 +16,9 @@ declare global {
 async function start(page: Page, still = false) {
   await installFakeMidi(page);
   await page.goto(still ? "./?hands=fixture&still" : "./?hands=fixture");
+  await openSettings(page);
   await page.getByRole("switch", { name: "Pokaż ułożenie rąk" }).check();
   await page.getByRole("button", { name: "Cicha noc", exact: true }).click();
-  await page.getByRole("button", { name: "Graj" }).click();
   await page.getByRole("button", { name: "Pomiń", exact: true }).click();
 }
 
@@ -123,12 +124,14 @@ test("synthetic tracking runs without the model or remote requests", async ({
   ).toEqual([]);
   await page.getByRole("button", { name: "Wróć" }).click();
   expect(await page.evaluate(() => window.__handFrame())).toBeNull();
+  await openSettings(page);
   const teacher = page.getByRole("switch", {
     name: "Pokaż dłonie nauczyciela",
   });
   await expect(teacher).toBeChecked();
   await teacher.uncheck();
   await page.reload();
+  await openSettings(page);
   await expect(teacher).not.toBeChecked();
   await page.getByRole("button", { name: "Graj" }).click();
   await expect

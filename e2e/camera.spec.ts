@@ -1,4 +1,5 @@
 import { expect, test, type Page, type Request } from "@playwright/test";
+import { openSettings } from "./settings";
 import { installFakeMidi } from "./replay";
 import { readFileSync } from "node:fs";
 declare global {
@@ -37,6 +38,7 @@ test.describe("without a camera", () => {
     const seen = watchRequests(page);
     await page.goto("./");
     await expect(page.getByRole("button", { name: "Graj" })).toBeVisible();
+    await openSettings(page);
     await expect(page.getByRole("switch", { name: LABEL })).toHaveCount(0);
     expect(cameraFiles(seen)).toEqual([]);
   });
@@ -64,6 +66,7 @@ test.describe("with a fake camera", () => {
       `data:image/jpeg;base64,${readFileSync("test/fixtures/camera/cam-1.jpg").toString("base64")}`,
     );
     await page.goto("./");
+    await openSettings(page);
     await page.getByRole("switch", { name: LABEL }).check();
     await page.getByRole("button", { name: "Graj" }).click();
     await expect(page.locator("#camera")).toContainText("Widzę klawiaturę");
@@ -90,6 +93,7 @@ test.describe("with a fake camera", () => {
     const seen = watchRequests(page);
     await installFakeMidi(page);
     await page.goto("./");
+    await openSettings(page);
     const option = page.getByRole("switch", { name: LABEL });
     await expect(option).toBeVisible();
     await expect(option).not.toBeChecked();
@@ -119,9 +123,9 @@ test.describe("with a fake camera", () => {
     const seen = watchRequests(page);
     await installFakeMidi(page);
     await page.goto("./");
+    await openSettings(page);
     await page.getByRole("switch", { name: LABEL }).check();
     await page.getByRole("button", { name: "Cicha noc", exact: true }).click();
-    await page.getByRole("button", { name: "Graj" }).click();
     await expect(page.getByText("Ustaw kamerę", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Pomiń", exact: true }).click();
     await expect(page.locator("#camera")).toContainText(

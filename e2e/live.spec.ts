@@ -9,7 +9,6 @@ test("debug play shows only the two tracked hands", async ({ page }) => {
   await installFakeMidi(page);
   await page.goto("./?debug=1&hands=fixture&still");
   await page.getByRole("button", { name: "Cicha noc", exact: true }).click();
-  await page.getByRole("button", { name: "Graj", exact: true }).click();
   await expect(page.locator("#camera .preview")).toBeHidden();
   await page.getByRole("button", { name: "Pomiń", exact: true }).click();
   await expect(page.locator("#hand")).toHaveAttribute("data-state", "ready");

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { openSettings } from "./settings";
 import { blockWebgl } from "./no-webgl";
 import { installFakeMidi, replay } from "./replay";
 
@@ -9,11 +10,11 @@ async function openCichaNoc(page: Page, handView: boolean): Promise<void> {
   await installFakeMidi(page);
   await page.goto("./");
   await expect(page.getByText("Klawiatura podłączona: GO:KEYS")).toBeVisible();
+  await openSettings(page);
   const option = page.getByRole("switch", { name: OPTION });
   if (handView) await option.check();
   else await option.uncheck();
   await page.getByRole("button", { name: "Cicha noc", exact: true }).click();
-  await page.getByRole("button", { name: "Graj" }).click();
   await expect(page.getByRole("heading", { name: "Cicha noc" })).toBeVisible();
 }
 
@@ -21,10 +22,12 @@ test("the option is on by default and the off choice survives a reload", async (
   page,
 }) => {
   await page.goto("./");
+  await openSettings(page);
   const option = page.getByRole("switch", { name: OPTION });
   await expect(option).toBeChecked();
   await option.uncheck();
   await page.reload();
+  await openSettings(page);
   await expect(page.getByRole("switch", { name: OPTION })).not.toBeChecked();
 });
 
@@ -90,6 +93,7 @@ test("no WebGL: the hand view stays hidden and the app works", async ({
 });
 
 async function showKeyboardOption(page: Page, on: boolean): Promise<void> {
+  await openSettings(page);
   const option = page.getByRole("switch", {
     name: "Pokaż klawiaturę na ekranie",
   });
@@ -106,9 +110,9 @@ for (const saved of [true, false]) {
       page.getByText("Klawiatura podłączona: GO:KEYS"),
     ).toBeVisible();
     await showKeyboardOption(page, saved);
+    await openSettings(page);
     await page.getByRole("switch", { name: OPTION }).check();
     await page.getByRole("button", { name: "Cicha noc", exact: true }).click();
-    await page.getByRole("button", { name: "Graj" }).click();
     await expect(page.locator(HAND)).toHaveAttribute("data-state", "ready");
     await expect(page.locator("#keyboard")).toBeHidden();
     await expect(page.locator("#stage")).toBeHidden();
@@ -127,7 +131,6 @@ test("3D view off: the bottom keyboard stays on the play screen", async ({
   await expect(page.getByText("Klawiatura podłączona: GO:KEYS")).toBeVisible();
   await showKeyboardOption(page, true);
   await page.getByRole("button", { name: "Cicha noc", exact: true }).click();
-  await page.getByRole("button", { name: "Graj" }).click();
   await expect(page.locator("#keyboard")).toBeVisible();
 });
 
@@ -137,9 +140,9 @@ test("no WebGL: the bottom keyboard stays as chosen", async ({ page }) => {
   await page.goto("./");
   await expect(page.getByText("Klawiatura podłączona: GO:KEYS")).toBeVisible();
   await showKeyboardOption(page, true);
+  await openSettings(page);
   await page.getByRole("switch", { name: OPTION }).check();
   await page.getByRole("button", { name: "Cicha noc", exact: true }).click();
-  await page.getByRole("button", { name: "Graj" }).click();
   await expect(page.locator(HAND)).toHaveAttribute("data-state", "unavailable");
   await expect(page.locator("#keyboard")).toBeVisible();
 });

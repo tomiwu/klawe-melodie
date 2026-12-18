@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { openSettings } from "./settings";
 import { songById } from "../test/support/songs";
 import { installFakeMidi, replay } from "./replay";
 
@@ -38,18 +39,23 @@ async function mockTree(
   };
 }
 
-async function openCichaNoc(page: Page): Promise<void> {
+async function openHome(page: Page): Promise<void> {
   await installFakeMidi(page);
   await page.goto("./");
   await expect(page.getByText("Klawiatura podłączona: GO:KEYS")).toBeVisible();
-  await page.getByRole("button", { name: "Cicha noc", exact: true }).click();
+  await openSettings(page);
 }
 
 const SWITCH = { name: "Świeć choinką" };
 const CHECK = { name: "Sprawdź połączenie" };
 
+async function startCichaNoc(page: Page): Promise<void> {
+  await page.getByRole("button", { name: "Cicha noc", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Cicha noc" })).toBeVisible();
+}
+
 async function play(page: Page): Promise<void> {
-  await page.getByRole("button", { name: "Graj" }).click();
+  await startCichaNoc(page);
   await expect(page.getByRole("heading", { name: "Cicha noc" })).toBeVisible();
   await replay(page, "cicha-noc-correct", SPEED);
   await expect(page.getByText("Brawo!")).toBeVisible();
@@ -81,6 +87,7 @@ test("the settings have the section Choinka, off by default", async ({
 }) => {
   await mockTree(page);
   await page.goto("./");
+  await openSettings(page);
   await expect(page.getByRole("heading", { name: "Choinka" })).toBeVisible();
   await expect(page.getByRole("switch", SWITCH)).not.toBeChecked();
   await expect(
@@ -93,6 +100,7 @@ test("the check shows Połączono z choinką, the saved choices stay after a rel
 }) => {
   const tree = await mockTree(page);
   await page.goto("./");
+  await openSettings(page);
   await page.getByRole("switch", SWITCH).check();
   await page.getByRole("button", CHECK).click();
   await expect(page.getByText("Połączono z choinką")).toBeVisible();
@@ -100,6 +108,7 @@ test("the check shows Połączono z choinką, the saved choices stay after a rel
     { method: "GET", path: "/api/state", type: "", body: "" },
   ]);
   await page.reload();
+  await openSettings(page);
   await expect(page.getByRole("switch", SWITCH)).toBeChecked();
 });
 
@@ -108,6 +117,7 @@ test("the check shows how to allow the local network when the browser blocks it"
 }) => {
   await page.route(`${TREE}/**`, (route) => route.abort("blockedbyclient"));
   await page.goto("./");
+  await openSettings(page);
   await page.getByRole("button", CHECK).click();
   await expect(
     page.getByText("Zezwól na dostęp do sieci lokalnej w Chrome"),
@@ -119,6 +129,7 @@ test("an address with another scheme is rejected without a request", async ({
 }) => {
   const tree = await mockTree(page);
   await page.goto("./");
+  await openSettings(page);
   await page.getByRole("textbox", { name: "Adres choinki" }).fill("https://x");
   await page.getByRole("button", CHECK).click();
   await expect(page.getByText("Nieprawidłowy adres choinki")).toBeVisible();
@@ -134,6 +145,7 @@ test("a typed address is used for the check, and the click is not lost", async (
     await route.fulfill({ status: 200, headers: CORS, body: "{}" });
   });
   await page.goto("./");
+  await openSettings(page);
   await page
     .getByRole("textbox", { name: "Adres choinki" })
     .fill("tree.lan:8080");
@@ -146,7 +158,7 @@ test("a good play sends the notes, then fireworks, then restores the effect", as
   page,
 }) => {
   const tree = await mockTree(page);
-  await openCichaNoc(page);
+  await openHome(page);
   await page.getByRole("switch", SWITCH).check();
   await play(page);
   await expect
@@ -169,7 +181,7 @@ test("leaving the done screen early restores the effect at once", async ({
   page,
 }) => {
   const tree = await mockTree(page);
-  await openCichaNoc(page);
+  await openHome(page);
   await page.getByRole("switch", SWITCH).check();
   await play(page);
   await expect
@@ -185,10 +197,9 @@ test("a play with many wrong presses sends the notes and no fireworks", async ({
   page,
 }) => {
   const tree = await mockTree(page);
-  await openCichaNoc(page);
+  await openHome(page);
   await page.getByRole("switch", SWITCH).check();
-  await page.getByRole("button", { name: "Graj" }).click();
-  await expect(page.getByRole("heading", { name: "Cicha noc" })).toBeVisible();
+  await startCichaNoc(page);
   await page.evaluate(() =>
     window.__midiReplay(
       {
@@ -212,7 +223,7 @@ test("with the switch off the game sends no request to the tree", async ({
   page,
 }) => {
   const tree = await mockTree(page);
-  await openCichaNoc(page);
+  await openHome(page);
   await play(page);
   await page.waitForTimeout(1500);
   expect(tree.requests).toEqual([]);
@@ -223,6 +234,7 @@ test("notes from the computer keyboard and the on-screen keyboard are sent", asy
 }) => {
   const tree = await mockTree(page);
   await page.goto("./");
+  await openSettings(page);
   await page.getByRole("switch", SWITCH).check();
   await page.keyboard.press("Z");
   await expect.poll(() => tree.commands().length).toBe(1);
@@ -238,7 +250,7 @@ test("a tree that does not answer shows one warning and the game goes on", async
   page,
 }) => {
   await page.route(`${TREE}/**`, (route) => route.abort("connectionrefused"));
-  await openCichaNoc(page);
+  await openHome(page);
   await page.getByRole("switch", SWITCH).check();
   await play(page);
   await expect(page.getByText("Choinka nie odpowiada")).toHaveCount(1);

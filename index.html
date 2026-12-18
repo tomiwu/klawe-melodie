@@ -39,7 +39,6 @@
       body.hand-on #app button {
         pointer-events: auto;
       }
-      /* Child-friendly home screen: touch targets of at least 64 px. */
       #app {
         position: relative;
         z-index: 1;
@@ -47,7 +46,6 @@
         padding: 16px;
         box-sizing: border-box;
       }
-      /* The fixed on-screen keyboard must not hide the end of the page. */
       body:has(#keyboard:not([hidden])) #app {
         padding-bottom: 136px;
       }
@@ -58,7 +56,7 @@
         margin: 4px;
         font-size: 22px;
         border: 3px solid #37474f;
-        border-radius: 12px;
+        border-radius: 16px;
         background: #fff;
         cursor: pointer;
       }
@@ -66,12 +64,6 @@
         background: #fdd835;
         border-color: #212121;
         font-weight: 700;
-      }
-      #app button[data-id="play"] {
-        background: #43a047;
-        color: #fff;
-        font-weight: 700;
-        min-width: 160px;
       }
       #app .choices {
         display: flex;
@@ -112,6 +104,218 @@
       #app .switch input {
         width: 40px;
         height: 40px;
+      }
+      #app.home {
+        min-height: 100vh;
+        color: #3b2a20;
+        background:
+          radial-gradient(circle at 12% 8%, #fff3d6 0, transparent 38%),
+          radial-gradient(circle at 90% 0, #ffe3d6 0, transparent 34%), #fbf4e4;
+      }
+      #app.home header {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 6px;
+      }
+      #app.home h1 {
+        margin: 0;
+        font-size: 44px;
+        line-height: 1.1;
+        color: #1b5e3b;
+        letter-spacing: 0.5px;
+      }
+      #app.home .squares {
+        display: flex;
+        gap: 6px;
+        opacity: 0.85;
+      }
+      #app.home .square {
+        width: 30px;
+        height: 30px;
+        border-radius: 50%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 12px;
+        box-shadow: 0 1px 3px rgba(60, 40, 20, 0.3);
+      }
+      #app.home main {
+        max-width: 960px;
+        margin: 0 auto;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 10px;
+      }
+      #app.home main > p {
+        margin: 0;
+      }
+      #app.home [data-id="chip"] {
+        display: inline-block;
+        padding: 6px 16px;
+        border-radius: 999px;
+        background: #fff;
+        border: 2px solid #e6d6b4;
+        color: #5d4a3a;
+        font-size: 16px;
+      }
+      #app.home [data-id="message"] {
+        max-width: 640px;
+        padding: 12px 20px;
+        border-radius: 16px;
+        background: #fff;
+        border: 2px solid #e6d6b4;
+        font-size: 20px;
+        text-align: center;
+      }
+      #app.home [data-id="tree-warning"] {
+        padding: 8px 16px;
+        border-radius: 12px;
+        background: #fdecea;
+        font-size: 18px;
+      }
+      #app .carols {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 14px;
+        width: 100%;
+        margin: 4px 0;
+      }
+      #app .carol {
+        position: relative;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        margin: 0;
+        min-height: 96px;
+        padding: 12px 18px 12px 22px;
+        text-align: left;
+        font-size: 24px;
+        font-weight: 700;
+        line-height: 1.2;
+        color: #fff;
+        border: 0;
+        border-radius: 22px;
+        box-shadow:
+          0 5px 0 rgba(0, 0, 0, 0.18),
+          0 8px 16px rgba(60, 40, 20, 0.18);
+        transition:
+          transform 0.12s,
+          box-shadow 0.12s;
+      }
+      #app .carol.tone-0 {
+        background: #2e7d4f;
+      }
+      #app .carol.tone-1 {
+        background: #c0392b;
+      }
+      #app .carol.tone-2 {
+        background: #a86f00;
+      }
+      #app .carol.tone-3 {
+        background: #1f6f78;
+      }
+      #app .carol[aria-pressed="true"],
+      #app .carol[aria-pressed="true"]:hover {
+        color: #fff;
+        font-weight: 700;
+        outline: 4px solid #ffd54a;
+        outline-offset: 2px;
+      }
+      #app .carol:hover {
+        transform: translateY(-2px);
+        filter: brightness(1.08);
+      }
+      #app .carol:active {
+        transform: translateY(3px);
+        box-shadow: 0 2px 0 rgba(0, 0, 0, 0.18);
+      }
+      #app .carol::after {
+        content: "▶" / "";
+        flex: none;
+        width: 44px;
+        height: 44px;
+        border-radius: 50%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 18px;
+        padding-left: 3px;
+        box-sizing: border-box;
+        background: rgba(255, 255, 255, 0.92);
+        color: #3b2a20;
+      }
+      #app button[data-id="play"] {
+        min-width: 260px;
+        min-height: 72px;
+        margin: 4px 0 0;
+        font-size: 30px;
+        font-weight: 800;
+        color: #fff;
+        background: #c0392b;
+        border: 0;
+        border-radius: 999px;
+        box-shadow:
+          0 5px 0 #8e2a20,
+          0 8px 16px rgba(60, 40, 20, 0.2);
+      }
+      #app button[data-id="play"]:hover {
+        filter: brightness(1.08);
+      }
+      #app button[data-id="play"]:active {
+        transform: translateY(3px);
+        box-shadow: 0 2px 0 #8e2a20;
+      }
+      #app .settings {
+        width: 100%;
+        max-width: 720px;
+        margin-top: 4px;
+        border-radius: 18px;
+        background: #fff;
+        border: 2px solid #e6d6b4;
+      }
+      #app .settings summary {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 64px;
+        font-size: 22px;
+        font-weight: 700;
+        color: #5d4a3a;
+        cursor: pointer;
+        border-radius: 16px;
+      }
+      #app .settings summary:hover {
+        background: #fbf4e4;
+      }
+      #app .settings[open] summary {
+        border-bottom: 2px solid #e6d6b4;
+        border-radius: 16px 16px 0 0;
+      }
+      #app .settings-body {
+        padding: 12px 20px 20px;
+      }
+      #app .settings-body > span {
+        display: block;
+        margin-top: 8px;
+        font-size: 22px;
+        font-weight: 700;
+      }
+      #app .settings-body section {
+        margin-top: 8px;
+        padding-top: 4px;
+        border-top: 2px dashed #e6d6b4;
+      }
+      #app .settings-body h3 {
+        margin: 8px 0 0;
+        color: #1b5e3b;
+      }
+      @media (max-width: 760px) {
+        #app .carols {
+          grid-template-columns: repeat(2, 1fr);
+        }
       }
       /* The on-screen keyboard (PRD D22). Hidden: display none, no space. */
       #keyboard {

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { openSettings } from "./settings";
 import { Vector3 } from "three";
 import { createPlayScene } from "../src/play3d/scene";
 import { stageX, blackRise } from "../src/play3d/keyboard";
@@ -16,9 +17,9 @@ async function openPlay3d(page: Page): Promise<void> {
   await installFakeMidi(page);
   await page.goto("./");
   await expect(page.getByText("Klawiatura podłączona: GO:KEYS")).toBeVisible();
+  await openSettings(page);
   await page.getByRole("switch", { name: OPTION }).check();
   await page.getByRole("button", { name: "Cicha noc", exact: true }).click();
-  await page.getByRole("button", { name: "Graj" }).click();
   await expect(page.locator(HAND)).toHaveAttribute("data-state", "ready");
 }
 
@@ -111,7 +112,6 @@ test("option off: the 2D play view is unchanged", async ({ page }) => {
   await page.goto("./");
   await expect(page.getByText("Klawiatura podłączona: GO:KEYS")).toBeVisible();
   await page.getByRole("button", { name: "Cicha noc", exact: true }).click();
-  await page.getByRole("button", { name: "Graj" }).click();
   await expect(page.locator("#stage")).toBeVisible();
   await expect(page.locator(HAND)).toBeHidden();
 });

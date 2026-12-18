@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openSettings } from "./settings";
 
 const OPTIONS_KEY = "klawe-melodie.options";
 
@@ -9,6 +10,7 @@ test("shows the songs, the three modes, the tempo and the hints", async ({
   for (const name of ["Wśród nocnej ciszy", "Cicha noc", "Lulajże Jezuniu"]) {
     await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
   }
+  await openSettings(page);
   await expect(
     page.getByRole("button", { name: "Poczekaj na mnie" }),
   ).toHaveAttribute("aria-pressed", "true");
@@ -19,6 +21,7 @@ test("shows the songs, the three modes, the tempo and the hints", async ({
 test("the buttons are at least 64 px high", async ({ page }) => {
   await page.goto("./");
   await expect(page.locator("#camera")).toBeHidden();
+  await openSettings(page);
   for (const name of ["Graj", "Posłuchaj", "Cicha noc"]) {
     const button = page.getByRole("button", { name, exact: true });
     await button.click({ trial: true });
@@ -35,10 +38,10 @@ test("Cicha noc, Znajdź kolor, tempo 50 % -> the play screen shows the title", 
   page,
 }) => {
   await page.goto("./");
-  await page.getByRole("button", { name: "Cicha noc", exact: true }).click();
+  await openSettings(page);
   await page.getByRole("button", { name: "Znajdź kolor" }).click();
   await page.getByRole("slider", { name: "Tempo" }).fill("50");
-  await page.getByRole("button", { name: "Graj" }).click();
+  await page.getByRole("button", { name: "Cicha noc", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Cicha noc" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Graj" })).toHaveCount(0);
   await page.getByRole("button", { name: "Wróć" }).click();
@@ -47,6 +50,7 @@ test("Cicha noc, Znajdź kolor, tempo 50 % -> the play screen shows the title", 
 
 test("the options survive a reload", async ({ page }) => {
   await page.goto("./");
+  await openSettings(page);
   await page.getByRole("button", { name: "Posłuchaj" }).click();
   await page.getByRole("slider", { name: "Tempo" }).fill("35");
   await page.getByRole("switch", { name: "Podpowiedzi" }).uncheck();
@@ -56,6 +60,7 @@ test("the options survive a reload", async ({ page }) => {
     '{"mode":"listen","speed":35,"hints":false,"program":0,"handView":true,"fingering":"oneHand","cameraCheck":false,"tree":false,"treeAddress":"192.168.20.12"}',
   );
   await page.reload();
+  await openSettings(page);
   await expect(page.getByRole("button", { name: "Posłuchaj" })).toHaveAttribute(
     "aria-pressed",
     "true",
@@ -64,6 +69,40 @@ test("the options survive a reload", async ({ page }) => {
   await expect(
     page.getByRole("switch", { name: "Podpowiedzi" }),
   ).not.toBeChecked();
+});
+
+test("Ustawienia is collapsed by default and shows its controls when opened", async ({
+  page,
+}) => {
+  await page.goto("./");
+  const panel = page.locator('details[data-id="settings"]');
+  await expect(panel).toBeVisible();
+  await expect(panel).not.toHaveAttribute("open", "");
+  await expect(page.getByRole("slider", { name: "Tempo" })).toBeHidden();
+  await expect(page.getByRole("button", { name: "Demo" })).toBeHidden();
+  await expect(page.getByRole("button", { name: "Graj" })).toBeVisible();
+  await page.getByText("Ustawienia", { exact: true }).click();
+  await expect(page.getByRole("slider", { name: "Tempo" })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Poczekaj na mnie" }),
+  ).toBeVisible();
+  await expect(page.getByRole("switch", { name: "Podpowiedzi" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Demo" })).toBeVisible();
+  await page.getByRole("switch", { name: "Podpowiedzi" }).uncheck();
+  await expect(panel).toHaveAttribute("open", "");
+});
+
+test("one tap on a carol card opens the play screen with that carol", async ({
+  page,
+}) => {
+  await page.goto("./");
+  await page
+    .getByRole("button", { name: "Lulajże Jezuniu", exact: true })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Lulajże Jezuniu" }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Graj" })).toHaveCount(0);
 });
 
 const SIX = [

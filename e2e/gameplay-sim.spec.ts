@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { openSettings } from "./settings";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { pl } from "../src/i18n/pl";
@@ -120,12 +121,12 @@ test("plays the first notes of Wśród nocnej ciszy with simulated MIDI", async 
   await installFakeMidi(page);
   await page.goto("./?hands=fixture");
   await expect(page.getByText("Klawiatura podłączona: GO:KEYS")).toBeVisible();
+  await openSettings(page);
   await page.getByRole("switch", { name: "Pokaż ułożenie rąk" }).check();
-  await page.getByRole("button", { name: SONG, exact: true }).click();
   await page
     .getByRole("button", { name: "Poczekaj na mnie", exact: true })
     .click();
-  await page.getByRole("button", { name: "Graj" }).click();
+  await page.getByRole("button", { name: SONG, exact: true }).click();
   await page.getByRole("button", { name: "Pomiń", exact: true }).click();
   await expect(page.locator("#hand")).toHaveAttribute("data-state", "ready");
   await expect

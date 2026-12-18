@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, test } from "@playwright/test";
+import { openSettings } from "./settings";
 import { installFakeMidi } from "./fake-midi";
 
 const file = resolve("fixtures/camera/session-1.y4m");
@@ -26,6 +27,7 @@ test("recorded session drives the two local skins with one real model", async ({
   const urls: string[] = [];
   page.on("request", (r) => urls.push(r.url()));
   await page.goto("./");
+  await openSettings(page);
   await page.getByRole("switch", { name: "Pokaż ułożenie rąk" }).check();
   await page.getByRole("switch", { name: "Śledź dłonie w 3D" }).check();
   await page.getByRole("button", { name: "Graj" }).click();

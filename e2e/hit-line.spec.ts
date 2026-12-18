@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { openSettings } from "./settings";
 import { installFakeMidi, loadFixture } from "./replay";
 
 const FRAME_TOLERANCE_PX = 4;
@@ -48,6 +49,7 @@ async function openHome(page: Page, keyboard: boolean): Promise<void> {
   await page.clock.install();
   await page.goto("./");
   await expect(page.getByText("Klawiatura podłączona: GO:KEYS")).toBeVisible();
+  await openSettings(page);
   await page.getByRole("switch", { name: "Pokaż ułożenie rąk" }).uncheck();
   const toggle = page.getByRole("switch", SWITCH);
   if (keyboard) await toggle.check();
@@ -55,10 +57,9 @@ async function openHome(page: Page, keyboard: boolean): Promise<void> {
 }
 
 async function play(page: Page, song: string, mode: string): Promise<void> {
-  await page.getByRole("button", { name: song, exact: true }).click();
   await page.getByRole("button", { name: mode, exact: true }).click();
   await page.locator('input[data-id="speed"]').fill("100");
-  await page.getByRole("button", { name: "Graj" }).click();
+  await page.getByRole("button", { name: song, exact: true }).click();
   await expect(page.getByRole("heading", { name: song })).toBeVisible();
 }
 

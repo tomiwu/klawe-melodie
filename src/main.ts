@@ -107,7 +107,9 @@ const trackHands = () =>
   lab !== null ||
   synthetic ||
   (cameraFound && localStorage.getItem(trackKey) !== "false");
+const CAROL_TONES = 4;
 const teacherKey = "klawe-melodie.teacher";
+let settingsOpen = false;
 let teacher = localStorage.getItem(teacherKey) !== "false";
 const opacityKey = "klawe-melodie.handOpacity";
 const savedOpacity = Number(localStorage.getItem(opacityKey));
@@ -119,7 +121,7 @@ function makeSquare(midi: number): HTMLElement {
   const square = document.createElement("div");
   square.className = "square";
   square.dataset["midi"] = String(midi);
-  square.style.cssText = `width:64px;height:64px;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:20px;background:${colourOf(midi)};color:${textColourOf(midi)}`;
+  square.style.cssText = `background:${colourOf(midi)};color:${textColourOf(midi)}`;
   square.setAttribute("aria-label", pl.colourSquareLabel);
   square.textContent = solfegeOf(midi);
   return square;
@@ -134,7 +136,7 @@ function makeText(tag: string, id: string, text: string): HTMLElement {
 
 function makeSquares(): HTMLElement {
   const row = document.createElement("div");
-  row.style.cssText = "display:flex;gap:12px";
+  row.className = "squares";
   row.replaceChildren(...WHITE_KEYS_FROM_MIDDLE_C.map(makeSquare));
   return row;
 }
@@ -508,6 +510,25 @@ function makeChoices(
   return box;
 }
 
+function makeCarols(
+  items: Choice[],
+  onPick: (id: string) => void,
+): HTMLElement {
+  const box = document.createElement("div");
+  box.className = "choices carols";
+  box.dataset["id"] = "song";
+  items.forEach((item, index) => {
+    const card = makeText("button", `song-${item.id}`, item.label);
+    card.className = `carol tone-${String(index % CAROL_TONES)}`;
+    card.setAttribute("aria-pressed", String(item.selected));
+    card.addEventListener("click", () => {
+      onPick(item.id);
+    });
+    box.append(card);
+  });
+  return box;
+}
+
 function makeSlider(
   item: SpeedSlider,
   onChange: (percent: number) => void,
@@ -567,13 +588,8 @@ function makeTreeSection(form: TreeForm, on: HomeHandlers): HTMLElement {
   return section;
 }
 
-function makeHomeForm(form: HomeForm, on: HomeHandlers): HTMLElement[] {
-  const play = makeText("button", "play", form.play.label);
-  play.addEventListener("click", () => {
-    on.onAction(form.play.action);
-  });
+function makeSettingsFields(form: HomeForm, on: HomeHandlers): HTMLElement[] {
   return [
-    makeChoices("song", form.songs, on.onSong),
     makeChoices("mode", form.modes, (id) => {
       on.onMode(id as Mode);
     }),
@@ -615,8 +631,94 @@ function makeHomeForm(form: HomeForm, on: HomeHandlers): HTMLElement[] {
       on.onSound(Number(id));
     }),
     makeTreeSection(form.tree, on),
-    play,
   ];
+}
+
+function makeSettings(parts: HTMLElement[]): HTMLElement {
+  const details = document.createElement("details");
+  details.className = "settings";
+  details.dataset["id"] = "settings";
+  details.open = settingsOpen;
+  details.addEventListener("toggle", () => {
+    settingsOpen = details.open;
+  });
+  const summary = document.createElement("summary");
+  summary.textContent = pl.home.settings;
+  const body = document.createElement("div");
+  body.className = "settings-body";
+  body.replaceChildren(...parts);
+  details.replaceChildren(summary, body);
+  return details;
+}
+
+function makeActionButton(
+  item: { action: AppAction; label: string },
+  onAction: (action: AppAction) => void,
+): HTMLElement {
+  const button = makeText("button", item.action, item.label);
+  button.addEventListener("click", () => {
+    onAction(item.action);
+  });
+  return button;
+}
+
+function makeHomeScreen(
+  view: View,
+  form: HomeForm,
+  onAction: (action: AppAction) => void,
+  onDemo: () => void,
+  on: HomeHandlers,
+): HTMLElement[] {
+  const pick = (id: string) => {
+    on.onSong(id);
+    on.onAction("play");
+  };
+  const settings = [
+    ...makeSettingsFields(form, on),
+    ...view.buttons.map((item) => makeActionButton(item, onAction)),
+    makeDemoButton(onDemo),
+    ...(view.keyboardSwitch
+      ? [
+          makeSwitch("keyboard-switch", view.keyboardSwitch, () => {
+            onAction("toggleKeyboard");
+          }),
+        ]
+      : []),
+  ];
+  const texts: [string, string, string | null][] = [
+    ["p", "chip", view.chip],
+    ["p", "message", view.message],
+    ["p", "tree-warning", view.warning],
+  ];
+  return [
+    ...texts.flatMap(([tag, id, text]) =>
+      text === null ? [] : [makeText(tag, id, text)],
+    ),
+    makeCarols(form.songs, pick),
+    makeActionButton(form.play, onAction),
+    makeSettings(settings),
+  ];
+}
+
+function drawHome(
+  root: HTMLElement,
+  view: View,
+  form: HomeForm,
+  onAction: (action: AppAction) => void,
+  onDemo: () => void,
+  home: HomeHandlers,
+): void {
+  const previous = root.querySelector<HTMLDetailsElement>(
+    'details[data-id="settings"]',
+  );
+  if (previous) settingsOpen = previous.open;
+  const heading = document.createElement("h1");
+  heading.textContent = pl.appTitle;
+  const header = document.createElement("header");
+  header.append(heading, makeSquares());
+  const body = document.createElement("main");
+  body.replaceChildren(...makeHomeScreen(view, form, onAction, onDemo, home));
+  root.replaceChildren(header, body);
 }
 
 function drawView(
@@ -626,32 +728,21 @@ function drawView(
   onDemo: () => void,
   home: HomeHandlers,
 ): void {
+  root.classList.toggle("home", view.screen === "home");
+  if (view.home) {
+    drawHome(root, view, view.home, onAction, onDemo, home);
+    return;
+  }
   const heading = document.createElement("h1");
   heading.textContent = pl.appTitle;
   const parts: HTMLElement[] = [heading];
-  if (view.screen === "home") parts.push(makeSquares());
   if (view.title) parts.push(makeText("h2", "title", view.title));
-  if (view.home) parts.push(...makeHomeForm(view.home, home));
   if (view.chip) parts.push(makeText("p", "chip", view.chip));
   if (view.big) parts.push(makeText("div", "channel", view.big));
   if (view.message) parts.push(makeText("p", "message", view.message));
   if (view.warning) parts.push(makeText("p", "tree-warning", view.warning));
   if (view.question) parts.push(makeText("p", "question", view.question));
-  for (const item of view.buttons) {
-    const button = makeText("button", item.action, item.label);
-    button.addEventListener("click", () => {
-      onAction(item.action);
-    });
-    parts.push(button);
-  }
-  if (view.screen === "home") parts.push(makeDemoButton(onDemo));
-  if (view.keyboardSwitch) {
-    parts.push(
-      makeSwitch("keyboard-switch", view.keyboardSwitch, () => {
-        onAction("toggleKeyboard");
-      }),
-    );
-  }
+  for (const item of view.buttons) parts.push(makeActionButton(item, onAction));
   root.replaceChildren(...parts);
 }
 

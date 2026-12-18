@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
+import { openSettings } from "./settings";
 import { readSession } from "../src/tracking/session";
 import { installFakeMidi } from "./fake-midi";
 
@@ -64,6 +65,7 @@ for (const mode of ["Nagraj sesję", "Test na żywo"]) {
     await page.goto("./?debug=1");
     const click = (name: string) =>
       page.getByRole("button", { name, exact: true }).click();
+    await openSettings(page);
     await expect(
       page.getByRole("switch", { name: "Sprawdzaj palce kamerą" }),
     ).toBeVisible();
