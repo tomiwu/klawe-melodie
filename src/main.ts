@@ -5,7 +5,6 @@ import { pl } from "./i18n/pl";
 import {
   createLazySynth,
   createWebAudioSynth,
-  type AudioContextLike,
   type Synth,
 } from "./audio/synth";
 import type { HandCue } from "./hand/guide";
@@ -17,13 +16,43 @@ import {
   solfegeOf,
   textColourOf,
 } from "./notes/colours";
+import { drawFrame, drawGame, type GameScene } from "./render/blocks";
+import { toHandFrame, type RawResult } from "./camera/landmarks";
+import { parseMessage } from "./midi/parse";
+import type { HandFrame } from "./camera/types";
+import { fixtureFrame } from "./camera/fixture";
 import {
-  drawFrame,
-  drawGame,
-  type CanvasLike,
-  type GameScene,
-} from "./render/blocks";
-import { toHandFrame } from "./camera/landmarks";
+  alignment,
+  recorder,
+  readSession,
+  type Session,
+  type Sample,
+  type Entry,
+  type Output,
+  type Id,
+  type Decision,
+} from "./tracking/session";
+import { isInput, noteRow, replay } from "./tracking/replay";
+import {
+  sessionName,
+  videoName,
+  videoSeconds,
+  videoType,
+} from "./tracking/video";
+import { atRender, detector, proposed } from "./tracking/detection";
+import { snapshot } from "./world/snapshot";
+import {
+  confident,
+  defaults,
+  presentation,
+  type Controls,
+} from "./tracking/display";
+import type { createWorldView } from "./world/view";
+import type { Offset } from "./world/tags";
+import { guide, protocols, targetKeys, type Task } from "./tracking/protocol";
+import { keyboardMap, type Pose } from "./hands3d/retarget";
+import type { Detection } from "./camera/detect";
+import { driftMonitor, moved } from "./camera/drift";
 import {
   createFingerCheck,
   CameraFailure,
@@ -31,6 +60,7 @@ import {
   type FingerCheck,
   type Source,
 } from "./camera/finger-check";
+import { sourceOf } from "./play3d/canvas-source";
 import { createPointerKeys, toNdc } from "./play3d/pointer";
 import type { PlayScene } from "./play3d/scene";
 import { createStage, type StageView } from "./play3d/stage";
@@ -49,10 +79,11 @@ import {
 import { isMonitorShortcut, type MonitorView } from "./ui/monitor-panel";
 import { loadSongs } from "./songs/load";
 import type { Song } from "./songs/types";
-import type { FingeringMethod, Mode } from "./settings";
+import { loadOptions, type FingeringMethod, type Mode } from "./settings";
 import type {
   Choice,
   HomeForm,
+  MidiForm,
   KeyboardSwitch,
   SpeedSlider,
   TreeForm,
@@ -60,12 +91,38 @@ import type {
 } from "./ui/views";
 
 const TICK_MS = 50;
+let mapping = keyboardMap(null, null);
+const synthetic =
+  new URLSearchParams(location.search).get("hands") === "fixture";
+const offline = new URLSearchParams(location.search).get("offline") === "1";
+const trackKey = "klawe-melodie.track";
+let cameraFound = false;
+type Lab = "live" | "free" | "review" | null;
+let lab: Lab = null;
+let liveTargets: number[] = [];
+let highlight: (pitches: number[]) => void;
+let cameraStream: MediaStream | undefined;
+let attachVideo: ((stream: MediaStream) => void) | undefined;
+let cameraReady: ((available: boolean) => void) | undefined;
+const trackHands = () =>
+  lab !== null ||
+  synthetic ||
+  (cameraFound && localStorage.getItem(trackKey) !== "false");
+const CAROL_TONES = 4;
+const teacherKey = "klawe-melodie.teacher";
+let settingsOpen = false;
+let teacher = localStorage.getItem(teacherKey) !== "false";
+const opacityKey = "klawe-melodie.handOpacity";
+const savedOpacity = Number(localStorage.getItem(opacityKey));
+let opacity = savedOpacity >= 25 && savedOpacity <= 100 ? savedOpacity : 75;
+let latest: HandFrame | null = null;
+Object.assign(window, { __handFrame: () => latest });
 
 function makeSquare(midi: number): HTMLElement {
   const square = document.createElement("div");
   square.className = "square";
   square.dataset["midi"] = String(midi);
-  square.style.cssText = `width:64px;height:64px;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:20px;background:${colourOf(midi)};color:${textColourOf(midi)}`;
+  square.style.cssText = `background:${colourOf(midi)};color:${textColourOf(midi)}`;
   square.setAttribute("aria-label", pl.colourSquareLabel);
   square.textContent = solfegeOf(midi);
   return square;
@@ -80,7 +137,7 @@ function makeText(tag: string, id: string, text: string): HTMLElement {
 
 function makeSquares(): HTMLElement {
   const row = document.createElement("div");
-  row.style.cssText = "display:flex;gap:12px";
+  row.className = "squares";
   row.replaceChildren(...WHITE_KEYS_FROM_MIDDLE_C.map(makeSquare));
   return row;
 }
@@ -100,9 +157,8 @@ function canvasSurface(canvas: HTMLCanvasElement): Surface {
 }
 
 function startDemo(canvas: HTMLCanvasElement, root: HTMLElement): void {
-  const real = canvas.getContext("2d");
-  if (real === null) return;
-  const context = real as unknown as CanvasLike;
+  const context = canvas.getContext("2d");
+  if (context === null) return;
   const startMs = performance.now();
   const scene = { notes: DEMO_NOTES, startMs, speed: DEMO_SPEED, hints: true };
   const loop: Loop = createLoop({
@@ -138,9 +194,8 @@ function buildGameStage(
   canvas: HTMLCanvasElement,
   sceneAt: (nowMs: number) => GameScene | null,
 ): GameStage {
-  const real = canvas.getContext("2d");
-  if (real === null) return { show: () => undefined };
-  const context = real as unknown as CanvasLike;
+  const context = canvas.getContext("2d");
+  if (context === null) return { show: () => undefined };
   const loop: Loop = createLoop({
     surface: canvasSurface(canvas),
     clock: { now: () => performance.now() },
@@ -202,9 +257,92 @@ async function loadPlayView(
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = three.PCFShadowMap;
     const scene = createPlayScene({
-      makeCanvas: () => document.createElement("canvas"),
+      makeCanvas: () => sourceOf(document.createElement("canvas")),
     });
     exposeForTests(scene);
+    let rigs: Awaited<ReturnType<typeof import("./hands3d/rig").loadPair>> = [];
+    let requested = false;
+    let poses: Pose[] = [];
+    const { GHOST_Z } = await import("./play3d/hand");
+    Object.assign(window, {
+      __skinOpacity: () =>
+        rigs.map(({ root }) => {
+          const skin = root.getObjectByProperty("isSkinnedMesh", true);
+          return skin instanceof three.Mesh &&
+            skin.material instanceof three.Material
+            ? skin.material.opacity
+            : null;
+        }),
+      __trackedHands: () => {
+        const guide = scene.hand();
+        const ghost = {
+          visible: true,
+          side: guide.hand ?? "R",
+          state: "ghost",
+          finger: guide.finger,
+          position: { x: guide.x, y: 0, z: GHOST_Z },
+        };
+        return guide.visible && !container.hidden ? [...poses, ghost] : poses;
+      },
+    });
+    function updateHands(now: number) {
+      scene.opacity.set(opacity);
+      if (!trackHands()) {
+        poses = [];
+        for (const rig of rigs) rig.apply(undefined);
+        return;
+      }
+      scene.scene.environmentIntensity = 0.32;
+      if (!requested) {
+        requested = true;
+        void import("./hands3d/rig")
+          .then((m) => m.loadPair())
+          .then((pair) => {
+            rigs = pair;
+            for (const rig of rigs) {
+              rig.root.visible = false;
+              scene.opacity.add(rig.root);
+              scene.scene.add(rig.root);
+            }
+          })
+          .catch((error: unknown) => {
+            console.error("Hand models unavailable", error);
+          });
+      }
+      const output =
+        lab === "review"
+          ? playbackOutput
+          : (playbackOutput ??
+            atRender(displayed, log.time(now) - displayOffset));
+      const pads = rigs.flatMap((rig) => rig.apply(output));
+      poses = rigs.map(({ side, root, directions }) => {
+        const press = output?.held.findLast((d) => d.chosen?.side === side);
+        const { x, y, z } = root.position;
+        return {
+          side,
+          position: { x, y, z },
+          finger: press?.chosen?.finger ?? null,
+          key: press?.contact?.x ?? null,
+          weight: root.visible ? 1 : 0,
+          yaw: root.rotation.y,
+          roll: root.rotation.z,
+          get bones() {
+            return directions();
+          },
+          visible: root.visible,
+          state: root.visible ? "tracked" : "rest",
+          trackingState:
+            output?.hands.find((h) => h.side === side)?.state ?? "lost",
+        };
+      });
+      if (lab !== "review" && !playbackOutput && (log.active() || observe))
+        publish({
+          kind: "render",
+          t: log.time(now),
+          pads,
+          poses: log.active() ? poses.map((p) => ({ ...p })) : [],
+        });
+    }
     const environment = new three.PMREMGenerator(renderer);
     scene.scene.environment = environment.fromScene(
       new RoomEnvironment(),
@@ -221,8 +359,11 @@ async function loadPlayView(
     container.replaceChildren(canvas);
     const view = createPlayView({
       scene,
-      sceneAt,
-      cue,
+      sceneAt: (now) => {
+        updateHands(now);
+        return sceneAt(now);
+      },
+      cue: () => (teacher && !lab && !(observe && trackHands()) ? cue() : null),
       renderer,
       surface: {
         cssSize: () => ({
@@ -244,6 +385,7 @@ async function loadPlayView(
         cancelAnimationFrame(id);
       },
     });
+    for (const pitch of liveTargets) scene.mark(pitch, "target", true);
     const pointer = createPointerKeys({ pick: view.pick, input });
     const locate = (event: PointerEvent): { x: number; y: number } =>
       toNdc(
@@ -261,10 +403,15 @@ async function loadPlayView(
       });
     }
     return {
-      mark: view.mark,
+      mark: (pitch, mark, on) => {
+        if (mark === "pressed" || lab === "live") view.mark(pitch, mark, on);
+      },
       start: view.start,
       stop: () => {
         view.stop();
+        poses = [];
+        scene.scene.environmentIntensity = 0.5;
+        for (const rig of rigs) rig.root.visible = false;
         pointer.releaseAll();
       },
     };
@@ -342,6 +489,7 @@ interface HomeHandlers {
   onTree: (on: boolean) => void;
   onTreeAddress: (text: string) => void;
   onTreeCheck: (text: string) => void;
+  onMidiControls: (on: boolean) => void;
   onAction: (action: AppAction) => void;
 }
 
@@ -361,6 +509,25 @@ function makeChoices(
     });
     box.append(button);
   }
+  return box;
+}
+
+function makeCarols(
+  items: Choice[],
+  onPick: (id: string) => void,
+): HTMLElement {
+  const box = document.createElement("div");
+  box.className = "choices carols";
+  box.dataset["id"] = "song";
+  items.forEach((item, index) => {
+    const card = makeText("button", `song-${item.id}`, item.label);
+    card.className = `carol tone-${String(index % CAROL_TONES)}`;
+    card.setAttribute("aria-pressed", String(item.selected));
+    card.addEventListener("click", () => {
+      onPick(item.id);
+    });
+    box.append(card);
+  });
   return box;
 }
 
@@ -423,19 +590,54 @@ function makeTreeSection(form: TreeForm, on: HomeHandlers): HTMLElement {
   return section;
 }
 
-function makeHomeForm(form: HomeForm, on: HomeHandlers): HTMLElement[] {
-  const play = makeText("button", "play", form.play.label);
-  play.addEventListener("click", () => {
-    on.onAction(form.play.action);
-  });
+function makeMidiSection(form: MidiForm, on: HomeHandlers): HTMLElement {
+  const section = document.createElement("section");
+  section.dataset["id"] = "midi-controls";
+  const legend = document.createElement("ul");
+  legend.dataset["id"] = "midi-controls-legend";
+  legend.replaceChildren(
+    ...form.legend.map((row) =>
+      makeText("li", `midi-key-${row.key}`, `${row.key} — ${row.label}`),
+    ),
+  );
+  section.replaceChildren(
+    makeSwitch("midi-controls-switch", form.toggle, on.onMidiControls),
+    legend,
+  );
+  return section;
+}
+
+function makeSettingsFields(form: HomeForm, on: HomeHandlers): HTMLElement[] {
   return [
-    makeChoices("song", form.songs, on.onSong),
     makeChoices("mode", form.modes, (id) => {
       on.onMode(id as Mode);
     }),
     makeSlider(form.speed, on.onSpeed),
     makeSwitch("hints", form.hints, on.onHints),
     makeSwitch("hand-view", form.handView, on.onHandView),
+    ...(form.handView.checked && !(observe && trackHands())
+      ? [
+          makeSwitch(
+            "teacher",
+            { label: pl.play3d.teacher, checked: teacher },
+            (on) => {
+              teacher = on;
+              localStorage.setItem(teacherKey, String(on));
+            },
+          ),
+        ]
+      : []),
+    ...(form.cameraCheck && form.handView.checked
+      ? [
+          makeSwitch(
+            "track",
+            { label: pl.camera.track, checked: trackHands() },
+            (on) => {
+              localStorage.setItem(trackKey, String(on));
+            },
+          ),
+        ]
+      : []),
     ...(form.cameraCheck
       ? [makeSwitch("camera-check", form.cameraCheck, on.onCameraCheck)]
       : []),
@@ -447,9 +649,96 @@ function makeHomeForm(form: HomeForm, on: HomeHandlers): HTMLElement[] {
     makeChoices("sound", form.sounds, (id) => {
       on.onSound(Number(id));
     }),
+    makeMidiSection(form.midi, on),
     makeTreeSection(form.tree, on),
-    play,
   ];
+}
+
+function makeSettings(parts: HTMLElement[]): HTMLElement {
+  const details = document.createElement("details");
+  details.className = "settings";
+  details.dataset["id"] = "settings";
+  details.open = settingsOpen;
+  details.addEventListener("toggle", () => {
+    settingsOpen = details.open;
+  });
+  const summary = document.createElement("summary");
+  summary.textContent = pl.home.settings;
+  const body = document.createElement("div");
+  body.className = "settings-body";
+  body.replaceChildren(...parts);
+  details.replaceChildren(summary, body);
+  return details;
+}
+
+function makeActionButton(
+  item: { action: AppAction; label: string },
+  onAction: (action: AppAction) => void,
+): HTMLElement {
+  const button = makeText("button", item.action, item.label);
+  button.addEventListener("click", () => {
+    onAction(item.action);
+  });
+  return button;
+}
+
+function makeHomeScreen(
+  view: View,
+  form: HomeForm,
+  onAction: (action: AppAction) => void,
+  onDemo: () => void,
+  on: HomeHandlers,
+): HTMLElement[] {
+  const pick = (id: string) => {
+    on.onSong(id);
+    on.onAction("play");
+  };
+  const settings = [
+    ...makeSettingsFields(form, on),
+    ...view.buttons.map((item) => makeActionButton(item, onAction)),
+    makeDemoButton(onDemo),
+    ...(view.keyboardSwitch
+      ? [
+          makeSwitch("keyboard-switch", view.keyboardSwitch, () => {
+            onAction("toggleKeyboard");
+          }),
+        ]
+      : []),
+  ];
+  const texts: [string, string, string | null][] = [
+    ["p", "chip", view.chip],
+    ["p", "message", view.message],
+    ["p", "tree-warning", view.warning],
+  ];
+  return [
+    ...texts.flatMap(([tag, id, text]) =>
+      text === null ? [] : [makeText(tag, id, text)],
+    ),
+    makeCarols(form.songs, pick),
+    makeActionButton(form.play, onAction),
+    makeSettings(settings),
+  ];
+}
+
+function drawHome(
+  root: HTMLElement,
+  view: View,
+  form: HomeForm,
+  onAction: (action: AppAction) => void,
+  onDemo: () => void,
+  home: HomeHandlers,
+): void {
+  const previous = root.querySelector<HTMLDetailsElement>(
+    'details[data-id="settings"]',
+  );
+  if (previous) settingsOpen = previous.open;
+  const heading = document.createElement("h1");
+  heading.textContent = pl.appTitle;
+  const header = document.createElement("header");
+  header.append(heading, makeSquares());
+  const body = document.createElement("main");
+  body.replaceChildren(...makeHomeScreen(view, form, onAction, onDemo, home));
+  root.replaceChildren(header, body);
 }
 
 function drawView(
@@ -459,32 +748,21 @@ function drawView(
   onDemo: () => void,
   home: HomeHandlers,
 ): void {
+  root.classList.toggle("home", view.screen === "home");
+  if (view.home) {
+    drawHome(root, view, view.home, onAction, onDemo, home);
+    return;
+  }
   const heading = document.createElement("h1");
   heading.textContent = pl.appTitle;
   const parts: HTMLElement[] = [heading];
-  if (view.screen === "home") parts.push(makeSquares());
   if (view.title) parts.push(makeText("h2", "title", view.title));
-  if (view.home) parts.push(...makeHomeForm(view.home, home));
   if (view.chip) parts.push(makeText("p", "chip", view.chip));
   if (view.big) parts.push(makeText("div", "channel", view.big));
   if (view.message) parts.push(makeText("p", "message", view.message));
   if (view.warning) parts.push(makeText("p", "tree-warning", view.warning));
   if (view.question) parts.push(makeText("p", "question", view.question));
-  for (const item of view.buttons) {
-    const button = makeText("button", item.action, item.label);
-    button.addEventListener("click", () => {
-      onAction(item.action);
-    });
-    parts.push(button);
-  }
-  if (view.screen === "home") parts.push(makeDemoButton(onDemo));
-  if (view.keyboardSwitch) {
-    parts.push(
-      makeSwitch("keyboard-switch", view.keyboardSwitch, () => {
-        onAction("toggleKeyboard");
-      }),
-    );
-  }
+  for (const item of view.buttons) parts.push(makeActionButton(item, onAction));
   root.replaceChildren(...parts);
 }
 
@@ -538,11 +816,13 @@ function buildKeyboard(
 
 const MAX_LOGGED_NOTES = 200;
 function logNotes(bus: NoteBus): void {
-  const log: NoteEvent[] = [];
-  Object.defineProperty(window, "__noteEvents", { value: log });
+  const notes: NoteEvent[] = [];
+  Object.defineProperty(window, "__noteEvents", { value: notes });
   bus.subscribe((event) => {
-    log.push(event);
-    if (log.length > MAX_LOGGED_NOTES) log.shift();
+    if (log.active())
+      log.add({ kind: "sound", source: "bus", t: log.time(), event });
+    notes.push(event);
+    if (notes.length > MAX_LOGGED_NOTES) notes.shift();
   });
 }
 
@@ -558,22 +838,1104 @@ function wireComputerKeys(bus: NoteBus): void {
 }
 
 function browserSynth(): Synth {
-  return createLazySynth(() =>
-    createWebAudioSynth(new AudioContext() as unknown as AudioContextLike),
-  );
+  return createLazySynth(() => createWebAudioSynth(new AudioContext()));
 }
 
 function midiRequester(): (() => Promise<MidiAccessLike>) | null {
   const probe: { requestMIDIAccess?: unknown } = navigator;
   if (typeof probe.requestMIDIAccess !== "function") return null;
-  return async () =>
-    (await navigator.requestMIDIAccess({
-      sysex: false,
-    })) as unknown as MidiAccessLike;
+  return () => navigator.requestMIDIAccess({ sysex: false });
 }
 
 const CAMERA_WIDTH = 320;
 const CAMERA_HEIGHT = 240;
+const sizeKey = "klawe-melodie.tagSize";
+const offsetKey = "klawe-melodie.tagOffset";
+let tagSize = localStorage.getItem(sizeKey) === "20" ? 20 : 25;
+function readOffset() {
+  try {
+    const value = JSON.parse(
+      localStorage.getItem(offsetKey) ?? "null",
+    ) as Offset | null;
+    if (
+      value &&
+      [value.dx, value.dy, value.dz, value.yaw].every(Number.isFinite)
+    )
+      return value;
+  } catch {
+    localStorage.removeItem(offsetKey);
+  }
+}
+let tagOffset = readOffset();
+function syncRecordingFlag(): void {
+  document.body.dataset["sessionRecording"] = String(log.active());
+}
+const log = recorder(
+  {
+    build: "astra-world-7",
+    tagOffset,
+    model: synthetic ? "fixture" : "hand_landmarker.task",
+    mirrored: !synthetic,
+    imageSize: [CAMERA_WIDTH, CAMERA_HEIGHT],
+    offsetMs: 0,
+  },
+  () => performance.now(),
+);
+
+let observe: ((e: Entry) => void) | undefined;
+let detect = detector(alignment(log.session()));
+let detected: Output | undefined;
+let playbackOutput: Output | undefined;
+let controls = defaults;
+let displayed: Output | undefined;
+let displayOffset = 0;
+const frames = presentation();
+let drawWorld: ((o?: Output) => void) | undefined;
+function present() {
+  displayed = frames.read(controls);
+  if (lab === "review") playbackOutput = displayed;
+  displayOffset = frames.latestTime() - (displayed?.t ?? 0);
+  drawWorld?.(displayed);
+}
+function display(output: Output, kind: Entry["kind"]) {
+  if (kind === "reset") frames.clear();
+  frames.push(output, kind === "camera");
+  present();
+}
+function resetDetection() {
+  detected = undefined;
+  frames.clear();
+  present();
+  detect = detector({ ...alignment(log.session()), tagOffset });
+}
+function publish(sample: Sample) {
+  const entry = log.add(sample);
+  if (isInput(entry)) {
+    detected = detect(entry);
+    if (detected.tagOffset !== tagOffset) {
+      tagOffset = detected.tagOffset;
+      if (tagOffset) localStorage.setItem(offsetKey, JSON.stringify(tagOffset));
+      else localStorage.removeItem(offsetKey);
+    }
+    if (lab !== "review") display(detected, entry.kind);
+    const output = log.add({ kind: "output", value: detected });
+    observe?.(entry);
+    observe?.(output);
+  } else observe?.(entry);
+}
+
+function diagnostics(section: HTMLElement) {
+  const ui = pl.tracking;
+  const state = document.createElement("p");
+  const correction = document.createElement("p");
+  const refinements = new Map<number, string>();
+  const chart = document.createElement("canvas");
+  chart.width = 450;
+  chart.height = 108;
+  const ctx = chart.getContext("2d");
+  const tips = document.createElement("pre");
+  const list = document.createElement("div");
+  const marks = document.createElement("div");
+  section.append(
+    state,
+    correction,
+    ui.chart,
+    chart,
+    ui.tips,
+    tips,
+    ui.notes,
+    list,
+    marks,
+  );
+  let output: Output | undefined;
+  let frame: HandFrame | undefined;
+  const rows = new Map<number, HTMLDetailsElement>();
+  const id = (item: Id | null) =>
+    item ? `${item.side}${String(item.finger)}` : ui.unknown;
+  function refine(r: NonNullable<Output["refinement"]>) {
+    const detail = [
+      `${ui.refinement} #${String(r.count)}`,
+      id(r),
+      `X: ${r.before.toFixed(3)} → ${r.after.toFixed(3)} W`,
+      `Z: ${r.depthBefore.toFixed(3)} → ${r.depthAfter.toFixed(3)} W`,
+      `${ui.keyCentre}: ${r.targetX.toFixed(2)} W`,
+      `${ui.handScale}: ${r.scale.toFixed(3)} W`,
+    ].join(" · ");
+    correction.textContent = detail;
+    refinements.set(r.onSeq, detail);
+  }
+  function plot(pads: Extract<Entry, { kind: "render" }>["pads"]) {
+    if (!ctx) return;
+    ctx.fillStyle = "#f2f6ff";
+    ctx.fillRect(0, 0, 450, 108);
+    ctx.fillStyle = "#26354c";
+    for (let i = 1; i < 15; i++) {
+      ctx.fillRect(i * 30, 0, 1, 108);
+      if (![0, 3].includes(i % 7)) ctx.fillRect(i * 30 - 9, 0, 18, 65);
+    }
+    const point = (
+      p: { x: number; z: number },
+      symbol: string,
+      color: string,
+    ) => {
+      ctx.font = "bold 18px system-ui";
+      ctx.textAlign = "center";
+      ctx.fillStyle = color;
+      ctx.fillText(symbol, p.x * 30, 60 + p.z * 18);
+    };
+    for (const h of output?.hands ?? [])
+      for (const tip of h.tips) point(tip.measured, "●", "#197bdd");
+    for (const d of displayed?.held ?? [])
+      if (d.contact) point(d.contact, "×", "#d93728");
+    for (const pad of pads) point(pad, "○", "#009465");
+  }
+  const errors = new Map<number, string>();
+  const labels = new Map<number, string>();
+  const decisions = new Map<number, Decision>();
+  function detail(raw: Decision) {
+    decisions.set(raw.onSeq, raw);
+    const d = confident(raw, controls.threshold);
+    const row = rows.get(d.onSeq);
+    const summary = row?.querySelector("summary");
+    if (!row || !summary) return;
+    summary.textContent = `${summary.dataset["note"] ?? ""} · ${id(d.chosen)}${labels.get(d.onSeq) ?? ""}`;
+    const reason =
+      (ui.reasons as Record<string, string>)[d.reason] ?? ui.unknown;
+    const scores = d.ranked.map(
+      (c) => `${id(c)}: ${c.distanceW.toFixed(2)} W · ${c.score.toFixed(2)}`,
+    );
+    const body = document.createElement("pre");
+    body.textContent = [
+      ui.scores,
+      reason + " · " + (errors.get(d.onSeq) ?? "—"),
+      ...(refinements.has(d.onSeq) ? [refinements.get(d.onSeq)] : []),
+      ...scores,
+    ].join("\n");
+    row.replaceChildren(summary, body);
+  }
+  function show(e: Entry) {
+    if (e.kind === "reset") {
+      frame = output = undefined;
+      correction.textContent = ui.noRefinements;
+      tips.textContent = "";
+      plot([]);
+    }
+    if (e.kind === "label") {
+      labels.set(
+        e.onSeq,
+        ` · ${pl.live.label}: ${e.actual ? id(e.actual) : pl.live.unknown}`,
+      );
+      const d = decisions.get(e.onSeq);
+      if (d) detail(d);
+    }
+    if (e.kind === "mark") {
+      const item = document.createElement("p");
+      item.textContent = `#${String(e.onSeq ?? e.seq)} · ${e.t.toFixed()} ms · ${e.text}`;
+      marks.prepend(item);
+      const row = rows.get(e.onSeq ?? e.seq);
+      if (row) row.dataset["marked"] = "true";
+    }
+    if (e.kind === "camera") frame = e.frame;
+    if (e.kind === "output") {
+      output = e.value;
+      if (output.refinement) refine(output.refinement);
+      for (const d of output.changes) detail(d);
+      tips.textContent = output.hands
+        .flatMap((h) =>
+          h.tips.map(
+            (t) =>
+              `${id(t)} · ${[t.measured.x, t.measured.y, t.measured.z].map((v) => v.toFixed(2)).join("/")} · ${String(t.under ?? "—")}`,
+          ),
+        )
+        .join("\n");
+    }
+    const age = frame ? e.receivedMs - frame.atMs - offset : null;
+    const status =
+      !frame?.hands.length || (age ?? 0) >= proposed.hideMs
+        ? ui.lost
+        : (age ?? 0) > proposed.gapMs
+          ? ui.stale
+          : ui.tracked;
+    state.textContent = `${ui.tracking}: ${status} · ${ui.age}: ${age?.toFixed() ?? "—"} ms · ${ui.calibration}: ${output?.calibration ? ui.yes : ui.no} · ${ui.drift}: ${output?.drift ? ui.yes : ui.no}`;
+    if (e.kind === "render" || e.kind === "output")
+      plot(e.kind === "render" ? e.pads : []);
+    if (e.kind === "render")
+      for (const d of output?.held ?? []) {
+        const p = e.pads.find((p) => id(p) === id(d.chosen));
+        const c = d.contact;
+        if (p && c) {
+          const error =
+            Math.hypot(p.x - c.x, p.y - c.y, p.z - c.z).toFixed(3) + " W";
+          errors.set(
+            d.onSeq,
+            p.unreachable ? `${pl.live.unreachable} · ${error}` : error,
+          );
+          detail(d);
+        }
+      }
+    const note = noteRow(e);
+    if (!note) return;
+    const row = document.createElement("details");
+    row.dataset["seq"] = String(note.seq);
+    const summary = document.createElement("summary");
+    summary.dataset["note"] =
+      summary.textContent = `#${String(note.seq)} · ${String(note.note)} · ${note.t.toFixed(1)} ms · ${ui[note.type]}`;
+    row.append(summary, ui.unknown);
+    list.append(row);
+    rows.set(note.seq, row);
+    list.scrollTop = list.scrollHeight;
+  }
+  let offset = 0;
+  function clear(offsetMs = 0) {
+    offset = offsetMs;
+    frame = output = undefined;
+    tips.textContent = state.textContent = "";
+    correction.textContent = ui.noRefinements;
+    refinements.clear();
+    rows.clear();
+    labels.clear();
+    errors.clear();
+    decisions.clear();
+    list.replaceChildren();
+    marks.replaceChildren();
+    plot([]);
+  }
+  clear();
+  function focus(seq: number) {
+    const row = rows.get(seq);
+    if (!row) return;
+    row.open = true;
+    row.dataset["marked"] = "true";
+    row.scrollIntoView({ block: "nearest" });
+  }
+  return {
+    show,
+    clear,
+    focus,
+    refresh: () => {
+      decisions.forEach(detail);
+      plot([]);
+    },
+  };
+}
+
+function keyName(pitch: number) {
+  return pitch === 60
+    ? pl.live.middleC
+    : `${pl.live.notes[pitch % 12] ?? ""}${String(Math.floor(pitch / 12) - 1)}`;
+}
+function instruction(task: Task) {
+  const ui = pl.live,
+    side = ui.side[task.side];
+  switch (task.kind) {
+    case "tap":
+      return ui.tap(
+        ui.fingers[task.finger - 1] ?? "",
+        ui.hands[task.side],
+        keyName(task.pitch),
+      );
+    case "pair":
+      return ui.pair(
+        ui.hands[task.side],
+        keyName(task.pitch),
+        keyName(task.pitch + 12),
+      );
+    case "hold":
+      return ui.hold(side, keyName(60), ui.fingers[task.side === "R" ? 0 : 4]);
+    case "shift":
+      return ui.shift(side, task.pitches.map(keyName).join(", "));
+    case "exit":
+      return ui.exit(side);
+    case "return":
+      return ui.return(side);
+  }
+}
+
+function guided(box: HTMLElement, index: number, resetHands: () => void) {
+  const ui = pl.live;
+  const tasks = protocols[index] ?? [];
+  const run = guide(tasks, publish, log.time);
+  let configuring = true,
+    anchor: number | null = synthetic ? null : 60;
+  let warning = "";
+  let canCalibrate = false;
+  const mark = (text: string) => {
+    publish({ kind: "mark", text, t: log.time() });
+  };
+  const status = document.createElement("strong");
+  const prompt = document.createElement("p");
+  const hint = document.createElement("small");
+  box.setAttribute("aria-live", "polite");
+  const actions = document.createElement("span");
+  box.replaceChildren(status, prompt, hint, actions);
+  let releaseTimer = 0;
+  let holding = false;
+  const calibrationKeys = new Set<number>();
+  function targets(pitches: number[]) {
+    highlight(pitches);
+    hint.textContent = pitches.length ? ui.highlight : "";
+  }
+  const choice = (label: string, click: () => void) => {
+    const b = document.createElement("button");
+    b.textContent = label;
+    b.onclick = () => {
+      click();
+      draw();
+    };
+    actions.append(b);
+  };
+  function ask(seq: number, pitch: number) {
+    prompt.textContent = `#${String(seq)} · ${keyName(pitch)} · ${ui.question}`;
+    for (const side of ["R", "L"] as const) {
+      for (const finger of [1, 2, 3, 4, 5] as const)
+        choice(`${ui.side[side]} ${String(finger)}`, () => {
+          run.answer({ side, finger });
+        });
+      actions.append(document.createElement("br"));
+    }
+    choice(ui.unknown, () => {
+      run.answer(null);
+    });
+  }
+  function draw() {
+    targets([]);
+    actions.replaceChildren();
+    if (configuring) {
+      status.textContent = ui.sessions[index] ?? "";
+      prompt.textContent = synthetic ? ui.fixture : ui.setup;
+      return;
+    }
+    if (calibrationKeys.size) {
+      prompt.textContent = ui.release;
+      return;
+    }
+    if (canCalibrate)
+      choice(ui.recalibrate, () => {
+        run.retry();
+        resetHands();
+        anchor = 60;
+        warning = "";
+      });
+    if (anchor !== null) {
+      status.textContent = `${ui.calibration} · ${ui.step([60, 84, 72].indexOf(anchor) + 1, 3)}`;
+      targets([anchor]);
+      prompt.textContent = warning + " " + ui.calibrate(keyName(anchor));
+      return;
+    }
+    const task = run.task();
+    if (!task) {
+      status.textContent = ui.sessions[index] ?? "";
+      prompt.textContent = ui.done;
+      return;
+    }
+    status.textContent = ui.step(run.index() + 1, tasks.length);
+    prompt.textContent = instruction(task);
+    if (task.kind === "exit" || task.kind === "return") {
+      const text = task.kind === "exit" ? ui.markExit : ui.markReturn;
+      choice(text, () => {
+        mark(`${text} · ${ui.side[task.side]}`);
+        run.next();
+      });
+      return;
+    }
+    const q = run.question();
+    const remaining = run.remaining(task);
+    if (q) {
+      ask(q.seq, q.note);
+      if (!targetKeys(task).includes(q.note)) {
+        targets(remaining);
+        hint.textContent = ui.wrongKey(keyName(q.note));
+      }
+    } else if (run.ready()) {
+      prompt.textContent = ui.saved;
+      choice(run.index() + 1 === tasks.length ? ui.finish : ui.next, run.next);
+    } else if (run.pressed()) {
+      if ((task.kind === "hold" || task.kind === "pair") && remaining.length) {
+        targets(remaining);
+        prompt.textContent = ui.missingKeys(remaining.map(keyName).join(", "));
+      } else if (task.kind === "hold" && holding)
+        prompt.textContent = ui.keepHolding;
+      else if (task.kind === "pair" && run.pressed() === 2)
+        prompt.textContent = ui.releaseFirst(ui.hands[task.side]);
+      else prompt.textContent = ui.release;
+    } else if (task.kind === "shift" && remaining.length) {
+      targets(remaining.slice(0, 1));
+      const pitch = Number(remaining[0]);
+      const position = task.pitches.indexOf(pitch);
+      const finger =
+        task.pitches.length === 1
+          ? 1
+          : task.side === "R"
+            ? position
+            : 4 - position;
+      prompt.textContent = ui.tap(
+        ui.fingers[finger] ?? "",
+        ui.hands[task.side],
+        keyName(pitch),
+      );
+      if (!run.answered() && task.pitches.length > 1)
+        hint.textContent = instruction(task);
+    } else targets(remaining);
+    if (run.answered()) choice(ui.correct, run.correct);
+    choice(ui.repeat, () => {
+      run.mark(ui.repeat);
+      run.retry();
+    });
+  }
+  function receive(e: Entry) {
+    const row = noteRow(e);
+    if (configuring || !row) return;
+    if (anchor !== null || calibrationKeys.size) {
+      if (row.type === "noteOff") {
+        calibrationKeys.delete(row.note);
+        draw();
+        return;
+      }
+      calibrationKeys.add(row.note);
+      const next = detected?.nextAnchor;
+      warning =
+        row.note !== anchor
+          ? ui.wrongKey(keyName(row.note))
+          : next === anchor
+            ? ui.noFrame
+            : "";
+      if (detected?.drift) warning = ui.retryCalibration;
+      if (next !== undefined) anchor = next;
+    } else {
+      run.receive(row);
+      if (run.task()?.kind === "hold") {
+        clearTimeout(releaseTimer);
+        holding = run.pressed() === 5;
+        if (holding)
+          releaseTimer = window.setTimeout(() => {
+            holding = false;
+            if (box.contains(prompt)) draw();
+          }, 2000);
+      }
+    }
+    draw();
+  }
+  cameraReady = (available) => {
+    canCalibrate = available && !synthetic;
+    if (!available) anchor = null;
+    configuring = false;
+    draw();
+  };
+  mark(ui.sessions[index] ?? ui.title);
+  draw();
+  return { receive, mark: run.mark };
+}
+
+function captureVideo(
+  stream: MediaStream,
+  session: Session,
+  finish: (blob?: Blob) => void,
+) {
+  if (
+    typeof MediaRecorder === "undefined" ||
+    !stream
+      .getVideoTracks()
+      .some((track) => track.enabled && track.readyState === "live")
+  )
+    return;
+  try {
+    const mimeType = videoType((m) => MediaRecorder.isTypeSupported(m));
+    if (!mimeType) return;
+    const encoder = new MediaRecorder(stream, { mimeType });
+    const chunks: Blob[] = [];
+    encoder.onstart = () => {
+      session.videoStartedEventMs = performance.now();
+    };
+    encoder.ondataavailable = (e) => {
+      if (!e.data.size) return;
+      session.videoFirstDataMs ??= performance.now();
+      if (Number.isFinite(e.timecode))
+        session.videoFirstTimecode ??= e.timecode;
+      chunks.push(e.data);
+    };
+    encoder.onstop = () => {
+      session.videoStopMs ??= performance.now();
+      finish(chunks.length ? new Blob(chunks, { type: mimeType }) : undefined);
+    };
+    const start = performance.now();
+    encoder.start(250);
+    session.videoStartMs = start;
+    session.videoMimeType = mimeType;
+    return () => {
+      if (encoder.state !== "inactive") {
+        session.videoStopMs = performance.now();
+        encoder.stop();
+      }
+    };
+  } catch {
+    return;
+  }
+}
+
+function replayVideo(section: HTMLElement) {
+  const video = document.createElement("video");
+  video.hidden = true;
+  video.muted = video.playsInline = true;
+  video.style.width = "100%";
+  video.setAttribute("aria-label", pl.tracking.video);
+  section.append(video);
+  let position = 0;
+  function clear() {
+    video.pause();
+    if (video.src) URL.revokeObjectURL(video.src);
+    video.removeAttribute("src");
+    video.hidden = true;
+    position = 0;
+  }
+  function load(file: Blob) {
+    const t = position;
+    clear();
+    position = t;
+    video.src = URL.createObjectURL(file);
+    video.hidden = false;
+    video.onloadedmetadata = () => {
+      video.currentTime = Math.max(0, position);
+    };
+  }
+  function sync(session: Session, elapsed: number, play = false) {
+    position = videoSeconds(session, elapsed);
+    if (video.hidden || !video.readyState) return;
+    const t = Math.max(0, position);
+    if (!play || position < 0 || t >= video.duration) video.pause();
+    if (!play || Math.abs(video.currentTime - t) > 0.08) video.currentTime = t;
+    if (play && position >= 0 && t < video.duration && video.paused)
+      void video.play().catch(() => undefined);
+  }
+  return { video, clear, load, sync };
+}
+
+function opacitySlider(box: HTMLElement) {
+  const input = document.createElement("input");
+  input.type = "range";
+  input.min = "25";
+  input.max = "100";
+  input.value = String(opacity);
+  input.setAttribute("aria-label", pl.tracking.opacity);
+  const label = document.createElement("span");
+  label.textContent = `${input.value}%`;
+  input.oninput = () => {
+    opacity = input.valueAsNumber;
+    label.textContent = `${input.value}%`;
+    localStorage.setItem(opacityKey, input.value);
+  };
+  box.append(
+    document.createElement("br"),
+    pl.tracking.opacity,
+    " ",
+    label,
+    input,
+  );
+}
+
+function tuning(section: HTMLElement, change: (value: Controls) => void) {
+  const ui = pl.tracking;
+  const box = document.createElement("fieldset");
+  const threshold = document.createElement("input");
+  threshold.type = "range";
+  threshold.min = "0";
+  threshold.max = "1";
+  threshold.step = "0.01";
+  threshold.setAttribute("aria-label", ui.threshold);
+  const score = document.createElement("span");
+  const latency = document.createElement("select");
+  latency.setAttribute("aria-label", ui.latency);
+  ui.delays.forEach((name, i) => {
+    latency.add(new Option(name, String(i)));
+  });
+  box.append(
+    ui.threshold,
+    " ",
+    score,
+    threshold,
+    document.createElement("br"),
+    ui.latency,
+    ": ",
+    latency,
+  );
+  opacitySlider(box);
+  section.append(box);
+  const update = () => {
+    change({
+      threshold: threshold.valueAsNumber,
+      latency: latency.selectedIndex as Controls["latency"],
+    });
+  };
+  threshold.oninput = latency.onchange = update;
+  return (value: Controls) => {
+    threshold.value = String(value.threshold);
+    score.textContent = value.threshold.toFixed(2);
+    latency.selectedIndex = value.latency;
+  };
+}
+
+function tagControls(section: HTMLElement) {
+  const ui = pl.tracking;
+  const status = document.createElement("div");
+  status.textContent = ui.noTags;
+  const size = document.createElement("select");
+  size.setAttribute("aria-label", ui.tagSize);
+  for (const [index, label] of ui.tagSizes.entries())
+    size.append(new Option(label, index === 0 ? "25" : "20"));
+  size.value = String(tagSize);
+  size.onchange = () => {
+    tagSize = Number(size.value);
+    localStorage.setItem(sizeKey, size.value);
+    drawWorld?.(displayed);
+  };
+  const reset = document.createElement("button");
+  reset.textContent = ui.resetOffset;
+  reset.onclick = () => {
+    publish({ kind: "resetOffset", t: log.time() });
+  };
+  section.append(status, ui.tagSize, size, reset);
+  return (output?: Output) => {
+    const ids = output?.tags?.map((tag) => tag.id).sort();
+    const text = ids?.length ? ui.tags(ids) : ui.noTags;
+    if (status.textContent !== text) status.textContent = text;
+  };
+}
+
+function worldPanel(section: HTMLElement) {
+  const ui = pl.tracking;
+  const showTags = tagControls(section);
+  const button = document.createElement("button");
+  button.className = "during-capture";
+  button.textContent = ui.world;
+  button.setAttribute("aria-pressed", "false");
+  const figure = document.createElement("figure");
+  figure.className = "world";
+  figure.hidden = true;
+  const canvas = document.createElement("canvas");
+  canvas.setAttribute("aria-label", ui.world);
+  const caption = document.createElement("figcaption");
+  figure.append(canvas, caption);
+  section.append(button, figure);
+  let view: ReturnType<typeof createWorldView> | undefined;
+  let latest: Output | undefined;
+  function draw(output?: Output) {
+    latest = output;
+    showTags(output);
+    if (!view) return;
+    const world = snapshot(output);
+    const cells = view.draw({
+      ...world,
+      tagSize: lab === "review" ? output?.tagSize : tagSize,
+      offset: output ? output.tagOffset : tagOffset,
+    });
+    canvas.dataset["tagCells"] = String(cells);
+    const error = output?.reprojection;
+    caption.textContent = [
+      output?.registered ? ui.locked : ui.fallback,
+      `${ui.visible}: ${world.visibleKeyRange?.join("–") ?? "—"} (${String(world.visibleKeys.length)}/61)`,
+      `${ui.projection}: ${error ? `${error.mm.toFixed(1)} mm · ${error.px.toFixed(1)} px` : "—"}`,
+      ui.legend,
+      ui.orbit,
+    ].join("\n");
+  }
+  button.onclick = () => {
+    figure.hidden = !figure.hidden;
+    button.setAttribute("aria-pressed", String(!figure.hidden));
+    if (figure.hidden) {
+      view?.dispose();
+      view = undefined;
+      return;
+    }
+    void import("./world/view")
+      .then(({ createWorldView }) => {
+        if (figure.hidden || view) return;
+        view = createWorldView(canvas);
+        draw(latest);
+      })
+      .catch(() => {
+        caption.textContent = ui.noWorld;
+      });
+  };
+  return draw;
+}
+
+function sessionControls(
+  container: HTMLElement,
+  setLab: (mode: Lab) => boolean,
+  reviewKeys: (pitches: number[]) => void,
+  resetHands: () => void,
+): () => void {
+  const section = document.createElement("section");
+  const title = document.createElement("h3");
+  title.textContent = pl.tracking.title;
+  section.append(title);
+  const live = document.createElement("fieldset");
+  const select = document.createElement("select");
+  for (const text of pl.live.sessions) {
+    const option = document.createElement("option");
+    option.textContent = text;
+    select.append(option);
+  }
+  const guideBox = document.createElement("article");
+  const offset = document.createElement("input");
+  offset.type = "number";
+  offset.value = "0";
+  offset.step = "1";
+  offset.setAttribute("aria-label", pl.live.offset);
+  const launch = document.createElement("button");
+  launch.textContent = pl.live.title;
+  live.append(
+    select,
+    launch,
+    document.createElement("br"),
+    pl.live.offset,
+    offset,
+    guideBox,
+  );
+  live.hidden = offline;
+  section.append(live);
+  drawWorld = worldPanel(section);
+  let override = false;
+  function configure(value: Controls) {
+    controls = value;
+    showControls(value);
+    present();
+    panel.refresh();
+    if (lab === "review")
+      reviewKeys(playbackOutput?.held.map((d) => d.pitch) ?? []);
+  }
+  const showControls = tuning(section, (value) => {
+    override = true;
+    configure(value);
+    if (log.active()) log.add({ kind: "controls", value });
+  });
+  showControls(controls);
+  if (!offline && !synthetic) {
+    const info = document.createElement("p");
+    info.textContent = pl.tracking.captureInfo;
+    section.append(info);
+  }
+  let capture: ReturnType<typeof guided> | undefined;
+  let lastOn: number | undefined;
+  const notice = document.createElement("output");
+  const videoStatus = document.createElement("output");
+  section.append(videoStatus);
+  let base = sessionName(new Date());
+  let recording: Blob | undefined;
+  let stopVideo: (() => void) | undefined;
+  function connect(stream: MediaStream) {
+    if (stopVideo || recording || !log.active()) return;
+    const session = log.session();
+    stopVideo = captureVideo(stream, session, (blob) => {
+      if (session !== log.session() || loaded) return;
+      stopVideo = undefined;
+      recording = blob;
+      videoStatus.textContent = blob
+        ? pl.tracking.videoReady
+        : pl.tracking.noVideo;
+      saveVideo.hidden = !recording || log.active();
+      save.disabled = log.active();
+    });
+    if (stopVideo) videoStatus.textContent = pl.tracking.recordingVideo;
+  }
+  const button = (label: string, click: () => void) => {
+    const el = document.createElement("button");
+    el.textContent = label;
+    if (
+      label === pl.tracking.stop ||
+      label === pl.tracking.mark ||
+      label === pl.tracking.details
+    )
+      el.className = "during-capture";
+    el.onclick = click;
+    section.append(el);
+    return el;
+  };
+  const start = button(pl.tracking.start, () => {
+    if (lab === "review") setLab(null);
+    reset();
+    loaded = undefined;
+    log.start();
+    syncRecordingFlag();
+    log.session().tagOffset = tagOffset;
+    log.session().controls = controls;
+    override = false;
+    base = sessionName(new Date());
+    recording = stopVideo = undefined;
+    movie.clear();
+    save.disabled = saveVideo.hidden = true;
+    videoStatus.textContent = pl.tracking.noVideo;
+    attachVideo = connect;
+    if (cameraStream) connect(cameraStream);
+    else if (!lab && (synthetic || cameraFound)) setLab("free");
+    log.session().offsetMs = Number(offset.value) || 0;
+    panel.clear(log.session().offsetMs);
+    markIndex = 0;
+    close.hidden = true;
+    resetDetection();
+    resetHands();
+    lastOn = undefined;
+    offset.disabled = true;
+    launch.disabled = true;
+    title.textContent = pl.live.active;
+    if (lab !== "live") notice.textContent = pl.tracking.free;
+    section.classList.add("capturing");
+    container.scrollTop = 0;
+    start.disabled = true;
+    stop.disabled = false;
+  });
+  launch.onclick = () => {
+    if (!setLab("live")) {
+      notice.textContent = pl.live.leave;
+      return;
+    }
+    start.click();
+    select.disabled = true;
+    capture = guided(guideBox, select.selectedIndex, resetHands);
+  };
+  const stop = button(pl.tracking.stop, () => {
+    cancelAnimationFrame(animation);
+    movie.video.pause();
+    attachVideo = undefined;
+    log.stop();
+    syncRecordingFlag();
+    section.classList.remove("capturing");
+    if (notice.textContent === pl.tracking.free) notice.textContent = "";
+    stopVideo?.();
+    save.disabled = !!stopVideo;
+    saveVideo.hidden = !recording;
+    if (lab === "live" || lab === "free") setLab(null);
+    cameraReady = capture = undefined;
+    guideBox.replaceChildren();
+    offset.disabled = launch.disabled = select.disabled = false;
+    title.textContent = pl.tracking.title;
+    start.disabled = false;
+    stop.disabled = true;
+  });
+  stop.disabled = true;
+  const save = button(pl.tracking.save, () => {
+    downloadText(`${base}.json`, JSON.stringify(loaded ?? log.session()));
+  });
+  save.disabled = true;
+  const saveVideo = button(pl.tracking.saveVideo, () => {
+    if (recording) downloadBlob(videoName(base, recording.type), recording);
+  });
+  saveVideo.hidden = true;
+  let loaded: Session | undefined;
+  let clock: ReturnType<typeof replay> | undefined;
+  let animation = 0;
+  function reset() {
+    notice.textContent = "";
+    playbackOutput = undefined;
+    frames.clear();
+    displayed = undefined;
+    drawWorld?.();
+    cancelAnimationFrame(animation);
+    clock = undefined;
+    panel.clear();
+  }
+  function playback(saved = false) {
+    stop.click();
+    reset();
+    const session = loaded ?? log.session();
+    if (recording && movie.video.hidden) movie.load(recording);
+    movie.sync(session, 0);
+    panel.clear(session.offsetMs);
+    if (
+      session.entries.some(
+        (e) =>
+          e.kind === "camera" || e.kind === "render" || e.kind === "output",
+      )
+    )
+      setLab("review");
+    close.hidden = lab !== "review";
+    const run = detector(alignment(session));
+    if (!override) configure(session.controls ?? defaults);
+    let source: Entry["kind"] = "camera";
+    clock = replay(
+      session,
+      (e) => {
+        panel.show(e);
+        source = e.kind;
+        if (saved) return;
+        const output = run(e);
+        display(output, e.kind);
+        panel.show({
+          kind: "output",
+          value: output,
+          seq: e.seq,
+          receivedMs: e.receivedMs,
+        });
+      },
+      (e) => {
+        if (!override && e.kind === "controls") configure(e.value);
+        if (saved && e.kind === "output") {
+          display(e.value, source);
+          source = "camera";
+          panel.show(e);
+        }
+        if (e.kind === "label" || e.kind === "mark" || e.kind === "render")
+          panel.show(e);
+        if (e.kind === "render" && playbackOutput) {
+          playbackOutput =
+            atRender(playbackOutput, e.t - displayOffset) ?? playbackOutput;
+          reviewKeys(playbackOutput.held.map((d) => d.pitch));
+        }
+      },
+    );
+    return clock;
+  }
+  const file = document.createElement("input");
+  file.type = "file";
+  file.accept = ".json";
+  file.hidden = true;
+  file.onchange = () => {
+    const selected = file.files?.[0];
+    if (!selected) return;
+    void selected
+      .text()
+      .then((text) => {
+        loaded = readSession(text);
+        override = false;
+        stop.click();
+        base = selected.name.replace(/\.json$/i, "");
+        recording = stopVideo = undefined;
+        saveVideo.hidden = true;
+        save.disabled = false;
+        videoStatus.textContent = "";
+        movie.clear();
+        markIndex = 0;
+        const player = playback();
+        player.frame();
+        movie.sync(loaded, player.time());
+        title.textContent = pl.tracking.title;
+      })
+      .catch(() => {
+        title.textContent = pl.tracking.error;
+      });
+  };
+  section.append(file);
+  button(pl.tracking.load, () => {
+    file.value = "";
+    file.click();
+  });
+  const videoFile = document.createElement("input");
+  videoFile.type = "file";
+  videoFile.accept = "video/webm,video/mp4";
+  videoFile.onchange = () => {
+    const selected = videoFile.files?.[0];
+    if (selected) movie.load(selected);
+  };
+  button(pl.tracking.loadVideo, () => {
+    videoFile.value = "";
+    videoFile.click();
+  });
+  function play(saved: boolean) {
+    const player = playback(saved);
+    stop.disabled = false;
+    const origin = performance.now();
+    function tick() {
+      const session = loaded ?? log.session();
+      const elapsed = performance.now() - origin;
+      player.advance(elapsed);
+      const running =
+        !!player.peek() ||
+        elapsed < (session.sessionEndMs ?? 0) - (session.sessionStartMs ?? 0);
+      movie.sync(session, elapsed, running);
+      if (running) animation = requestAnimationFrame(tick);
+      else stop.disabled = true;
+    }
+    tick();
+  }
+  button(pl.tracking.replay, () => {
+    play(false);
+  });
+  button(pl.tracking.skins, () => {
+    play(true);
+  });
+  button(pl.tracking.step, () => {
+    cancelAnimationFrame(animation);
+    const player = clock ?? playback();
+    player.frame();
+    movie.sync(loaded ?? log.session(), player.time());
+  });
+  button(pl.tracking.mark, () => {
+    if (!log.active()) return;
+    if (capture) capture.mark(pl.tracking.mark);
+    else
+      publish({
+        kind: "mark",
+        text: pl.tracking.mark,
+        t: log.time(),
+        ...(lastOn ? { onSeq: lastOn } : {}),
+      });
+    const entry = log.session().entries.at(-1);
+    if (entry?.kind === "mark")
+      notice.textContent = `${pl.live.marked} #${String(entry.onSeq ?? entry.seq)}`;
+  });
+  let markIndex = 0;
+  button(pl.live.jump, () => {
+    const session = loaded ?? log.session();
+    const marks = session.entries.filter(
+      (e) => e.kind === "mark" && e.text === pl.tracking.mark,
+    );
+    const mark = marks[markIndex++ % marks.length];
+    if (mark?.kind !== "mark") {
+      notice.textContent = pl.live.none;
+      return;
+    }
+    const player = playback();
+    const id = mark.onSeq ?? mark.seq;
+    while ((player.peek()?.seq ?? Infinity) <= id) player.step();
+    movie.sync(session, player.time());
+    if (mark.onSeq) {
+      const label = session.entries.findLast(
+        (e) => e.kind === "label" && e.onSeq === id,
+      );
+      if (label) panel.show(label);
+      if (extra.hidden) details.click();
+      panel.focus(mark.onSeq);
+    }
+    notice.textContent = `${pl.live.marked} #${String(id)}`;
+    if (playbackOutput) reviewKeys(playbackOutput.held.map((d) => d.pitch));
+  });
+  const close = button(pl.live.back, () => {
+    stop.click();
+    reset();
+    movie.clear();
+    setLab(null);
+    close.hidden = true;
+  });
+  close.hidden = true;
+  section.append(notice);
+  const movie = replayVideo(section);
+  movie.video.onerror = () => {
+    notice.textContent = pl.tracking.videoError;
+  };
+  const extra = document.createElement("aside");
+  extra.hidden = true;
+  const details = button(pl.tracking.details, () => {
+    extra.hidden = !extra.hidden;
+    details.textContent = extra.hidden
+      ? pl.tracking.details
+      : pl.tracking.hideDetails;
+    details.setAttribute("aria-expanded", String(!extra.hidden));
+  });
+  section.append(extra);
+  const panel = diagnostics(extra);
+  observe = (e) => {
+    if (log.active() && e.kind === "midi") {
+      if (noteRow(e)?.type === "noteOn") lastOn = e.seq;
+      capture?.receive(e);
+    }
+    if (!clock && (log.active() || !log.session().entries.length))
+      panel.show(e);
+  };
+  container.prepend(section);
+  return () => {
+    if (log.active()) stop.click();
+    else start.click();
+  };
+}
 const DOT_RADIUS = 4;
 const FINGER_COLOURS = ["#e53935", "#fb8c00", "#fdd835", "#43a047", "#1e88e5"];
 
@@ -590,8 +1952,8 @@ async function openStream(): Promise<MediaStream> {
   try {
     return await navigator.mediaDevices.getUserMedia({
       video: {
-        width: CAMERA_WIDTH,
-        height: CAMERA_HEIGHT,
+        width: 1280,
+        height: 720,
         facingMode: "user",
       },
       audio: false,
@@ -628,20 +1990,93 @@ function stopStream(stream: MediaStream): void {
   for (const track of stream.getTracks()) track.stop();
 }
 
-async function openSource(video: HTMLVideoElement): Promise<Source> {
+async function openSource(
+  video: HTMLVideoElement,
+  signal: AbortSignal,
+): Promise<Source> {
+  if (synthetic) {
+    const start = performance.now();
+    const still = new URLSearchParams(location.search).has("still");
+    return {
+      sampleOnDemand: true,
+      detect: (now) => fixtureFrame(now, still ? 3000 : now - start),
+      close: () => undefined,
+    };
+  }
   const stream = await openStream();
+  const release = () => {
+    if (cameraStream === stream) cameraStream = undefined;
+    stopStream(stream);
+    if (video.srcObject === stream) video.srcObject = null;
+  };
   try {
+    signal.throwIfAborted();
+    signal.addEventListener("abort", release, { once: true });
     video.srcObject = stream;
+    cameraStream = stream;
+    attachVideo?.(stream);
     await video.play();
+    signal.throwIfAborted();
+    let metadata: VideoFrameCallbackMetadata | undefined;
+    let next: (() => void) | undefined;
+    const timestamp: VideoFrameRequestCallback = (_, metadata) => {
+      if (signal.aborted || video.srcObject !== stream) return;
+      video.requestVideoFrameCallback(timestamp);
+      recordFrame(metadata);
+      if (log.active()) next?.();
+    };
+    function recordFrame(frame: VideoFrameCallbackMetadata) {
+      metadata = frame;
+      if (log.active())
+        log.add({
+          kind: "videoFrame",
+          t: log.time(frame.captureTime ?? frame.presentationTime),
+          estimatedTime: frame.captureTime === undefined,
+          presentationMs: log.time(frame.presentationTime),
+          mediaTime: frame.mediaTime,
+          presentedFrames: frame.presentedFrames,
+        });
+    }
+    const callbacks = typeof video.requestVideoFrameCallback === "function";
+    if (callbacks) video.requestVideoFrameCallback(timestamp);
     const landmarker = await createLandmarker();
     return {
+      schedule: callbacks
+        ? (run, delay) => {
+            const cancel = browserSchedule(
+              run,
+              log.active() ? Math.max(500, delay) : delay,
+            );
+            next = () => {
+              cancel();
+              run();
+            };
+            return () => {
+              cancel();
+              next = undefined;
+            };
+          }
+        : browserSchedule,
       detect: (nowMs) => {
-        const frame = toHandFrame(
+        const raw: RawResult =
           video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA
             ? { landmarks: [], handedness: [] }
-            : landmarker.detectForVideo(video, nowMs),
-          nowMs,
+            : landmarker.detectForVideo(video, nowMs);
+        const frame = toHandFrame(
+          raw,
+          metadata?.captureTime ?? metadata?.presentationTime ?? nowMs,
         );
+        if (log.active())
+          log.session().imageSize = [video.videoWidth, video.videoHeight];
+        publish({
+          kind: "camera",
+          frame: { ...frame, atMs: log.time(frame.atMs) },
+          imageSize: [video.videoWidth, video.videoHeight],
+          raw,
+          inferenceMs: log.time(nowMs),
+          estimatedTime: metadata?.captureTime === undefined,
+          ...(metadata && { presentedFrames: metadata.presentedFrames }),
+        });
         video.dataset["frameMs"] = String(
           Math.round(performance.now() - nowMs),
         );
@@ -649,22 +2084,29 @@ async function openSource(video: HTMLVideoElement): Promise<Source> {
       },
       close: () => {
         landmarker.close();
-        stopStream(stream);
-        video.srcObject = null;
+        release();
       },
     };
   } catch {
-    stopStream(stream);
+    release();
     throw new CameraFailure("model");
   }
 }
 
 interface CameraPanel {
+  reset: (keepBaseline: boolean) => void;
+  note: (pitch: number, frame: HandFrame | null) => void;
+  calibrated: (ready: boolean) => void;
+  settingUp: () => boolean;
+  detection: () => Detection | null;
   render: (view: CheckView) => void;
   video: HTMLVideoElement;
 }
 
-function buildCameraPanel(container: HTMLElement): CameraPanel {
+function buildCameraPanel(
+  container: HTMLElement,
+  resetHands: () => void,
+): CameraPanel {
   const video = document.createElement("video");
   video.muted = true;
   video.playsInline = true;
@@ -679,29 +2121,243 @@ function buildCameraPanel(container: HTMLElement): CameraPanel {
   preview.append(video, dots);
   const toggle = document.createElement("button");
   toggle.dataset["id"] = "camera-toggle";
-  toggle.textContent = pl.camera.hidePreview;
-  toggle.addEventListener("click", () => {
-    preview.hidden = !preview.hidden;
+  function showPreview(show: boolean) {
+    preview.hidden = !show;
+    toggle.setAttribute("aria-expanded", String(show));
     toggle.textContent = preview.hidden
       ? pl.camera.showPreview
       : pl.camera.hidePreview;
+  }
+  let ready = false;
+  let preference: boolean | null = null;
+  toggle.addEventListener("click", () => {
+    preference = Boolean(preview.hidden);
+    showPreview(preference);
   });
   const message = document.createElement("p");
   message.dataset["id"] = "camera-message";
   const feedback = document.createElement("p");
   feedback.dataset["id"] = "camera-feedback";
-  container.replaceChildren(preview, toggle, message, feedback);
+  const title = document.createElement("h2");
+  title.textContent = pl.camera.setup;
+  const skip = document.createElement("button");
+  skip.textContent = pl.camera.skip;
+  const next = document.createElement("button");
+  next.textContent = pl.camera.next;
+  container.replaceChildren(
+    title,
+    preview,
+    toggle,
+    message,
+    feedback,
+    skip,
+    next,
+  );
   const context = dots.getContext("2d");
+  const sample = document.createElement("canvas");
+  sample.width = CAMERA_WIDTH;
+  sample.height = CAMERA_HEIGHT;
+  const reader = sample.getContext("2d", { willReadFrequently: true });
+  let last: Detection | null = null;
+  let baseline: Detection | null = null;
+  let worker: Worker | null = null;
+  let busy = false;
+  let drift = driftMonitor(),
+    far = false;
+  let runs = 0,
+    ms = 0;
+  let setup = false,
+    active = false,
+    accepted = false;
+  let due = 0;
+  let scanned = 0;
+  let blocked = false;
+  let prompt = "";
+  Object.assign(window, {
+    __keyboardDetection: () => ({
+      result: last,
+      ms,
+      runs,
+      residual: mapping.error,
+      guidance: message.textContent,
+    }),
+  });
+  function guidance() {
+    if (detected?.poseSource === "aruco") return "good";
+    return last?.guidance ?? "missing";
+  }
+  function controls(on: boolean) {
+    container.classList.toggle("setup", on);
+    setup = on;
+    title.hidden = skip.hidden = !on;
+    next.hidden = !on || guidance() !== "good";
+  }
+  function finish(use: boolean) {
+    accepted = use;
+    baseline = last?.found || last?.tags?.length ? last : null;
+    due = 0;
+    controls(false);
+    resetHands();
+    cameraReady?.(true);
+    message.textContent = prompt;
+    context?.clearRect(0, 0, CAMERA_WIDTH, CAMERA_HEIGHT);
+  }
+  skip.onclick = () => {
+    finish(false);
+  };
+  next.onclick = () => {
+    finish(true);
+  };
+  function startWorker() {
+    const detector = new Worker(
+      new URL("./camera/detection-worker.ts", import.meta.url),
+      { type: "module" },
+    );
+    detector.onmessage = ({
+      data,
+    }: MessageEvent<{ result: Detection; ms: number }>) => {
+      busy = false;
+      runs++;
+      ms = data.ms;
+      last = data.result;
+      publish({
+        kind: "keyboard",
+        t: log.time(scanned),
+        result: last,
+        mirrored: true,
+        imageSize: [sample.width, sample.height],
+        tagSize,
+        blocked,
+      });
+      next.hidden = !setup || guidance() !== "good";
+    };
+    detector.onerror = () => {
+      busy = false;
+      last = null;
+    };
+    return detector;
+  }
+  function warning() {
+    if (detected?.poseSource === "aruco") return "";
+    if (!ready) return prompt;
+    if (far) return pl.camera.adjust;
+    if (!last) return "";
+    if (last.guidance !== "good") return pl.camera.guidance[last.guidance];
+    return baseline && moved(baseline, last) ? pl.camera.adjust : "";
+  }
+  function scan() {
+    if (
+      !active ||
+      !reader ||
+      video.readyState < 2 ||
+      performance.now() < due ||
+      busy
+    )
+      return;
+    scanned = performance.now();
+    due = scanned + 500;
+    blocked = !setup && Boolean(latest?.hands.length);
+    if (
+      sample.width !== video.videoWidth ||
+      sample.height !== video.videoHeight
+    ) {
+      sample.width = video.videoWidth;
+      sample.height = video.videoHeight;
+      preview.style.aspectRatio = `${String(sample.width)} / ${String(sample.height)}`;
+    }
+    reader.drawImage(video, 0, 0);
+    worker ??= startWorker();
+    busy = true;
+    const image = reader.getImageData(0, 0, sample.width, sample.height);
+    worker.postMessage(image, [image.data.buffer]);
+  }
+  video.addEventListener("loadeddata", scan);
+  video.addEventListener("timeupdate", scan);
   return {
+    reset: (keepBaseline) => {
+      worker?.terminate();
+      worker = null;
+      busy = far = ready = false;
+      drift = driftMonitor();
+      if (!keepBaseline) {
+        last = baseline = null;
+        accepted = false;
+        due = 0;
+      }
+    },
+    note: (pitch, frame) => {
+      if (ready) far = drift(pitch, frame, mapping);
+    },
+    calibrated: (on) => {
+      if (ready === on) return;
+      far = false;
+      drift = driftMonitor();
+      ready = on;
+      showPreview(preference ?? !ready);
+    },
+    settingUp: () => setup,
+    detection: () => (accepted ? baseline : null),
     video,
     render: (view) => {
+      if (active !== view.visible) {
+        active = view.visible;
+        worker?.terminate();
+        worker = null;
+        busy = far = false;
+        runs = ms = 0;
+        baseline = null;
+        drift = driftMonitor();
+        ready = false;
+        preference = null;
+        toggle.hidden = false;
+        showPreview(active);
+        accepted = false;
+        last = null;
+        due = 0;
+        controls(active && lab !== "free");
+      }
+      prompt = view.message ?? "";
+      if (lab && prompt === pl.camera.calibrateLow) prompt = "";
+      if (Object.values(pl.camera.errors).some((text) => text === prompt)) {
+        cameraReady?.(false);
+        controls(false);
+        showPreview(false);
+        toggle.hidden = true;
+      }
       container.hidden = !view.visible;
-      message.textContent = view.message ?? "";
+      if (active) scan();
+      message.textContent = setup ? pl.camera.guidance[guidance()] : warning();
       feedback.textContent = view.feedback?.text ?? "";
       if (view.feedback) feedback.dataset["kind"] = view.feedback.kind;
       else delete feedback.dataset["kind"];
       if (context === null) return;
       context.clearRect(0, 0, CAMERA_WIDTH, CAMERA_HEIGHT);
+      if (setup && last?.found) {
+        context.beginPath();
+        for (const p of last.corners)
+          context.lineTo(p.x, (p.y * CAMERA_HEIGHT) / last.height);
+        context.closePath();
+        context.strokeStyle = "#36ff77";
+        context.lineWidth = 2;
+        context.stroke();
+      }
+      for (const tag of last?.tags ?? []) {
+        context.strokeStyle = context.fillStyle = "#ffca28";
+        context.lineWidth = 1.5;
+        context.beginPath();
+        for (const p of tag.corners)
+          context.lineTo(p.x * CAMERA_WIDTH, p.y * CAMERA_HEIGHT);
+        context.closePath();
+        context.stroke();
+        const corner = tag.corners[0];
+        context.font = "bold 13px system-ui";
+        if (corner)
+          context.fillText(
+            String(tag.id),
+            corner.x * CAMERA_WIDTH,
+            corner.y * CAMERA_HEIGHT + 14,
+          );
+      }
       for (const dot of view.dots) {
         context.fillStyle = FINGER_COLOURS[dot.finger - 1] ?? "#fff";
         context.beginPath();
@@ -713,6 +2369,13 @@ function buildCameraPanel(container: HTMLElement): CameraPanel {
           Math.PI * 2,
         );
         context.fill();
+        context.fillStyle = "#fff";
+        context.font = "bold 13px system-ui";
+        context.fillText(
+          String(dot.finger),
+          dot.x * CAMERA_WIDTH + 4,
+          dot.y * CAMERA_HEIGHT - 4,
+        );
       }
     },
   };
@@ -725,14 +2388,78 @@ function browserSchedule(run: () => void, ms: number): () => void {
   };
 }
 
-function buildFingerCheck(container: HTMLElement): FingerCheck {
-  const panel = buildCameraPanel(container);
-  return createFingerCheck({
-    open: () => openSource(panel.video),
+function buildFingerCheck(container: HTMLElement) {
+  const panel = buildCameraPanel(container, () => {
+    const keyboard = panel.detection();
+    reset(true);
+    if (keyboard)
+      publish({
+        kind: "keyboard",
+        t: log.time(),
+        result: keyboard,
+        mirrored: true,
+        imageSize: [panel.video.videoWidth, panel.video.videoHeight],
+        tagSize,
+      });
+  });
+  let session: AbortController | null = null;
+  function reset(keepBaseline = false) {
+    latest = null;
+    mapping = keyboardMap(null, null);
+    panel.reset(keepBaseline);
+    check.reset?.();
+    publish({ kind: "reset", t: log.time() });
+  }
+  const check = createFingerCheck({
+    assigned: (pitch) => {
+      const d = detected?.held.find((d) => d.pitch === pitch);
+      return d ? confident(d, controls.threshold).chosen : null;
+    },
+    onCalibration: (cal) => {
+      if (log.active())
+        log.add({ kind: "calibration", t: log.time(), value: cal });
+      panel.calibrated(cal !== null);
+      mapping = keyboardMap(detected?.calibration ?? cal, panel.detection());
+    },
+    open: async () => {
+      session = new AbortController();
+      const source = await openSource(panel.video, session.signal);
+      return {
+        ...source,
+        detect: (now) => {
+          latest = source.detect(now);
+          if (synthetic)
+            publish({
+              kind: "camera",
+              frame: { ...latest, atMs: log.time(latest.atMs) },
+              estimatedTime: false,
+            });
+          return latest;
+        },
+      };
+    },
     clock: { now: () => performance.now() },
     schedule: browserSchedule,
     render: panel.render,
   });
+  return {
+    ...check,
+    reset,
+    stop: () => {
+      check.stop();
+      session?.abort();
+      session = null;
+      if (log.active()) publish({ kind: "reset", t: log.time() });
+      else resetDetection();
+      latest = null;
+      mapping = keyboardMap(null, null);
+    },
+    press: (...args: Parameters<FingerCheck["press"]>) => {
+      if (panel.settingUp()) return;
+      panel.note(args[0], check.closest?.(args[2]) ?? null);
+      check.press(...args);
+    },
+  };
 }
 
 interface Panel {
@@ -785,14 +2512,18 @@ function buildPanel(
 }
 
 function downloadText(filename: string, text: string): void {
-  const url = URL.createObjectURL(
-    new Blob([text], { type: "application/json" }),
-  );
+  downloadBlob(filename, new Blob([text], { type: "application/json" }));
+}
+
+function downloadBlob(filename: string, blob: Blob): void {
+  const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
   link.download = filename;
   link.click();
-  URL.revokeObjectURL(url);
+  setTimeout(() => {
+    URL.revokeObjectURL(url);
+  }, 1000);
 }
 
 function wireMonitorShortcut(app: { dispatch: (a: AppAction) => void }): void {
@@ -801,6 +2532,20 @@ function wireMonitorShortcut(app: { dispatch: (a: AppAction) => void }): void {
     event.preventDefault();
     app.dispatch("toggleMonitor");
   });
+}
+
+const TOAST_MS = 2200;
+let toastTimer: ReturnType<typeof setTimeout> | undefined;
+
+function showToast(text: string): void {
+  const box = document.getElementById("midi-toast");
+  if (!box) return;
+  box.textContent = text;
+  box.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    box.hidden = true;
+  }, TOAST_MS);
 }
 
 function start(
@@ -821,7 +2566,8 @@ function start(
   let handVisible = false;
   let playing = false;
   const applyKeyboard = (): void => {
-    keyboard.hidden = !keyboardShown(keyboardWanted, handVisible);
+    keyboard.hidden =
+      lab !== "live" && !keyboardShown(keyboardWanted, handVisible);
     stage.show(playing && !handVisible);
   };
   const handStage = buildHandStage(
@@ -830,6 +2576,11 @@ function start(
     (nowMs) => app.frame(nowMs),
     (visible) => {
       handVisible = visible;
+      if (
+        handBox.dataset["state"] === "unavailable" &&
+        !loadOptions(localStorage).cameraCheck
+      )
+        check.stop();
       applyKeyboard();
     },
   );
@@ -844,13 +2595,75 @@ function start(
   const panel = buildPanel(monitorBox, (action) => {
     app.dispatch(action);
   });
+  const check = buildFingerCheck(cameraBox);
+  document.body.classList.toggle("fixture", synthetic);
+  highlight = (pitches) => {
+    for (const pitch of liveTargets) {
+      keyboardView.mark(pitch, "target", false);
+      handStage.mark(pitch, "target", false);
+    }
+    liveTargets = pitches;
+    for (const pitch of liveTargets) {
+      keyboardView.mark(pitch, "target", true);
+      handStage.mark(pitch, "target", true);
+    }
+  };
+  const reviewed = new Set<number>();
+  function reviewKeys(pitches: number[]) {
+    if (lab !== "review") return;
+    for (const pitch of reviewed) handStage.mark(pitch, "pressed", false);
+    reviewed.clear();
+    for (const pitch of pitches) {
+      reviewed.add(pitch);
+      handStage.mark(pitch, "pressed", true);
+    }
+  }
+  function setLab(mode: Lab) {
+    if (playing) return false;
+    highlight([]);
+    if (lab === "live" || lab === "free") check.stop();
+    reviewKeys([]);
+    lab = mode;
+    document.body.dataset["lab"] = lab ?? "";
+    root.hidden = lab !== null;
+    handStage.setCue(null);
+    handStage.show(lab !== null);
+    applyKeyboard();
+    if (lab === "live" || lab === "free") check.start({ low: 60, high: 84 });
+    return true;
+  }
+  const toggleDebugSession =
+    new URLSearchParams(location.search).get("debug") === "1"
+      ? sessionControls(monitorBox, setLab, reviewKeys, check.reset)
+      : undefined;
+  syncRecordingFlag();
+  const togglePositioning = (): void => {
+    const active = lab === "free" || lab === "live";
+    if (!setLab(active ? null : "free")) return;
+    showToast(
+      active ? pl.midiToast.positioningOff : pl.midiToast.positioningOn,
+    );
+  };
+  const toggleRecording = (): void => {
+    const starting = !log.active();
+    if (toggleDebugSession) toggleDebugSession();
+    else if (starting) log.start();
+    else log.stop();
+    syncRecordingFlag();
+    showToast(starting ? pl.midiToast.recordingOn : pl.midiToast.recordingOff);
+  };
   const app = createApp({
+    onToast: showToast,
+    onControl: (command) => {
+      if (command === "togglePositioning") togglePositioning();
+      else toggleRecording();
+    },
     debug: new URLSearchParams(location.search).get("debug") === "1",
     renderMonitor: panel.show,
     download: downloadText,
     fetch: (url, init) => fetch(url, init),
     schedule: browserSchedule,
-    requestMidi: midiRequester(),
+    requestMidi: offline ? null : midiRequester(),
     storage: localStorage,
     songs,
     synth: browserSynth(),
@@ -859,15 +2672,46 @@ function start(
     onMidiIn: (count) => {
       root.dataset["midiIn"] = String(count);
     },
+    onRawNote: (bytes, stamp) => {
+      if (lab === "review") return;
+      const message = parseMessage(bytes);
+      if (message.kind === "other") {
+        if (log.active())
+          log.add({
+            kind: "midiRaw",
+            event: { t: log.time(stamp), data: [...bytes] },
+          });
+        return;
+      }
+      if (synthetic) check.closest?.(stamp);
+      publish({
+        kind: "midi",
+        message,
+        event: { t: log.time(stamp), data: [...bytes] },
+      });
+    },
+    onSound: (source, data, stamp) => {
+      if (log.active())
+        log.add({
+          kind: "sound",
+          source,
+          t: log.time(stamp),
+          data: [...data],
+          message: parseMessage(data),
+        });
+    },
     onTarget: link.setTargets,
-    onHand: handStage.setCue,
-    check: buildFingerCheck(cameraBox),
+    onHand: (next) => {
+      handStage.setCue(next);
+    },
+    check,
+    trackHands,
     onNoteIndex: (index) => {
       root.dataset["noteIndex"] = String(index);
     },
     render: (view) => {
       playing = view.screen === "play";
-      handStage.show(view.handView);
+      handStage.show(lab !== null || view.handView);
       keyboardWanted = view.keyboardVisible;
       applyKeyboard();
       drawView(
@@ -913,6 +2757,9 @@ function start(
           onTreeCheck: (text) => {
             app.checkTree(text);
           },
+          onMidiControls: (on) => {
+            app.setMidiControls(on);
+          },
           onAction: (action) => {
             app.dispatch(action);
           },
@@ -921,7 +2768,12 @@ function start(
     },
   });
   wireMonitorShortcut(app);
-  void hasCamera().then(app.setCameraAvailable);
+  if (!offline)
+    void hasCamera().then((found) => {
+      cameraFound = found;
+      app.setCameraAvailable(found);
+      if (found && log.active() && !lab && !cameraStream) setLab("free");
+    });
   setInterval(() => {
     app.tick();
   }, TICK_MS);

@@ -5,7 +5,7 @@ import {
   PlaneGeometry,
   SRGBColorSpace,
 } from "three";
-import { WHITE_PITCHES } from "../hand/layout";
+import { centreX, width } from "./keyboard";
 import { colourOf, isBlackKey } from "../notes/colours";
 import { BLACK_PAD_HEIGHT_RATIO } from "../render/layout";
 import type { PadEffect, PadEffects } from "../render/pads";
@@ -13,13 +13,13 @@ import { paintPad } from "./feedback";
 import { HIT_Z } from "./timing";
 
 export const HIT_LINE_DEPTH = 0.1;
-export const HIT_LINE_HEIGHT = 0.12;
+const HIT_LINE_HEIGHT = 0.12;
 export const HIT_LINE_LIFT = 0.3;
 export const PAD_MARGIN = 0.06;
-export const WHITE_PAD_WIDTH = 0.82;
-export const BLACK_PAD_WIDTH = 0.48;
-export const PAD_LIFT = 0.01;
-export const FRAME_WIDTH = 0.06;
+const WHITE_PAD_WIDTH = 0.82;
+const BLACK_PAD_WIDTH = 0.48;
+const PAD_LIFT = 0.01;
+const FRAME_WIDTH = 0.06;
 
 const DARK_PAD = "#212121";
 const HIT_LINE_COLOUR = "#ffffff";
@@ -40,7 +40,7 @@ export function padColour(pitch: number): string {
   return isBlackKey(pitch) ? DARK_PAD : colourOf(pitch);
 }
 
-export interface KeyTop {
+interface KeyTop {
   centreZ: number;
   topY: number;
 }
@@ -85,11 +85,11 @@ export function createTrack(keyBackZ: number): Track {
   const padGeometry = planes(row, 0);
   const frameGeometry = planes(row, FRAME_WIDTH);
   const hitLine = new Mesh(
-    new BoxGeometry(WHITE_PITCHES.length, HIT_LINE_HEIGHT, HIT_LINE_DEPTH),
+    new BoxGeometry(width, HIT_LINE_HEIGHT, HIT_LINE_DEPTH),
     new MeshBasicMaterial({ color: HIT_LINE_COLOUR }),
   );
   hitLine.position.set(
-    WHITE_PITCHES.length / 2,
+    centreX,
     HIT_LINE_LIFT + HIT_LINE_HEIGHT / 2,
     HIT_Z + HIT_LINE_DEPTH / 2,
   );

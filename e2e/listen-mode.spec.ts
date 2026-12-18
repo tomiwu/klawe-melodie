@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openSettings } from "./settings";
 import { songById } from "../test/support/songs";
 import { installFakeMidi, sentMessages } from "./replay";
 
@@ -19,12 +20,13 @@ test("Posłuchaj: the app plays Wśród nocnej ciszy on the saved channel", asyn
   await page.clock.install();
   await page.goto("./");
   await expect(page.getByText("Klawiatura podłączona: GO:KEYS")).toBeVisible();
+  await openSettings(page);
+  await page.getByRole("switch", { name: "Pokaż ułożenie rąk" }).uncheck();
+  await page.getByRole("button", { name: "Posłuchaj", exact: true }).click();
+  await page.locator('input[data-id="speed"]').fill("100");
   await page
     .getByRole("button", { name: "Wśród nocnej ciszy", exact: true })
     .click();
-  await page.getByRole("button", { name: "Posłuchaj", exact: true }).click();
-  await page.locator('input[data-id="speed"]').fill("100");
-  await page.getByRole("button", { name: "Graj" }).click();
   await expect(
     page.getByRole("heading", { name: "Wśród nocnej ciszy" }),
   ).toBeVisible();

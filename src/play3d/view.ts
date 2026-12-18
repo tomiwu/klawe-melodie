@@ -12,7 +12,7 @@ export function cappedPixelRatio(ratio: number): number {
   return Math.min(Math.max(ratio, 1), MAX_PIXEL_RATIO);
 }
 
-export interface RendererLike {
+interface RendererLike {
   render: (scene: Scene, camera: Camera) => void;
 }
 

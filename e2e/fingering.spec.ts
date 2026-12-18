@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { openSettings } from "./settings";
 import { planTwoHands } from "../src/hand/two-hands";
 import { songById } from "../test/support/songs";
 import { installFakeMidi, replay } from "./replay";
@@ -16,10 +17,10 @@ async function openHome(page: Page): Promise<void> {
 }
 
 async function startCichaNoc(page: Page, method: string): Promise<void> {
+  await openSettings(page);
   await page.getByRole("switch", { name: HAND_VIEW }).check();
   await page.getByRole("button", { name: method, exact: true }).click();
   await page.getByRole("button", { name: "Cicha noc", exact: true }).click();
-  await page.getByRole("button", { name: "Graj" }).click();
   await expect(page.locator(HAND)).toHaveAttribute("data-state", "ready");
 }
 
@@ -39,9 +40,7 @@ async function watchHands(page: Page): Promise<void> {
 }
 
 const handsSeen = (page: Page) =>
-  page.evaluate(() =>
-    [...(window as unknown as { __handSeen: Set<string> }).__handSeen].sort(),
-  );
+  page.evaluate(() => [...window.__handSeen].sort());
 
 const bars = (page: Page) => page.evaluate(() => window.__playBars?.() ?? []);
 
@@ -51,6 +50,7 @@ test("the home screen has Palcowanie with three methods, one hand by default, an
   page,
 }) => {
   await openHome(page);
+  await openSettings(page);
   await expect(page.getByText("Palcowanie", { exact: true })).toBeVisible();
   const one = page.getByRole("button", { name: "Jedna ręka", exact: true });
   const two = page.getByRole("button", {
@@ -62,6 +62,7 @@ test("the home screen has Palcowanie with three methods, one hand by default, an
   await two.click();
   await expect(two).toHaveAttribute("aria-pressed", "true");
   await page.reload();
+  await openSettings(page);
   await expect(
     page.getByRole("button", { name: "Dwie ręce na zmianę", exact: true }),
   ).toHaveAttribute("aria-pressed", "true");

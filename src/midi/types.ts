@@ -5,11 +5,18 @@ export interface MidiPortLike {
 }
 
 export interface MidiMessageEventLike {
+  readonly timeStamp?: number;
   readonly data: Uint8Array | null;
 }
 
+type MidiStateHandler = { handle(event?: unknown): void }["handle"];
+
+type MidiHandler = {
+  handle(event: MidiMessageEventLike): void;
+}["handle"];
+
 export interface MidiInputLike extends MidiPortLike {
-  onmidimessage: ((event: MidiMessageEventLike) => void) | null;
+  onmidimessage: MidiHandler | null;
 }
 
 export interface MidiOutputLike extends MidiPortLike {
@@ -23,7 +30,7 @@ interface MidiPortMapLike<T> {
 export interface MidiAccessLike {
   readonly inputs: MidiPortMapLike<MidiInputLike>;
   readonly outputs: MidiPortMapLike<MidiOutputLike>;
-  onstatechange: (() => void) | null;
+  onstatechange: MidiStateHandler | null;
 }
 
 export type MidiSink = Pick<MidiOutputLike, "send">;

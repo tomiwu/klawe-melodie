@@ -21,7 +21,8 @@
     "test": "vitest run --coverage",
     "crap": "bash scripts/crap.sh",
     "test:e2e": "playwright test",
-    "precommit": "bash scripts/precommit.sh"
+    "precommit": "bash scripts/precommit.sh",
+    "test:sim": "playwright test e2e/gameplay-sim.spec.ts"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
@@ -32,6 +33,7 @@
     "@vitest/coverage-v8": "5.1.2",
     "eslint": "10.17.0",
     "eslint-config-prettier": "10.2.0",
+    "jpeg-js": "0.4.4",
     "prettier": "3.10.3",
     "typescript": "6.0.3",
     "typescript-7": "npm:typescript@7.0.2",

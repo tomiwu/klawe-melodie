@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
+import { openSettings } from "./settings";
 import { installFakeMidi, removeWebMidi } from "./fake-midi";
 import { replay } from "./replay";
 
@@ -49,6 +50,7 @@ test("the keyboard is shown without a MIDI input", async ({ page }) => {
   await removeWebMidi(page);
   await page.goto("./");
   await expect(page.locator("#keyboard")).toBeVisible();
+  await openSettings(page);
   await expect(page.getByRole("switch", SWITCH)).toBeChecked();
   expect(await keyboardHeight(page)).toBeGreaterThan(0);
 });
@@ -58,6 +60,7 @@ test("the keyboard is hidden with a MIDI input", async ({ page }) => {
   await page.goto("./");
   await expect(page.getByText("Klawiatura podłączona: GO:KEYS")).toBeVisible();
   await expect(page.locator("#keyboard")).toBeHidden();
+  await openSettings(page);
   await expect(page.getByRole("switch", SWITCH)).not.toBeChecked();
 });
 
@@ -67,6 +70,7 @@ test("the switch hides the keyboard and its height becomes 0", async ({
   await removeWebMidi(page);
   await page.goto("./");
   expect(await keyboardHeight(page)).toBeGreaterThan(0);
+  await openSettings(page);
   await page.getByRole("switch", SWITCH).click();
   await expect(page.locator("#keyboard")).toHaveCSS("display", "none");
   expect(await keyboardHeight(page)).toBe(0);
@@ -79,6 +83,7 @@ test("the switch shows the keyboard when a MIDI input is connected", async ({
 }) => {
   await installFakeMidi(page);
   await page.goto("./");
+  await openSettings(page);
   await page.getByRole("switch", SWITCH).click();
   await expect(page.locator("#keyboard")).toBeVisible();
 });
@@ -131,7 +136,6 @@ test("computer keys play Cicha noc above C5 and end with Brawo!", async ({
   await removeWebMidi(page);
   await page.goto("./");
   await page.getByRole("button", { name: "Cicha noc", exact: true }).click();
-  await page.getByRole("button", { name: "Graj" }).click();
   await expect(page.getByRole("heading", { name: "Cicha noc" })).toBeVisible();
   const song = JSON.parse(
     readFileSync("public/songs/cicha-noc.json", "utf8"),

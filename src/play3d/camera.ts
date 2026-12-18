@@ -1,14 +1,13 @@
-import { WHITE_PITCHES } from "../hand/layout";
+import { centreX as CENTRE_X, width } from "./keyboard";
 
 export const FOV = 16;
-export const ELEVATION_DEG = 40;
+export const ELEVATION_DEG = 50;
 export const KEYBOARD_FRONT_Z = 3.4;
 export const KEYBOARD_BACK_Z = -3.4;
 export const VISIBLE_LANE_LENGTH = 12;
 
-const HALF_WIDTH = WHITE_PITCHES.length / 2 + 1;
-const CENTRE_X = WHITE_PITCHES.length / 2;
-const BOTTOM_MARGIN = 0.9;
+const HALF_WIDTH = width / 2 + 1;
+const BOTTOM_MARGIN = 0.8;
 
 export interface CameraFit {
   distance: number;

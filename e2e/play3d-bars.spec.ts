@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { openSettings } from "./settings";
 import { songById } from "../test/support/songs";
 import { HIT_Z, UNITS_PER_SECOND } from "../src/play3d/timing";
 import { installFakeMidi, replay } from "./replay";
@@ -25,11 +26,11 @@ async function open3d(
   }
   await page.goto("./");
   await expect(page.getByText("Klawiatura podłączona: GO:KEYS")).toBeVisible();
+  await openSettings(page);
   await page.getByRole("switch", { name: OPTION }).check();
-  await page.getByRole("button", { name: song, exact: true }).click();
   await page.getByRole("button", { name: mode, exact: true }).click();
   if (clock) await page.locator('input[data-id="speed"]').fill("100");
-  await page.getByRole("button", { name: "Graj" }).click();
+  await page.getByRole("button", { name: song, exact: true }).click();
   await expect(page.locator(HAND)).toHaveAttribute("data-state", "ready");
 }
 

@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { createFakeCanvas } from "../../test/support/fake-canvas";
+import {
+  createFakeCanvas,
+  createFakeSource,
+} from "../../test/support/fake-canvas";
 import { BADGE_SIZE_PX, NO_BADGES, createBadges } from "./badges";
 
 function setup(withContext = true) {
@@ -7,11 +10,7 @@ function setup(withContext = true) {
   const badges = createBadges(() => {
     const context = createFakeCanvas();
     contexts.push(context);
-    return {
-      width: 0,
-      height: 0,
-      getContext: () => (withContext ? context : null),
-    } as unknown as HTMLCanvasElement;
+    return createFakeSource(withContext ? context : null);
   });
   return { badges, contexts };
 }

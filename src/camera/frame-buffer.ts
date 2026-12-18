@@ -20,7 +20,9 @@ export function createFrameBuffer(windowMs: number): FrameBuffer {
       );
     },
     closest: (atMs, maxGapMs) => {
-      const sorted = [...frames].sort((a, b) => gap(a, atMs) - gap(b, atMs));
+      const sorted = frames
+        .toReversed()
+        .sort((a, b) => gap(a, atMs) - gap(b, atMs));
       const best = sorted[0];
       return best !== undefined && gap(best, atMs) <= maxGapMs ? best : null;
     },

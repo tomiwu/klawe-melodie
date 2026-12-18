@@ -28,6 +28,9 @@ declare global {
       pulse: number;
       wrong: number;
     }[];
+    __handSeen: Set<string>;
+    __padSeen: { flash: number; wrong: number; pulse: number; glow: number };
+    __midiSend: (data: number[]) => void;
     __midiReplay: (recording: Recording, factor?: number) => Promise<void>;
   }
 }
@@ -60,6 +63,9 @@ export async function installFakeMidi(
       inputs: new Map([[input.id, input]]),
       outputs: new Map([[output.id, output]]),
       onstatechange: null,
+    };
+    window.__midiSend = (data) => {
+      input.onmidimessage?.({ data: Uint8Array.from(data) });
     };
     window.__midiReplay = (recording, factor = 1) =>
       new Promise((resolve) => {

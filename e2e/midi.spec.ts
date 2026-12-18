@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openSettings } from "./settings";
 import { installFakeMidi, removeWebMidi } from "./fake-midi";
 
 const NOTE_ON_CHANNEL_3 = 0x92;
@@ -8,6 +9,7 @@ test("shows the connected keyboard", async ({ page }) => {
   await installFakeMidi(page, "GO:KEYS");
   await page.goto("./");
   await expect(page.getByText("Klawiatura podłączona: GO:KEYS")).toBeVisible();
+  await openSettings(page);
   await expect(
     page.getByRole("button", { name: "Sprawdź kanał" }),
   ).toBeVisible();
@@ -19,6 +21,7 @@ test("shows the Polish message without Web MIDI", async ({ page }) => {
   await expect(
     page.getByText("Ta przeglądarka nie obsługuje MIDI. Użyj Chrome lub Edge."),
   ).toBeVisible();
+  await openSettings(page);
   await expect(page.getByRole("button", { name: "Sprawdź kanał" })).toHaveCount(
     0,
   );
@@ -27,6 +30,7 @@ test("shows the Polish message without Web MIDI", async ({ page }) => {
 test("the probe finds channel 3 and saves it", async ({ page }) => {
   await installFakeMidi(page, "GO:KEYS");
   await page.goto("./");
+  await openSettings(page);
   await page.getByRole("button", { name: "Sprawdź kanał" }).click();
   await page.waitForFunction(
     (status) => window.__midiOut.some((m) => m[0] === status && m[2] !== 0),

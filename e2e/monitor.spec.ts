@@ -1,9 +1,39 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import { validateRecording } from "../src/midi/recording";
+import { readSession } from "../src/tracking/session";
 import { installFakeMidi, replay } from "./replay";
 
 const PANEL = "#monitor";
+
+test("each tracking row identifies one exported note, also on replay", async ({
+  page,
+}) => {
+  await installFakeMidi(page);
+  await page.goto("./?debug=1");
+  await expect(page.getByText("Klawiatura podłączona: GO:KEYS")).toBeVisible();
+  const click = (name: string) =>
+    page.getByRole("button", { name, exact: true }).click();
+  await click("Nagraj sesję");
+  await replay(page, "scale-c-major", 0.1);
+  await click("Zatrzymaj sesję");
+  const download = page.waitForEvent("download");
+  await click("Zapisz sesję");
+  const log = readSession(readFileSync(await (await download).path(), "utf8"));
+  const notes = log.entries.filter((e) => e.kind === "midi");
+  expect(notes).toHaveLength(16);
+  const rows = page.locator("#monitor details summary");
+  const check = async () => {
+    await expect(rows).toHaveCount(notes.length);
+    for (const [index, e] of notes.entries())
+      await expect(rows.nth(index)).toContainText(
+        `#${String(e.seq)} · ${String(e.event.data[1])} · ${e.event.t.toFixed(1)} ms`,
+      );
+  };
+  await check();
+  await click("Odtwórz");
+  await check();
+});
 
 test("the panel is not visible by default", async ({ page }) => {
   await installFakeMidi(page);

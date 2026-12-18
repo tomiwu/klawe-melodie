@@ -66,6 +66,7 @@ export interface Options {
   cameraCheck: boolean;
   tree: boolean;
   treeAddress: string;
+  midiControls: boolean;
 }
 
 export const DEFAULT_OPTIONS: Options = {
@@ -73,11 +74,12 @@ export const DEFAULT_OPTIONS: Options = {
   speed: 60,
   hints: true,
   program: 0,
-  handView: false,
+  handView: true,
   fingering: "oneHand",
   cameraCheck: false,
   tree: false,
   treeAddress: DEFAULT_TREE_ADDRESS,
+  midiControls: true,
 };
 
 export function normaliseSpeed(value: unknown): number {
@@ -117,7 +119,7 @@ function isBoolean(value: unknown): value is boolean {
   return typeof value === "boolean";
 }
 
-export function normaliseAddress(value: unknown): string {
+function normaliseAddress(value: unknown): string {
   const result = typeof value === "string" ? parseAddress(value) : null;
   return result?.ok === true ? result.address : DEFAULT_TREE_ADDRESS;
 }
@@ -132,8 +134,16 @@ function valid<T>(
 
 export function loadOptions(storage: StorageLike): Options {
   const stored = parseObject(storage.getItem(OPTIONS_KEY));
-  const { mode, hints, program, handView, fingering, cameraCheck, tree } =
-    DEFAULT_OPTIONS;
+  const {
+    mode,
+    hints,
+    program,
+    handView,
+    fingering,
+    cameraCheck,
+    tree,
+    midiControls,
+  } = DEFAULT_OPTIONS;
   return {
     mode: valid(stored["mode"], isMode, mode),
     speed: normaliseSpeed(stored["speed"]),
@@ -144,6 +154,7 @@ export function loadOptions(storage: StorageLike): Options {
     cameraCheck: valid(stored["cameraCheck"], isBoolean, cameraCheck),
     tree: valid(stored["tree"], isBoolean, tree),
     treeAddress: normaliseAddress(stored["treeAddress"]),
+    midiControls: valid(stored["midiControls"], isBoolean, midiControls),
   };
 }
 

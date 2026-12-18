@@ -2,7 +2,7 @@ import { WHITE_PITCHES } from "./layout";
 import { planStates } from "./planner";
 import type { HandStep } from "./positions";
 
-export const HAND_KEYS = 5;
+const HAND_KEYS = 5;
 const WINDOW_KEYS = HAND_KEYS * 2;
 const WINDOWS = WHITE_PITCHES.length - WINDOW_KEYS + 1;
 

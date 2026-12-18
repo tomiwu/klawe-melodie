@@ -112,11 +112,12 @@ describe("game options (PRD D6, D11, D12)", () => {
       speed: 60,
       hints: true,
       program: 0,
-      handView: false,
+      handView: true,
       fingering: "oneHand",
       cameraCheck: false,
       tree: false,
       treeAddress: "192.168.20.12",
+      midiControls: true,
     });
     expect(loadOptions(fakeStorage())).toEqual(DEFAULT_OPTIONS);
   });
@@ -133,6 +134,7 @@ describe("game options (PRD D6, D11, D12)", () => {
       cameraCheck: true,
       tree: true,
       treeAddress: "choinka.local:8080",
+      midiControls: false,
     } as const;
     saveOptions(storage, options);
     expect(JSON.parse(storage.data[OPTIONS_KEY] ?? "")).toEqual(options);
@@ -162,11 +164,12 @@ describe("game options (PRD D6, D11, D12)", () => {
       speed: 60,
       hints: false,
       program: 0,
-      handView: false,
+      handView: true,
       fingering: "oneHand",
       cameraCheck: false,
       tree: false,
       treeAddress: "192.168.20.12",
+      midiControls: true,
     });
   });
 
@@ -175,7 +178,7 @@ describe("game options (PRD D6, D11, D12)", () => {
     expect(loadOptions(fakeStorage({ [OPTIONS_KEY]: on })).handView).toBe(true);
     const bad = JSON.stringify({ handView: "yes" });
     expect(loadOptions(fakeStorage({ [OPTIONS_KEY]: bad })).handView).toBe(
-      false,
+      true,
     );
   });
 
@@ -268,7 +271,14 @@ describe("tree options (issue 59)", () => {
       ...old,
       tree: false,
       treeAddress: "192.168.20.12",
+      midiControls: true,
     });
+  });
+
+  it("keeps a stored MIDI controls switch and replaces a bad one", () => {
+    expect(load({ midiControls: false }).midiControls).toBe(false);
+    expect(load({ midiControls: "no" }).midiControls).toBe(true);
+    expect(load({}).midiControls).toBe(true);
   });
 
   it("keeps a stored switch and replaces a bad one", () => {

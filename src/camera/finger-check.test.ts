@@ -89,6 +89,36 @@ const flush = async (): Promise<void> => {
 };
 
 describe("createFingerCheck", () => {
+  it("starts calibration again on the same open stream without an old frame", async () => {
+    const fake = fakeSource(() => frameOf(0));
+    const test = setup(() => Promise.resolve(fake.source));
+    test.check.reset?.();
+    test.check.start(range);
+    await flush();
+    expect(test.check.closest?.(0)).not.toBeNull();
+    test.check.reset?.();
+    expect(test.check.closest?.(0)).toBeNull();
+    expect(test.last()).toMatchObject({
+      message: pl.camera.calibrateLow,
+      dots: [],
+      feedback: null,
+    });
+    expect(fake.state.closed).toBe(0);
+    test.advance(100);
+    expect(test.check.closest?.(100)).not.toBeNull();
+  });
+  it("samples a synthetic pose between delayed ticks without reusing stale camera data", async () => {
+    for (const sampleOnDemand of [false, true]) {
+      const { source } = fakeSource(() => frameOf(0));
+      const test = setup(() => Promise.resolve({ ...source, sampleOnDemand }));
+      test.check.start(range);
+      await flush();
+      expect(test.check.closest?.(378)).toEqual(
+        sampleOnDemand ? frameOf(378) : null,
+      );
+    }
+  });
+
   it("shows nothing and loads nothing before start", () => {
     let opened = 0;
     const test = setup(() => {

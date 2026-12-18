@@ -1,6 +1,6 @@
 import { CanvasTexture, SRGBColorSpace, type Texture } from "three";
 import { badgeLook } from "../hand/badge-look";
-import type { CanvasLike } from "../render/blocks";
+import type { CanvasSource, PaintTarget } from "./canvas-source";
 import type { Hand } from "../songs/types";
 
 export const BADGE_SIZE_PX = 128;
@@ -15,13 +15,13 @@ export interface BadgeSet {
 }
 
 function paint(
-  canvas: HTMLCanvasElement,
+  canvas: PaintTarget,
   finger: number,
   hand: Hand | null,
 ): boolean {
   canvas.width = BADGE_SIZE_PX;
   canvas.height = BADGE_SIZE_PX;
-  const context = canvas.getContext("2d") as unknown as CanvasLike | null;
+  const context = canvas.getContext("2d");
   if (context === null) return false;
   const middle = BADGE_SIZE_PX / 2;
   const look = badgeLook(finger, hand);
@@ -46,13 +46,13 @@ export function badgeKey(
   return `${hand ?? "-"}${String(finger)}`;
 }
 
-export function createBadges(makeCanvas: () => HTMLCanvasElement): BadgeSet {
+export function createBadges(makeCanvas: () => CanvasSource): BadgeSet {
   const textures = new Map<string, Texture>();
   for (const hand of HANDS) {
     for (const finger of FINGERS) {
-      const canvas = makeCanvas();
-      if (!paint(canvas, finger, hand)) continue;
-      const texture = new CanvasTexture(canvas);
+      const source = makeCanvas();
+      if (!paint(source.target, finger, hand)) continue;
+      const texture = new CanvasTexture(source.image);
       texture.colorSpace = SRGBColorSpace;
       textures.set(badgeKey(finger, hand), texture);
     }

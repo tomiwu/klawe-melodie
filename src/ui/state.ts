@@ -2,7 +2,6 @@ import {
   isFingering,
   isProgram,
   normaliseSpeed,
-  type FingeringMethod,
   type Mode,
   type Options,
 } from "../settings";
@@ -69,15 +68,19 @@ export function setCameraCheck(state: UiState, cameraCheck: boolean): UiState {
   return withOptions(state, { cameraCheck });
 }
 
-export function setFingering(
-  state: UiState,
-  fingering: FingeringMethod,
-): UiState {
+export function setFingering(state: UiState, fingering: string): UiState {
   return isFingering(fingering) ? withOptions(state, { fingering }) : state;
 }
 
 export function setTree(state: UiState, tree: boolean): UiState {
   return withOptions(state, { tree });
+}
+
+export function setMidiControls(
+  state: UiState,
+  midiControls: boolean,
+): UiState {
+  return withOptions(state, { midiControls });
 }
 
 export function setTreeAddress(state: UiState, text: string): UiState {

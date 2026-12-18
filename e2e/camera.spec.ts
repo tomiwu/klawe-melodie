@@ -1,5 +1,12 @@
 import { expect, test, type Page, type Request } from "@playwright/test";
+import { openSettings } from "./settings";
 import { installFakeMidi } from "./replay";
+import { readFileSync } from "node:fs";
+declare global {
+  interface Window {
+    __keyboardDetection: () => { runs: number; ms: number; guidance: string };
+  }
+}
 
 const LABEL = "Sprawdzaj palce kamerą";
 const FAKE_CAMERA = [
@@ -31,24 +38,83 @@ test.describe("without a camera", () => {
     const seen = watchRequests(page);
     await page.goto("./");
     await expect(page.getByRole("button", { name: "Graj" })).toBeVisible();
+    await openSettings(page);
     await expect(page.getByRole("switch", { name: LABEL })).toHaveCount(0);
     expect(cameraFiles(seen)).toEqual([]);
   });
 });
 
 test.describe("with a fake camera", () => {
-  test("the option is off by default and loads nothing until it is on", async ({
+  test("outlines the keyboard and continues to calibration", async ({
+    page,
+  }) => {
+    await installFakeMidi(page);
+    await page.addInitScript(
+      (src) => {
+        navigator.mediaDevices.getUserMedia = async () => {
+          const image = new Image();
+          image.src = src;
+          await image.decode();
+          const canvas = document.createElement("canvas");
+          canvas.width = 320;
+          canvas.height = 240;
+          const stream = canvas.captureStream();
+          canvas.getContext("2d")?.drawImage(image, 0, 0, 320, 240);
+          return stream;
+        };
+      },
+      `data:image/jpeg;base64,${readFileSync("test/fixtures/camera/cam-1.jpg").toString("base64")}`,
+    );
+    await page.goto("./");
+    await openSettings(page);
+    await page.getByRole("switch", { name: LABEL }).check();
+    await page.getByRole("button", { name: "Graj" }).click();
+    await expect(page.locator("#camera")).toContainText("Widzę klawiaturę");
+    const preview = page.locator("#camera video");
+    await expect(preview).toBeVisible();
+    await page.getByRole("button", { name: "Ukryj podgląd" }).click();
+    await expect(preview).toBeHidden();
+    await page.getByRole("button", { name: "Dalej", exact: true }).click();
+    await expect(page.locator("#camera")).toContainText("najniższy");
+    await expect(preview).toBeHidden();
+    await page.getByRole("button", { name: "Pokaż podgląd" }).click();
+    await expect(preview).toBeVisible();
+    await expect(page.locator("#camera")).not.toHaveClass("setup");
+    const runs = () => page.evaluate(() => window.__keyboardDetection().runs);
+    await expect.poll(runs).toBeGreaterThan(await runs());
+    console.log(
+      "Detector worker ms",
+      await page.evaluate(() => window.__keyboardDetection().ms),
+    );
+  });
+  test("the finger check is off by default, and tracking off loads no camera", async ({
     page,
   }) => {
     const seen = watchRequests(page);
     await installFakeMidi(page);
     await page.goto("./");
+    await openSettings(page);
     const option = page.getByRole("switch", { name: LABEL });
     await expect(option).toBeVisible();
     await expect(option).not.toBeChecked();
+    const track = page.getByRole("switch", { name: "Śledź dłonie w 3D" });
+    await expect(track).toBeChecked();
+    await track.uncheck();
     await page.getByRole("button", { name: "Graj" }).click();
     await expect(page.locator("#camera")).toBeHidden();
     expect(cameraFiles(seen)).toEqual([]);
+  });
+
+  test("tracking is on by default and shows Ustaw kamerę at the start of play", async ({
+    page,
+  }) => {
+    await installFakeMidi(page);
+    await page.goto("./");
+    await page.getByRole("button", { name: "Graj" }).click();
+    await expect(page.getByText("Ustaw kamerę", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Pomiń", exact: true }).click();
+    await expect(page.locator("#camera")).not.toHaveClass("setup");
+    await expect(page.locator("#hand")).toHaveAttribute("data-state", "ready");
   });
 
   test("asks for the lowest key, measures the time per frame, and stops the camera", async ({
@@ -57,14 +123,21 @@ test.describe("with a fake camera", () => {
     const seen = watchRequests(page);
     await installFakeMidi(page);
     await page.goto("./");
+    await openSettings(page);
     await page.getByRole("switch", { name: LABEL }).check();
     await page.getByRole("button", { name: "Cicha noc", exact: true }).click();
-    await page.getByRole("button", { name: "Graj" }).click();
+    await expect(page.getByText("Ustaw kamerę", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Pomiń", exact: true }).click();
     await expect(page.locator("#camera")).toContainText(
       "Naciśnij palcem wskazującym najniższy klawisz",
       { timeout: 60_000 },
     );
     const video = page.locator("#camera video");
+    await expect(video).toHaveCSS("transform", "matrix(-1, 0, 0, 1, 0, 0)");
+    await expect(page.locator("#camera .preview")).toHaveCSS(
+      "transform",
+      "none",
+    );
     await expect(video).toHaveAttribute("data-frame-ms", /^\d+$/);
     const samples: number[] = [];
     for (let i = 0; i < 20; i += 1) {

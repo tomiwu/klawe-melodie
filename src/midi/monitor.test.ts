@@ -41,7 +41,7 @@ describe("createMonitor ring buffer", () => {
 
   it("keeps only the last 50 messages", () => {
     const monitor = createMonitor();
-    for (let n = 0; n < MONITOR_SIZE + 5; n += 1) monitor.add("in", n, [0xf8]);
+    for (let n = 0; n < MONITOR_SIZE + 5; n += 1) monitor.add("in", n, [0xfa]);
     const entries = monitor.entries();
     expect(MONITOR_SIZE).toBe(50);
     expect(entries).toHaveLength(50);
@@ -84,12 +84,16 @@ describe("createMonitor recording", () => {
     });
   });
 
-  it("exports while it records", () => {
+  it("records clock packets without removing notes from the list", () => {
     const monitor = createMonitor();
+    monitor.add("in", 0, [0x90, 60, 90]);
     monitor.startRecording(0);
-    monitor.add("in", 1, [0xf8]);
+    for (let n = 1; n <= MONITOR_SIZE; n++) monitor.add("in", n, [0xf8]);
     expect(monitor.isRecording()).toBe(true);
-    expect(monitor.exportRecording("x")?.events).toHaveLength(1);
+    expect(monitor.exportRecording("x")?.events).toHaveLength(MONITOR_SIZE);
+    expect(monitor.entries()).toEqual([
+      { direction: "in", t: 0, text: "Note On ch1 C4 v90" },
+    ]);
   });
 
   it("a new recording replaces the old one", () => {

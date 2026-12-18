@@ -71,7 +71,8 @@ function dropDuplicates(entries: readonly Entry[]): LoadResult {
 async function loadIds(fetchText: FetchText, base: string): Promise<unknown[]> {
   const ids = await fetchJson(fetchText, `${base}songs/index.json`);
   if (!Array.isArray(ids)) throw new Error("the list is not an array");
-  return ids as unknown[];
+  const list: unknown[] = ids;
+  return list;
 }
 
 export async function loadSongs(

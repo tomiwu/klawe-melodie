@@ -1,4 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
+import { openSettings } from "./settings";
+import { blockWebgl } from "./no-webgl";
 import { installFakeMidi, replay } from "./replay";
 
 const HAND = "#hand";
@@ -8,19 +10,25 @@ async function openCichaNoc(page: Page, handView: boolean): Promise<void> {
   await installFakeMidi(page);
   await page.goto("./");
   await expect(page.getByText("Klawiatura podłączona: GO:KEYS")).toBeVisible();
-  if (handView) await page.getByRole("switch", { name: OPTION }).check();
+  await openSettings(page);
+  const option = page.getByRole("switch", { name: OPTION });
+  if (handView) await option.check();
+  else await option.uncheck();
   await page.getByRole("button", { name: "Cicha noc", exact: true }).click();
-  await page.getByRole("button", { name: "Graj" }).click();
   await expect(page.getByRole("heading", { name: "Cicha noc" })).toBeVisible();
 }
 
-test("the option is off by default and survives a reload", async ({ page }) => {
+test("the option is on by default and the off choice survives a reload", async ({
+  page,
+}) => {
   await page.goto("./");
+  await openSettings(page);
   const option = page.getByRole("switch", { name: OPTION });
-  await expect(option).not.toBeChecked();
-  await option.check();
+  await expect(option).toBeChecked();
+  await option.uncheck();
   await page.reload();
-  await expect(page.getByRole("switch", { name: OPTION })).toBeChecked();
+  await openSettings(page);
+  await expect(page.getByRole("switch", { name: OPTION })).not.toBeChecked();
 });
 
 test("option off: no hand view and no 3D scene", async ({ page }) => {
@@ -76,20 +84,7 @@ test("option on: the replayed song still ends with Brawo!", async ({
 test("no WebGL: the hand view stays hidden and the app works", async ({
   page,
 }) => {
-  await page.addInitScript(() => {
-    // eslint-disable-next-line @typescript-eslint/unbound-method
-    const original = HTMLCanvasElement.prototype.getContext;
-    HTMLCanvasElement.prototype.getContext = function (
-      this: HTMLCanvasElement,
-      type: string,
-      ...rest: unknown[]
-    ) {
-      if (/webgl/.test(type)) return null;
-      return (
-        original as (this: HTMLCanvasElement, ...args: unknown[]) => unknown
-      ).call(this, type, ...rest);
-    } as typeof original;
-  });
+  await blockWebgl(page);
   await openCichaNoc(page, true);
   await expect(page.locator(HAND)).toHaveAttribute("data-state", "unavailable");
   await expect(page.locator(HAND)).toBeHidden();
@@ -98,6 +93,7 @@ test("no WebGL: the hand view stays hidden and the app works", async ({
 });
 
 async function showKeyboardOption(page: Page, on: boolean): Promise<void> {
+  await openSettings(page);
   const option = page.getByRole("switch", {
     name: "Pokaż klawiaturę na ekranie",
   });
@@ -114,9 +110,9 @@ for (const saved of [true, false]) {
       page.getByText("Klawiatura podłączona: GO:KEYS"),
     ).toBeVisible();
     await showKeyboardOption(page, saved);
+    await openSettings(page);
     await page.getByRole("switch", { name: OPTION }).check();
     await page.getByRole("button", { name: "Cicha noc", exact: true }).click();
-    await page.getByRole("button", { name: "Graj" }).click();
     await expect(page.locator(HAND)).toHaveAttribute("data-state", "ready");
     await expect(page.locator("#keyboard")).toBeHidden();
     await expect(page.locator("#stage")).toBeHidden();
@@ -135,32 +131,18 @@ test("3D view off: the bottom keyboard stays on the play screen", async ({
   await expect(page.getByText("Klawiatura podłączona: GO:KEYS")).toBeVisible();
   await showKeyboardOption(page, true);
   await page.getByRole("button", { name: "Cicha noc", exact: true }).click();
-  await page.getByRole("button", { name: "Graj" }).click();
   await expect(page.locator("#keyboard")).toBeVisible();
 });
 
 test("no WebGL: the bottom keyboard stays as chosen", async ({ page }) => {
-  await page.addInitScript(() => {
-    // eslint-disable-next-line @typescript-eslint/unbound-method
-    const original = HTMLCanvasElement.prototype.getContext;
-    HTMLCanvasElement.prototype.getContext = function (
-      this: HTMLCanvasElement,
-      type: string,
-      ...rest: unknown[]
-    ) {
-      if (/webgl/.test(type)) return null;
-      return (
-        original as (this: HTMLCanvasElement, ...args: unknown[]) => unknown
-      ).call(this, type, ...rest);
-    } as typeof original;
-  });
+  await blockWebgl(page);
   await installFakeMidi(page);
   await page.goto("./");
   await expect(page.getByText("Klawiatura podłączona: GO:KEYS")).toBeVisible();
   await showKeyboardOption(page, true);
+  await openSettings(page);
   await page.getByRole("switch", { name: OPTION }).check();
   await page.getByRole("button", { name: "Cicha noc", exact: true }).click();
-  await page.getByRole("button", { name: "Graj" }).click();
   await expect(page.locator(HAND)).toHaveAttribute("data-state", "unavailable");
   await expect(page.locator("#keyboard")).toBeVisible();
 });

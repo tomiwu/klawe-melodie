@@ -57,6 +57,16 @@ export interface TreeForm {
   status: string | null;
 }
 
+export interface MidiLegendRow {
+  key: string;
+  label: string;
+}
+
+export interface MidiForm {
+  toggle: KeyboardSwitch;
+  legend: MidiLegendRow[];
+}
+
 export interface HomeForm {
   songs: Choice[];
   modes: Choice[];
@@ -69,6 +79,7 @@ export interface HomeForm {
   soundLabel: string;
   sounds: Choice[];
   tree: TreeForm;
+  midi: MidiForm;
   play: ViewButton;
 }
 
@@ -135,6 +146,13 @@ function treeForm(model: AppModel): TreeForm {
   };
 }
 
+function midiForm(options: Options): MidiForm {
+  return {
+    toggle: { label: pl.home.midiControls, checked: options.midiControls },
+    legend: pl.home.midiLegend.map(([key, label]) => ({ key, label })),
+  };
+}
+
 function homeForm(model: AppModel): HomeForm {
   const { options } = model;
   return {
@@ -174,6 +192,7 @@ function homeForm(model: AppModel): HomeForm {
       selected: program === options.program,
     })),
     tree: treeForm(model),
+    midi: midiForm(options),
     play: button("play"),
   };
 }

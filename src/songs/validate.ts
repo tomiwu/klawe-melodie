@@ -1,4 +1,13 @@
-import type { NoteFinger, Song, SongNote } from "./types";
+import type { Song, SongNote } from "./types";
+
+interface FingerEntry {
+  readonly hand: string;
+  readonly finger: number;
+}
+
+type SongInput = Omit<Song, "fingering"> & {
+  readonly fingering?: readonly FingerEntry[];
+};
 
 const MIN_PITCH = 60;
 const MAX_PITCH = 84;
@@ -25,7 +34,7 @@ function barErrors(beatsPerBar: number): string[] {
     : [`beatsPerBar ${n(beatsPerBar)} is not a positive integer`];
 }
 
-function headerErrors(song: Song): string[] {
+function headerErrors(song: SongInput): string[] {
   return [
     ...idErrors(song.id),
     ...bpmErrors(song.bpm),
@@ -67,8 +76,8 @@ function orderErrors(notes: readonly SongNote[]): string[] {
 const MIN_FINGER = 1;
 const MAX_FINGER = 5;
 
-function handErrors(entry: NoteFinger, index: number): string[] {
-  const hand: string = entry.hand;
+function handErrors(entry: FingerEntry, index: number): string[] {
+  const { hand } = entry;
   return hand === "L" || hand === "R"
     ? []
     : [`fingering ${n(index)}: hand "${hand}" is not L or R`];
@@ -78,7 +87,7 @@ function isFinger(value: number): boolean {
   return Number.isInteger(value) && value >= MIN_FINGER && value <= MAX_FINGER;
 }
 
-function fingerErrors(entry: NoteFinger, index: number): string[] {
+function fingerErrors(entry: FingerEntry, index: number): string[] {
   const finger = isFinger(entry.finger)
     ? []
     : [
@@ -87,7 +96,7 @@ function fingerErrors(entry: NoteFinger, index: number): string[] {
   return [...handErrors(entry, index), ...finger];
 }
 
-function fingeringErrors(song: Song): string[] {
+function fingeringErrors(song: SongInput): string[] {
   const { fingering } = song;
   if (fingering === undefined) return [];
   if (fingering.length !== song.notes.length)
@@ -97,7 +106,7 @@ function fingeringErrors(song: Song): string[] {
   return fingering.flatMap(fingerErrors);
 }
 
-export function validateSong(song: Song): string[] {
+export function validateSong(song: SongInput): string[] {
   if (song.notes.length === 0)
     return [...headerErrors(song), "the song has no notes"];
   return [

@@ -32,17 +32,18 @@ describe.each([
   ["square", 1],
   ["very wide", 4],
 ])("camera fit, %s", (_name, aspect) => {
-  it("shows the 25 keys across the width", () => {
+  it("shows all 61 keys across the width with bass on the left", () => {
     const camera = cameraFor(aspect);
-    const left = ndc(camera, -0.5, 0, KEYBOARD_FRONT_Z);
-    const right = ndc(camera, 15.5, 0, KEYBOARD_FRONT_Z);
+    const left = ndc(camera, -14.5, 0, KEYBOARD_FRONT_Z);
+    const right = ndc(camera, 22.5, 0, KEYBOARD_FRONT_Z);
+    expect(left.x).toBeLessThan(right.x);
     expect(left.x).toBeGreaterThanOrEqual(-1);
     expect(right.x).toBeLessThanOrEqual(1);
   });
 
   it("shows the front of the keys above the bottom edge", () => {
     const camera = cameraFor(aspect);
-    const front = ndc(camera, 7.5, 0, KEYBOARD_FRONT_Z);
+    const front = ndc(camera, 4, 0, KEYBOARD_FRONT_Z);
     expect(front.y).toBeGreaterThanOrEqual(-1);
     expect(front.y).toBeLessThan(0);
   });
@@ -50,14 +51,14 @@ describe.each([
   it("shows the visible lanes behind the keys", () => {
     const camera = cameraFor(aspect);
     const farZ = KEYBOARD_BACK_Z - VISIBLE_LANE_LENGTH;
-    expect(ndc(camera, -0.5, 0, farZ).y).toBeLessThanOrEqual(1);
-    expect(ndc(camera, 15.5, 0, farZ).y).toBeLessThanOrEqual(1);
-    expect(ndc(camera, 7.5, 0, farZ).y).toBeGreaterThan(-1);
+    expect(ndc(camera, -14.5, 0, farZ).y).toBeLessThanOrEqual(1);
+    expect(ndc(camera, 22.5, 0, farZ).y).toBeLessThanOrEqual(1);
+    expect(ndc(camera, 4, 0, farZ).y).toBeGreaterThan(-1);
   });
 
   it("centres the keyboard and looks forward and down", () => {
     const fit = fitCamera(aspect);
-    expect(fit.position.x).toBe(7.5);
+    expect(fit.position.x).toBe(4);
     expect(fit.position.z).toBeGreaterThan(fit.target.z);
     const rise = fit.position.y / (fit.position.z - fit.target.z);
     expect(Math.atan(rise)).toBeCloseTo((ELEVATION_DEG * Math.PI) / 180, 5);

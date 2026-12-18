@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { createFakeCanvas } from "../../test/support/fake-canvas";
+import {
+  createFakeCanvas,
+  createFakeSource,
+} from "../../test/support/fake-canvas";
 import { pl } from "../i18n/pl";
 import { LARGE_FONT, NORMAL_FONT, NO_LABELS, createLabels } from "./labels";
 
@@ -8,11 +11,7 @@ function setup() {
   const labels = createLabels(() => {
     const context = createFakeCanvas();
     contexts.push(context);
-    return {
-      width: 0,
-      height: 0,
-      getContext: () => context,
-    } as unknown as HTMLCanvasElement;
+    return createFakeSource(context);
   });
   return { labels, contexts };
 }
@@ -56,9 +55,7 @@ describe("label textures", () => {
 
   it("has an empty set without a canvas", () => {
     expect(NO_LABELS.material(60, false)).toBeNull();
-    const labels = createLabels(
-      () => ({ getContext: () => null }) as unknown as HTMLCanvasElement,
-    );
+    const labels = createLabels(() => createFakeSource(null));
     expect(labels.material(60, true)).toBeNull();
   });
 });

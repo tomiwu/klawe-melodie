@@ -1,7 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
+import { openSettings } from "./settings";
 import { Vector3 } from "three";
 import { createPlayScene } from "../src/play3d/scene";
-import { keyX } from "../src/hand/layout";
+import { stageX, blackRise } from "../src/play3d/keyboard";
+import { keyAt } from "../src/world/keys";
 import { installFakeMidi } from "./replay";
 
 const HAND = "#hand";
@@ -15,9 +17,9 @@ async function openPlay3d(page: Page): Promise<void> {
   await installFakeMidi(page);
   await page.goto("./");
   await expect(page.getByText("Klawiatura podłączona: GO:KEYS")).toBeVisible();
+  await openSettings(page);
   await page.getByRole("switch", { name: OPTION }).check();
   await page.getByRole("button", { name: "Cicha noc", exact: true }).click();
-  await page.getByRole("button", { name: "Graj" }).click();
   await expect(page.locator(HAND)).toHaveAttribute("data-state", "ready");
 }
 
@@ -27,8 +29,8 @@ function keyPoint(
 ): { x: number; y: number } {
   const play = createPlayScene();
   play.fit(size.width / size.height);
-  const top = pitch === 61 || pitch === 63 ? 0.25 : 0;
-  const ndc = new Vector3(keyX(pitch) ?? 0, top, top === 0 ? 2 : -1.5).project(
+  const top = keyAt(pitch).black ? blackRise : 0;
+  const ndc = new Vector3(stageX(pitch), top, top === 0 ? 2 : -1.5).project(
     play.camera,
   );
   return {
@@ -110,7 +112,6 @@ test("option off: the 2D play view is unchanged", async ({ page }) => {
   await page.goto("./");
   await expect(page.getByText("Klawiatura podłączona: GO:KEYS")).toBeVisible();
   await page.getByRole("button", { name: "Cicha noc", exact: true }).click();
-  await page.getByRole("button", { name: "Graj" }).click();
   await expect(page.locator("#stage")).toBeVisible();
   await expect(page.locator(HAND)).toBeHidden();
 });

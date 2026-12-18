@@ -1,0 +1,166 @@
+import { Quaternion, Vector3 } from "three";
+
+export type Limit = readonly [number, number];
+export type Pose = { positions: Vector3[]; rotations: Quaternion[] };
+
+const DEG = Math.PI / 180;
+const range = (lo: number, hi: number): Limit => [lo * DEG, hi * DEG];
+export const LIMITS = {
+  mcpFlexion: range(-10, 85),
+  abduction: range(-18, 18),
+  outerAbduction: range(-22, 22),
+  pip: range(0, 105),
+  dip: range(0, 80),
+  thumbMcp: range(0, 65),
+  thumbIp: range(0, 80),
+  thumbCone: 35 * DEG,
+  dipCoupling: 0.7,
+};
+
+export function clamp(value: number, [lo, hi]: Limit) {
+  return Math.min(hi, Math.max(lo, value || 0));
+}
+
+export type Link = { length: number; tilt: number };
+
+function reach(links: Link[], angles: number[]) {
+  let sum = 0;
+  let x = 0;
+  let y = 0;
+  links.forEach(({ length, tilt }, i) => {
+    sum += angles[i] as number;
+    x += length * Math.cos(sum + tilt);
+    y += length * Math.sin(sum + tilt);
+  });
+  return { x, y };
+}
+
+export function planar(
+  links: Link[],
+  curl: (s: number) => number[],
+  goal: { x: number; y: number },
+  base: Limit,
+) {
+  const distance = Math.hypot(goal.x, goal.y);
+  let lo = 0;
+  let hi = 1;
+  for (let i = 0; i < 28; i++) {
+    const mid = (lo + hi) / 2;
+    const p = reach(links, [0, ...curl(mid)]);
+    if (Math.hypot(p.x, p.y) > distance) lo = mid;
+    else hi = mid;
+  }
+  const bent = curl((lo + hi) / 2);
+  const p = reach(links, [0, ...bent]);
+  const lead = Math.atan2(goal.y, goal.x) - Math.atan2(p.y, p.x);
+  return [clamp(lead, base), ...bent];
+}
+
+function link(v: Vector3, along: Vector3, across: Vector3): Link {
+  return { length: v.length(), tilt: Math.atan2(v.dot(across), v.dot(along)) };
+}
+
+function flat(v: Vector3, down: Vector3) {
+  return v.clone().addScaledVector(down, -v.dot(down)).normalize();
+}
+
+function signed(a: Vector3, b: Vector3, axis: Vector3) {
+  return Math.atan2(a.clone().cross(b).dot(axis), a.dot(b));
+}
+
+function assemble(rest: Vector3[], rotations: Quaternion[]): Pose {
+  const positions = [(rest[0] as Vector3).clone()];
+  for (let i = 1; i < rest.length; i++)
+    positions.push(
+      (rest[i] as Vector3)
+        .clone()
+        .sub(rest[i - 1] as Vector3)
+        .applyQuaternion(rotations[i - 1] as Quaternion)
+        .add(positions[i - 1] as Vector3),
+    );
+  return { positions, rotations };
+}
+
+const segment = (rest: Vector3[], i: number) =>
+  (rest[i + 1] as Vector3).clone().sub(rest[i] as Vector3);
+
+const fingerOnce =
+  (spread: Limit) => (rest: Vector3[], target: Vector3, down: Vector3) => {
+    const base = rest[1] as Vector3;
+    const t = target.clone().sub(base);
+    const u0 = flat((rest[4] as Vector3).clone().sub(base), down);
+    const yaw = clamp(signed(u0, flat(t, down), down), spread);
+    const turn = new Quaternion().setFromAxisAngle(down, yaw);
+    const u = u0.clone().applyQuaternion(turn);
+    const axis = u.clone().cross(down).normalize();
+    const [a1, a2, a3] = planar(
+      [1, 2, 3].map((i) => link(segment(rest, i), u0, down)),
+      (s) => {
+        const pip = s * LIMITS.pip[1];
+        return [pip, Math.min(LIMITS.dip[1], pip * LIMITS.dipCoupling)];
+      },
+      { x: t.dot(u), y: t.dot(down) },
+      LIMITS.mcpFlexion,
+    ) as [number, number, number];
+    const hinge = (angle: number) =>
+      new Quaternion().setFromAxisAngle(axis, angle).multiply(turn);
+    const r1 = hinge(a1);
+    const r2 = hinge(a1 + a2);
+    const r3 = hinge(a1 + a2 + a3);
+    return assemble(rest, [new Quaternion(), r1, r2, r3, r3]);
+  };
+
+function cone(from: Vector3, to: Vector3, limit: number) {
+  const full = new Quaternion().setFromUnitVectors(from, to);
+  return new Quaternion().slerp(
+    full,
+    Math.min(1, limit / full.angleTo(new Quaternion())),
+  );
+}
+
+function thumbOnce(rest: Vector3[], target: Vector3, down: Vector3) {
+  const root = rest[0] as Vector3;
+  const first = segment(rest, 0);
+  const swing = cone(
+    first.clone().normalize(),
+    target.clone().sub(root).normalize(),
+    LIMITS.thumbCone,
+  );
+  const knuckle = first.applyQuaternion(swing).add(root);
+  const w = segment(rest, 1).applyQuaternion(swing).normalize();
+  const t = target.clone().sub(knuckle);
+  const side = flat(t.addScaledVector(down, 1e-4), w);
+  const axis = w.clone().cross(side).normalize();
+  const [a1, a2] = planar(
+    [1, 2].map((i) => link(segment(rest, i).applyQuaternion(swing), w, side)),
+    (s) => [s * LIMITS.thumbIp[1]],
+    { x: t.dot(w), y: t.dot(side) },
+    LIMITS.thumbMcp,
+  ) as [number, number];
+  const hinge = (angle: number) =>
+    new Quaternion().setFromAxisAngle(axis, angle).multiply(swing);
+  const r2 = hinge(a1 + a2);
+  return assemble(rest, [swing, hinge(a1), r2, r2]);
+}
+
+type Solver = (rest: Vector3[], goal: Vector3, down: Vector3) => Pose;
+
+function refine(solve: Solver) {
+  return (rest: Vector3[], target: Vector3, down: Vector3) => {
+    const goal = target.clone();
+    const miss = (pose: Pose) =>
+      target.clone().sub(pose.positions.at(-1) as Vector3);
+    let pose = solve(rest, goal, down);
+    let best = pose;
+    for (let i = 0; i < 6; i++) {
+      goal.add(miss(pose));
+      pose = solve(rest, goal, down);
+      if (miss(pose).length() < miss(best).length()) best = pose;
+    }
+    return best;
+  };
+}
+
+export const finger = refine(fingerOnce(LIMITS.abduction));
+export const outerFinger = refine(fingerOnce(LIMITS.outerAbduction));
+export const thumb = refine(thumbOnce);

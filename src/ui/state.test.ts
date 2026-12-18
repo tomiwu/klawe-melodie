@@ -6,6 +6,7 @@ import {
   setCameraCheck,
   setHandView,
   setHints,
+  setMidiControls,
   setProgram,
   setMode,
   setSong,
@@ -104,6 +105,13 @@ describe("option changes on the home screen", () => {
     expect(setCameraCheck(playing, true)).toBe(playing);
   });
 
+  it("sets the MIDI controls switch on the home screen only", () => {
+    expect(home.options.midiControls).toBe(true);
+    expect(setMidiControls(home, false).options.midiControls).toBe(false);
+    const playing = transition(home, "play");
+    expect(setMidiControls(playing, false)).toBe(playing);
+  });
+
   it("sets the tree switch on the home screen only", () => {
     expect(home.options.tree).toBe(false);
     expect(setTree(home, true).options.tree).toBe(true);
@@ -139,7 +147,7 @@ describe("option changes on the home screen", () => {
   });
 
   it("ignores a fingering method that does not exist", () => {
-    expect(setFingering(home, "fourHands" as never)).toBe(home);
+    expect(setFingering(home, "fourHands")).toBe(home);
   });
 
   it("keeps the other options", () => {

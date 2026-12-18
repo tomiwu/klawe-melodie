@@ -1,9 +1,9 @@
 import { CanvasTexture, MeshBasicMaterial, SRGBColorSpace } from "three";
 import { WHITE_PITCHES } from "../hand/layout";
 import { solfegeOf, textColourOf } from "../notes/colours";
-import type { CanvasLike } from "../render/blocks";
+import type { CanvasSource, PaintTarget } from "./canvas-source";
 
-export const LABEL_SIZE = 128;
+const LABEL_SIZE = 128;
 export const NORMAL_FONT = 56;
 export const LARGE_FONT = 84;
 
@@ -12,14 +12,14 @@ export interface LabelSet {
 }
 
 function paint(
-  canvas: HTMLCanvasElement,
+  canvas: PaintTarget,
   text: string,
   colour: string,
   fontSize: number,
 ): boolean {
   canvas.width = LABEL_SIZE;
   canvas.height = LABEL_SIZE;
-  const context = canvas.getContext("2d") as unknown as CanvasLike | null;
+  const context = canvas.getContext("2d");
   if (context === null) return false;
   context.fillStyle = colour;
   context.font = `${String(fontSize)}px sans-serif`;
@@ -30,21 +30,21 @@ function paint(
 }
 
 function made(
-  makeCanvas: () => HTMLCanvasElement,
+  makeCanvas: () => CanvasSource,
   pitch: number,
   text: string,
   fontSize: number,
 ): MeshBasicMaterial | null {
-  const canvas = makeCanvas();
-  if (!paint(canvas, text, textColourOf(pitch), fontSize)) return null;
-  const map = new CanvasTexture(canvas);
+  const source = makeCanvas();
+  if (!paint(source.target, text, textColourOf(pitch), fontSize)) return null;
+  const map = new CanvasTexture(source.image);
   map.colorSpace = SRGBColorSpace;
   return new MeshBasicMaterial({ map, transparent: true });
 }
 
 function fill(
   target: Map<string, MeshBasicMaterial>,
-  makeCanvas: () => HTMLCanvasElement,
+  makeCanvas: () => CanvasSource,
   fontSize: number,
 ): void {
   for (const pitch of WHITE_PITCHES) {
@@ -55,7 +55,7 @@ function fill(
   }
 }
 
-export function createLabels(makeCanvas: () => HTMLCanvasElement): LabelSet {
+export function createLabels(makeCanvas: () => CanvasSource): LabelSet {
   const normal = new Map<string, MeshBasicMaterial>();
   const large = new Map<string, MeshBasicMaterial>();
   fill(normal, makeCanvas, NORMAL_FONT);

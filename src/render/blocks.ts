@@ -25,12 +25,12 @@ import { shakeOffset } from "./shake";
 import { drawTargetRow } from "./target-row";
 
 export interface CanvasLike {
-  fillStyle: string;
-  strokeStyle: string;
+  fillStyle: string | CanvasGradient | CanvasPattern;
+  strokeStyle: string | CanvasGradient | CanvasPattern;
   lineWidth: number;
   font: string;
-  textAlign: "start" | "end" | "left" | "right" | "center";
-  textBaseline: "top" | "middle" | "bottom" | "alphabetic";
+  textAlign: CanvasTextAlign;
+  textBaseline: CanvasTextBaseline;
   setTransform: (
     a: number,
     b: number,

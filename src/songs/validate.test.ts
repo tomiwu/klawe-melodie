@@ -119,11 +119,8 @@ describe("validateSong fingering override", () => {
   });
 
   it("rejects a hand that is not L or R", () => {
-    const fingering = [
-      { hand: "X", finger: 1 },
-      full[1],
-    ] as unknown as Song["fingering"];
-    expect(validateSong(song({ fingering }))).toEqual([
+    const fingering = [{ hand: "X", finger: 1 }, full[1]];
+    expect(validateSong({ ...song(), fingering })).toEqual([
       'fingering 0: hand "X" is not L or R',
     ]);
   });

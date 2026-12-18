@@ -2,7 +2,7 @@ export const DEFAULT_TREE_ADDRESS = "192.168.20.12";
 
 const MAX_PORT = 65535;
 
-export type AddressFailure = "empty" | "scheme" | "format";
+type AddressFailure = "empty" | "scheme" | "format";
 
 export type AddressResult =
   | { ok: true; address: string; origin: string }

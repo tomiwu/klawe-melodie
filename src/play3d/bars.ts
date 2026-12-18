@@ -3,10 +3,12 @@ import {
   Group,
   Mesh,
   MeshBasicMaterial,
+  MeshPhysicalMaterial,
   PlaneGeometry,
 } from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
-import { BLACK_PITCHES, WHITE_PITCHES, keyX } from "../hand/layout";
+import { BLACK_PITCHES, WHITE_PITCHES } from "../hand/layout";
+import { blackRise, stageX } from "./keyboard";
 import { colourOf, isBlackKey, isMiddleC } from "../notes/colours";
 import type { BlockFinger, GameScene } from "../render/blocks";
 import type { FallingNote } from "../render/layout";
@@ -18,17 +20,20 @@ import { backZ, frontZ, isOnTrack } from "./timing";
 
 export const BAR_HEIGHT = 0.3;
 export const BAR_LIFT = 0.3;
-export const BLACK_BAR_RISE = 0.25;
+export const BLACK_BAR_RISE = blackRise;
 export const MAX_BARS = 64;
 export const NORMAL_WIDTH = { white: 0.8, black: 0.5 } as const;
 export const LARGE_WIDTH = { white: 0.9, black: 0.56 } as const;
-export const DOT_RADIUS = 0.12;
+const DOT_RADIUS = 0.12;
 export const DOT_MARGIN = 0.3;
 
 const BEVEL = 0.12;
 const TOP_LIFT = 0.01;
+const lessonX = new Map(
+  [...WHITE_PITCHES, ...BLACK_PITCHES].map((pitch) => [pitch, stageX(pitch)]),
+);
 
-export interface Sway {
+interface Sway {
   index: number;
   offset: number;
 }
@@ -78,12 +83,21 @@ export function dotOffset(length: number): number {
   return Math.min(DOT_MARGIN, length / 2);
 }
 
-function materialsByColour(): Map<string, MeshBasicMaterial> {
-  const map = new Map<string, MeshBasicMaterial>();
+function materialsByColour(): Map<string, MeshPhysicalMaterial> {
+  const map = new Map<string, MeshPhysicalMaterial>();
   for (const pitch of [...WHITE_PITCHES, ...BLACK_PITCHES]) {
     const colour = colourOf(pitch);
     if (!map.has(colour)) {
-      map.set(colour, new MeshBasicMaterial({ color: colour }));
+      map.set(
+        colour,
+        new MeshPhysicalMaterial({
+          color: colour,
+          roughness: 0.3,
+          clearcoat: 0.85,
+          clearcoatRoughness: 0.18,
+          metalness: 0.12,
+        }),
+      );
     }
   }
   return map;
@@ -97,7 +111,7 @@ interface Parts {
   white: MeshBasicMaterial;
 }
 
-function createSlot(parts: Parts, fallback: MeshBasicMaterial): Slot {
+function createSlot(parts: Parts, fallback: MeshPhysicalMaterial): Slot {
   const body = new Mesh(parts.body, fallback);
   body.castShadow = true;
   body.position.y = BAR_HEIGHT / 2;
@@ -140,15 +154,15 @@ function badgeMaterials(badges: BadgeSet): Map<string, MeshBasicMaterial> {
   return map;
 }
 
-export function fingerOf(frame: BarFrame, index: number): number | null {
+function fingerOf(frame: BarFrame, index: number): number | null {
   return frame.finger?.index === index ? frame.finger.number : null;
 }
 
-export function handOf(frame: BarFrame, index: number): Hand | null {
+function handOf(frame: BarFrame, index: number): Hand | null {
   return frame.finger?.index === index ? (frame.finger.hand ?? null) : null;
 }
 
-export function swayOf(frame: BarFrame, index: number): number {
+function swayOf(frame: BarFrame, index: number): number {
   return frame.sway?.index === index ? frame.sway.offset : 0;
 }
 
@@ -158,7 +172,7 @@ export function createBarPool(
 ): BarPool {
   const materials = materialsByColour();
   const badgeLooks = badgeMaterials(badges);
-  const fallback = materials.get(colourOf(60)) ?? new MeshBasicMaterial();
+  const fallback = materials.get(colourOf(60)) ?? new MeshPhysicalMaterial();
   const parts: Parts = {
     body: new RoundedBoxGeometry(1, 1, 1, 3, BEVEL),
     label: new PlaneGeometry(1, 1),
@@ -217,8 +231,8 @@ export function createBarPool(
   const placeAll = (frame: BarFrame): number => {
     let used = 0;
     for (const [index, note] of frame.notes.entries()) {
-      const x = keyX(note.pitch);
-      if (x === null || !isOnTrack(note, frame.songSec)) continue;
+      const x = lessonX.get(note.pitch);
+      if (x === undefined || !isOnTrack(note, frame.songSec)) continue;
       const slot = slots[used];
       if (slot === undefined) break;
       place(slot, note, index, x, frame);

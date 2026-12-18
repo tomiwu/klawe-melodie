@@ -1,9 +1,9 @@
-import { Mesh, MeshBasicMaterial } from "three";
+import { Mesh, MeshPhysicalMaterial } from "three";
 import { describe, expect, it } from "vitest";
 import { colourOf } from "../notes/colours";
 import type { FallingNote } from "../render/layout";
 import { keyX } from "../hand/layout";
-import { createFakeCanvas } from "../../test/support/fake-canvas";
+import { createFakeSource } from "../../test/support/fake-canvas";
 import {
   BAR_HEIGHT,
   BAR_LIFT,
@@ -132,9 +132,10 @@ describe("bar look", () => {
     const pool = createBarPool(NO_LABELS);
     pool.update(frame([note(60, 1), note(72, 1), note(62, 1)], 1));
     const materials = slotsOf(pool).map(
-      (slot) => (slot.children[0] as Mesh).material as MeshBasicMaterial,
+      (slot) => (slot.children[0] as Mesh).material as MeshPhysicalMaterial,
     );
-    expect(materials[0]).toBeInstanceOf(MeshBasicMaterial);
+    expect(materials[0]).toBeInstanceOf(MeshPhysicalMaterial);
+    expect(materials[0]?.clearcoat).toBeGreaterThan(0.5);
     expect(materials[0]).toBe(materials[1]);
     expect(materials[0]).not.toBe(materials[2]);
     expect(materials[0]?.color.getHexString()).toBe(
@@ -146,11 +147,13 @@ describe("bar look", () => {
     const pool = createBarPool(NO_LABELS);
     pool.update(frame([note(61, 1)], 1));
     const [slot] = slotsOf(pool);
-    const material = (slot?.children[0] as Mesh).material as MeshBasicMaterial;
+    const material = (slot?.children[0] as Mesh)
+      .material as MeshPhysicalMaterial;
     expect(material.color.getHexString()).toBe(
       colourOf(61).slice(1).toLowerCase(),
     );
     expect(slot?.position.y).toBe(BAR_LIFT + BLACK_BAR_RISE);
+    expect(slot?.position.x).toBeCloseTo(1 - 2 / 22.8);
     expect(barLift(60)).toBe(BAR_LIFT);
     expect(BAR_HEIGHT).toBeGreaterThan(0);
   });
@@ -190,15 +193,10 @@ describe("bar look", () => {
   });
 });
 
+const fakeCanvas = () => createFakeSource();
+
 describe("bar labels", () => {
-  const labels = createLabels(
-    () =>
-      ({
-        width: 0,
-        height: 0,
-        getContext: () => createFakeCanvas(),
-      }) as unknown as HTMLCanvasElement,
-  );
+  const labels = createLabels(fakeCanvas);
 
   it("shows the solfege label on the top when hints are on", () => {
     const pool = createBarPool(labels);
@@ -231,13 +229,6 @@ describe("bar labels", () => {
     expect((slotsOf(pool)[0]?.children[1] as Mesh).visible).toBe(false);
   });
 });
-
-const fakeCanvas = () =>
-  ({
-    width: 0,
-    height: 0,
-    getContext: () => createFakeCanvas(),
-  }) as unknown as HTMLCanvasElement;
 
 describe("finger badge on a bar", () => {
   const notes = [note(60, 5, 3), note(62, 5, 3)];
@@ -315,9 +306,9 @@ describe("shake of a bar", () => {
     const notes = [note(60, 5), note(62, 5)];
     pool.update({ ...frame(notes, 5), sway: { index: 1, offset: 0.2 } });
     const [first, second] = slotsOf(pool);
-    expect(first?.position.x).toBe(keyX(60));
+    expect(first?.position.x).toBeCloseTo(0.5, 10);
     expect(second?.position.x).toBeCloseTo((keyX(62) ?? 0) + 0.2);
     pool.update(frame(notes, 5));
-    expect(slotsOf(pool)[1]?.position.x).toBe(keyX(62));
+    expect(slotsOf(pool)[1]?.position.x).toBeCloseTo(1.5, 10);
   });
 });

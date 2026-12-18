@@ -6,8 +6,8 @@ import { createPacer } from "./pacer";
 import type { HandFrame, Range, Side } from "./types";
 
 export const FEEDBACK_MS = 1500;
-export const BUFFER_MS = 300;
-export const MAX_GAP_MS = 250;
+const BUFFER_MS = 300;
+const MAX_GAP_MS = 250;
 
 export type CameraProblem = "noCamera" | "denied" | "model";
 
@@ -23,18 +23,20 @@ export class CameraFailure extends Error {
 const PROBLEMS: readonly CameraProblem[] = ["noCamera", "denied", "model"];
 
 export interface Source {
+  schedule?: CheckDeps["schedule"];
+  sampleOnDemand?: boolean;
   detect: (nowMs: number) => HandFrame;
   close: () => void;
 }
 
-export interface Dot {
+interface Dot {
   x: number;
   y: number;
   finger: number;
   side: Side;
 }
 
-export interface Feedback {
+interface Feedback {
   kind: "right" | "wrong";
   text: string;
 }
@@ -47,6 +49,8 @@ export interface CheckView {
 }
 
 export interface CheckDeps {
+  assigned?: Parameters<typeof createChecker>[1];
+  onCalibration?: (value: ReturnType<Checker["calibration"]>) => void;
   open: () => Promise<Source>;
   clock: { now: () => number };
   schedule: (run: () => void, ms: number) => () => void;
@@ -54,6 +58,8 @@ export interface CheckDeps {
 }
 
 export interface FingerCheck {
+  reset?: () => void;
+  closest?: (now: number) => HandFrame | null;
   start: (range: Range) => void;
   stop: () => void;
   press: (pitch: number, expected: Expected | null, nowMs: number) => void;
@@ -128,7 +134,7 @@ export function createFingerCheck(deps: CheckDeps): FingerCheck {
     pacer.record(deps.clock.now() - startMs);
     buffer.push(frame);
     show({ dots: dotsOf(frame) });
-    current.cancel = deps.schedule(() => {
+    current.cancel = (source.schedule ?? deps.schedule)(() => {
       tick(current, source);
     }, pacer.interval());
   };
@@ -158,11 +164,23 @@ export function createFingerCheck(deps: CheckDeps): FingerCheck {
     }, FEEDBACK_MS);
   };
 
+  const closest = (now: number) =>
+    run?.source?.sampleOnDemand
+      ? run.source.detect(now)
+      : buffer.closest(now, MAX_GAP_MS);
   return {
+    closest,
+    reset: () => {
+      if (!run?.source) return;
+      buffer.clear();
+      cancelFeedback();
+      run.checker.reset();
+      show({ message: prompt(run.checker.step()), feedback: null, dots: [] });
+    },
     start: (range) => {
       if (run !== null) return;
       const current: Run = {
-        checker: createChecker(range),
+        checker: createChecker(range, deps.assigned),
         source: null,
         cancel: () => undefined,
         stopped: false,
@@ -191,8 +209,9 @@ export function createFingerCheck(deps: CheckDeps): FingerCheck {
     },
     press: (pitch, expected, nowMs) => {
       if (run?.source == null) return;
-      const frame = buffer.closest(nowMs, MAX_GAP_MS);
+      const frame = closest(nowMs);
       showResult(run.checker.press(pitch, expected, frame));
+      deps.onCalibration?.(run.checker.calibration());
     },
   };
 }

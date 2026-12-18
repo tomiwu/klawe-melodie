@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openSettings } from "./settings";
 
 const C_RED = [0xe5, 0x39, 0x35];
 
@@ -20,6 +21,7 @@ test("Demo: the C block reaches the hit line in colour #E53935", async ({
   page,
 }) => {
   await page.goto("./");
+  await openSettings(page);
   await page.getByRole("button", { name: "Demo" }).click();
   await expect(page.locator("#stage")).toBeVisible();
   await expect
@@ -32,6 +34,7 @@ test("Demo: the C block reaches the hit line in colour #E53935", async ({
 
 test("a click on the canvas ends the demo", async ({ page }) => {
   await page.goto("./");
+  await openSettings(page);
   await page.getByRole("button", { name: "Demo" }).click();
   await page.locator("#stage").click();
   await expect(page.locator("#stage")).toBeHidden();
