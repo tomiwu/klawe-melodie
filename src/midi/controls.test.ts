@@ -171,6 +171,36 @@ describe("hold keys", () => {
     }
   });
 
+  it.each([
+    [PLAY_STOP_NOTE, "play", "stopPlay"],
+    [POSITIONING_NOTE, "home", "togglePositioning"],
+    [RECORDING_NOTE, "home", "toggleRecording"],
+  ] as const)(
+    "fires note %i on release when tick never ran after the hold",
+    (note, screen, command) => {
+      const { controls, commands } = setup(screen);
+      controls.handle(on(note), 0);
+      controls.handle(off(note), HOLD_MS + 300);
+      controls.tick(HOLD_MS + 400);
+      expect(commands).toEqual([command]);
+    },
+  );
+
+  it("does not double-fire on release when tick already fired", () => {
+    const { controls, commands } = setup();
+    controls.handle(on(RECORDING_NOTE), 0);
+    controls.tick(HOLD_MS);
+    controls.handle(off(RECORDING_NOTE), HOLD_MS + 300);
+    expect(commands).toEqual(["toggleRecording"]);
+  });
+
+  it("does not fire on release before the hold time", () => {
+    const { controls, commands } = setup();
+    controls.handle(on(RECORDING_NOTE), 0);
+    controls.handle(off(RECORDING_NOTE), HOLD_MS - 1);
+    expect(commands).toEqual([]);
+  });
+
   it("does not fire after a short brush", () => {
     const { controls, commands } = setup();
     controls.handle(on(RECORDING_NOTE), 0);

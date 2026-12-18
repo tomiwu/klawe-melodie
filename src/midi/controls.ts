@@ -90,10 +90,6 @@ export function createMidiControls(options: MidiControlsOptions): MidiControls {
     else fireTap(note, binding, nowMs);
   };
 
-  const release = (note: number): void => {
-    presses.delete(note);
-  };
-
   const fireHold = (note: number, state: Press, nowMs: number): void => {
     if (state.fired || nowMs - state.at < HOLD_MS) return;
     const binding = bindingFor(note, options.screen());
@@ -102,11 +98,17 @@ export function createMidiControls(options: MidiControlsOptions): MidiControls {
     options.onCommand(binding.command);
   };
 
+  const release = (note: number, nowMs: number): void => {
+    const state = presses.get(note);
+    presses.delete(note);
+    if (state) fireHold(note, state, nowMs);
+  };
+
   return {
     handle: (event, nowMs) => {
       if (!options.enabled() || !isControlNote(event.note)) return false;
       if (event.type === "noteOn") press(event.note, nowMs);
-      else release(event.note);
+      else release(event.note, nowMs);
       return true;
     },
     tick: (nowMs) => {
