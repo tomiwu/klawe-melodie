@@ -11,6 +11,8 @@ import type { GameScene } from "./render/blocks";
 import { MIDDLE_C } from "./notes/colours";
 import { noteOff, noteOn } from "./midi/output";
 import { createInputBinder } from "./midi/input";
+import { createMidiControls, type ControlCommand } from "./midi/controls";
+import { pl } from "./i18n/pl";
 import { createMonitor } from "./midi/monitor";
 import { watchPorts, type PortSelection } from "./midi/ports";
 import { createProbeRunner, type Clock } from "./midi/probe-runner";
@@ -35,6 +37,7 @@ import {
   setFingering,
   setHandView,
   setHints,
+  setMidiControls,
   setMode,
   setProgram,
   setSong,
@@ -89,6 +92,8 @@ interface AppDeps {
   download: (filename: string, text: string) => void;
   fetch: FetchLike;
   schedule: Schedule;
+  onToast?: (text: string) => void;
+  onControl?: (command: "togglePositioning" | "toggleRecording") => void;
 }
 
 export type AppAction = Action | MonitorAction | "toggleMonitor" | "finish";
@@ -108,6 +113,7 @@ export interface App {
   setCameraAvailable: (available: boolean) => void;
   setProgram: (program: number) => void;
   setTree: (on: boolean) => void;
+  setMidiControls: (on: boolean) => void;
   setTreeAddress: (text: string) => void;
   checkTree: (text: string) => void;
 }
@@ -115,6 +121,11 @@ export interface App {
 const RULES: Partial<Record<Mode, MatchRule>> = {
   waitForMe: "exact",
   findColour: "colour",
+};
+
+const STOP_NAV: Partial<Record<Screen, Nav>> = {
+  play: "back",
+  done: "otherSong",
 };
 
 const NO_PORTS: PortSelection = { input: null, output: null };
@@ -136,6 +147,13 @@ export function createApp(deps: AppDeps): App {
   let treeWarned = false;
   const monitor = createMonitor();
   let keyboardChoice = loadShowKeyboard(deps.storage);
+  const controls = createMidiControls({
+    screen: () => ui.screen,
+    enabled: () => ui.options.midiControls,
+    onCommand: (command) => {
+      runControl(command);
+    },
+  });
   const bindInput = createInputBinder((data, stamp) => {
     const event = midiToNoteEvent(data);
     deps.onRawNote?.(data, stamp ?? deps.clock.now());
@@ -143,7 +161,9 @@ export function createApp(deps: AppDeps): App {
     drawMonitor();
     received += 1;
     deps.onMidiIn(received);
-    if (event) deps.bus.emit(event);
+    if (event && !controls.handle(event, deps.clock.now())) {
+      deps.bus.emit(event);
+    }
   });
 
   const keyboardVisible = (): boolean =>
@@ -395,6 +415,59 @@ export function createApp(deps: AppDeps): App {
     });
   };
 
+  const toast = (text: string): void => {
+    deps.onToast?.(text);
+  };
+
+  const stepSong = (step: number): void => {
+    if (ui.screen !== "home" || probeOpen) return;
+    const count = deps.songs.length;
+    const index = deps.songs.findIndex((song) => song.id === ui.songId);
+    const next = deps.songs[(index + step + count) % count];
+    if (next === undefined) return;
+    change(setSong(ui, next.id));
+    toast(pl.midiToast.song(next.title));
+  };
+
+  const startPlay = (): void => {
+    if (ui.screen !== "home" || probeOpen) return;
+    go("play");
+    toast(pl.midiToast.startPlay);
+  };
+
+  const stopPlay = (): void => {
+    const nav = STOP_NAV[ui.screen];
+    if (nav === undefined) return;
+    go(nav);
+    toast(pl.midiToast.stopPlay);
+  };
+
+  const togglePositioning = (): void => {
+    if (ui.screen === "play") go("back");
+    deps.onControl?.("togglePositioning");
+  };
+
+  const toggleRecording = (): void => {
+    deps.onControl?.("toggleRecording");
+  };
+
+  const controlHandlers: Record<ControlCommand, () => void> = {
+    prevSong: () => {
+      stepSong(-1);
+    },
+    nextSong: () => {
+      stepSong(1);
+    },
+    startPlay,
+    stopPlay,
+    togglePositioning,
+    toggleRecording,
+  };
+
+  const runControl = (command: ControlCommand): void => {
+    controlHandlers[command]();
+  };
+
   const toggleKeyboard = (): void => {
     keyboardChoice = !keyboardVisible();
     saveShowKeyboard(deps.storage, keyboardChoice);
@@ -472,6 +545,7 @@ export function createApp(deps: AppDeps): App {
     },
     tick: () => {
       if (probeOpen) runner.tick();
+      controls.tick(deps.clock.now());
       tickGame();
     },
     frame: (nowMs) => game?.frame(nowMs) ?? null,
@@ -507,6 +581,9 @@ export function createApp(deps: AppDeps): App {
     },
     setTree: (on) => {
       change(setTree(ui, on));
+    },
+    setMidiControls: (on) => {
+      change(setMidiControls(ui, on));
     },
     setTreeAddress: changeTreeAddress,
     checkTree,

@@ -178,6 +178,14 @@ export const pl = {
       twoHands: "Dwie ręce na zmianę",
       none: "Bez palców",
     },
+    midiControls: "Sterowanie z klawiatury MIDI",
+    midiLegend: [
+      ["C2", "Poprzednia kolęda"],
+      ["D2", "Następna kolęda"],
+      ["E2", "Graj / Stop (przytrzymaj 0,5 s w trakcie gry)"],
+      ["A6", "Pozycjonowanie kamery (przytrzymaj 0,5 s)"],
+      ["C7", "Nagrywanie sesji (przytrzymaj 0,5 s)"],
+    ] as const,
     sound: "Brzmienie",
     soundNames: {
       0: "Fortepian",
@@ -185,6 +193,15 @@ export const pl = {
       10: "Pozytywka",
       73: "Flet",
     },
+  },
+  midiToast: {
+    song: (title: string) => `MIDI: ${title}`,
+    startPlay: "MIDI: Graj",
+    stopPlay: "MIDI: Stop",
+    positioningOn: "MIDI: Pozycjonowanie kamery",
+    positioningOff: "MIDI: Koniec pozycjonowania",
+    recordingOn: "MIDI: Nagrywanie sesji…",
+    recordingOff: "MIDI: Zatrzymano nagrywanie",
   },
   tree: {
     heading: "Choinka",

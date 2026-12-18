@@ -371,6 +371,20 @@ describe("tree section (issue 59)", () => {
     });
   });
 
+  it("shows the MIDI controls switch and the key legend", () => {
+    const midi = buildView(home).home?.midi;
+    expect(midi?.toggle).toEqual({
+      label: "Sterowanie z klawiatury MIDI",
+      checked: true,
+    });
+    expect(midi?.legend).toHaveLength(5);
+    expect(midi?.legend[0]).toEqual({ key: "C2", label: "Poprzednia kolęda" });
+    const off = { ...DEFAULT_OPTIONS, midiControls: false };
+    expect(buildView({ ...home, options: off }).home?.midi.toggle.checked).toBe(
+      false,
+    );
+  });
+
   it("shows the saved choices", () => {
     const options = { ...DEFAULT_OPTIONS, tree: true, treeAddress: "tree:81" };
     const tree = buildView({ ...home, options }).home?.tree;

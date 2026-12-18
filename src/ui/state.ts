@@ -76,6 +76,13 @@ export function setTree(state: UiState, tree: boolean): UiState {
   return withOptions(state, { tree });
 }
 
+export function setMidiControls(
+  state: UiState,
+  midiControls: boolean,
+): UiState {
+  return withOptions(state, { midiControls });
+}
+
 export function setTreeAddress(state: UiState, text: string): UiState {
   const result = parseAddress(text);
   return result.ok

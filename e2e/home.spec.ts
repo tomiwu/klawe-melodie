@@ -57,7 +57,7 @@ test("the options survive a reload", async ({ page }) => {
   expect(
     await page.evaluate((key) => localStorage.getItem(key), OPTIONS_KEY),
   ).toBe(
-    '{"mode":"listen","speed":35,"hints":false,"program":0,"handView":true,"fingering":"oneHand","cameraCheck":false,"tree":false,"treeAddress":"192.168.20.12"}',
+    '{"mode":"listen","speed":35,"hints":false,"program":0,"handView":true,"fingering":"oneHand","cameraCheck":false,"tree":false,"treeAddress":"192.168.20.12","midiControls":true}',
   );
   await page.reload();
   await openSettings(page);

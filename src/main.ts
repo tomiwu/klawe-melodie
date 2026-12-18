@@ -83,6 +83,7 @@ import { loadOptions, type FingeringMethod, type Mode } from "./settings";
 import type {
   Choice,
   HomeForm,
+  MidiForm,
   KeyboardSwitch,
   SpeedSlider,
   TreeForm,
@@ -488,6 +489,7 @@ interface HomeHandlers {
   onTree: (on: boolean) => void;
   onTreeAddress: (text: string) => void;
   onTreeCheck: (text: string) => void;
+  onMidiControls: (on: boolean) => void;
   onAction: (action: AppAction) => void;
 }
 
@@ -588,6 +590,23 @@ function makeTreeSection(form: TreeForm, on: HomeHandlers): HTMLElement {
   return section;
 }
 
+function makeMidiSection(form: MidiForm, on: HomeHandlers): HTMLElement {
+  const section = document.createElement("section");
+  section.dataset["id"] = "midi-controls";
+  const legend = document.createElement("ul");
+  legend.dataset["id"] = "midi-controls-legend";
+  legend.replaceChildren(
+    ...form.legend.map((row) =>
+      makeText("li", `midi-key-${row.key}`, `${row.key} — ${row.label}`),
+    ),
+  );
+  section.replaceChildren(
+    makeSwitch("midi-controls-switch", form.toggle, on.onMidiControls),
+    legend,
+  );
+  return section;
+}
+
 function makeSettingsFields(form: HomeForm, on: HomeHandlers): HTMLElement[] {
   return [
     makeChoices("mode", form.modes, (id) => {
@@ -630,6 +649,7 @@ function makeSettingsFields(form: HomeForm, on: HomeHandlers): HTMLElement[] {
     makeChoices("sound", form.sounds, (id) => {
       on.onSound(Number(id));
     }),
+    makeMidiSection(form.midi, on),
     makeTreeSection(form.tree, on),
   ];
 }
@@ -847,6 +867,9 @@ function readOffset() {
   }
 }
 let tagOffset = readOffset();
+function syncRecordingFlag(): void {
+  document.body.dataset["sessionRecording"] = String(log.active());
+}
 const log = recorder(
   {
     build: "astra-world-7",
@@ -1540,7 +1563,7 @@ function sessionControls(
   setLab: (mode: Lab) => boolean,
   reviewKeys: (pitches: number[]) => void,
   resetHands: () => void,
-) {
+): () => void {
   const section = document.createElement("section");
   const title = document.createElement("h3");
   title.textContent = pl.tracking.title;
@@ -1632,6 +1655,7 @@ function sessionControls(
     reset();
     loaded = undefined;
     log.start();
+    syncRecordingFlag();
     log.session().tagOffset = tagOffset;
     log.session().controls = controls;
     override = false;
@@ -1673,6 +1697,7 @@ function sessionControls(
     movie.video.pause();
     attachVideo = undefined;
     log.stop();
+    syncRecordingFlag();
     section.classList.remove("capturing");
     if (notice.textContent === pl.tracking.free) notice.textContent = "";
     stopVideo?.();
@@ -1906,6 +1931,10 @@ function sessionControls(
       panel.show(e);
   };
   container.prepend(section);
+  return () => {
+    if (log.active()) stop.click();
+    else start.click();
+  };
 }
 const DOT_RADIUS = 4;
 const FINGER_COLOURS = ["#e53935", "#fb8c00", "#fdd835", "#43a047", "#1e88e5"];
@@ -2505,6 +2534,20 @@ function wireMonitorShortcut(app: { dispatch: (a: AppAction) => void }): void {
   });
 }
 
+const TOAST_MS = 2200;
+let toastTimer: ReturnType<typeof setTimeout> | undefined;
+
+function showToast(text: string): void {
+  const box = document.getElementById("midi-toast");
+  if (!box) return;
+  box.textContent = text;
+  box.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    box.hidden = true;
+  }, TOAST_MS);
+}
+
 function start(
   root: HTMLElement,
   canvas: HTMLCanvasElement,
@@ -2589,9 +2632,32 @@ function start(
     if (lab === "live" || lab === "free") check.start({ low: 60, high: 84 });
     return true;
   }
-  if (new URLSearchParams(location.search).get("debug") === "1")
-    sessionControls(monitorBox, setLab, reviewKeys, check.reset);
+  const toggleDebugSession =
+    new URLSearchParams(location.search).get("debug") === "1"
+      ? sessionControls(monitorBox, setLab, reviewKeys, check.reset)
+      : undefined;
+  syncRecordingFlag();
+  const togglePositioning = (): void => {
+    const active = lab === "free" || lab === "live";
+    if (!setLab(active ? null : "free")) return;
+    showToast(
+      active ? pl.midiToast.positioningOff : pl.midiToast.positioningOn,
+    );
+  };
+  const toggleRecording = (): void => {
+    const starting = !log.active();
+    if (toggleDebugSession) toggleDebugSession();
+    else if (starting) log.start();
+    else log.stop();
+    syncRecordingFlag();
+    showToast(starting ? pl.midiToast.recordingOn : pl.midiToast.recordingOff);
+  };
   const app = createApp({
+    onToast: showToast,
+    onControl: (command) => {
+      if (command === "togglePositioning") togglePositioning();
+      else toggleRecording();
+    },
     debug: new URLSearchParams(location.search).get("debug") === "1",
     renderMonitor: panel.show,
     download: downloadText,
@@ -2690,6 +2756,9 @@ function start(
           },
           onTreeCheck: (text) => {
             app.checkTree(text);
+          },
+          onMidiControls: (on) => {
+            app.setMidiControls(on);
           },
           onAction: (action) => {
             app.dispatch(action);

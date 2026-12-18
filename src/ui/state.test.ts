@@ -6,6 +6,7 @@ import {
   setCameraCheck,
   setHandView,
   setHints,
+  setMidiControls,
   setProgram,
   setMode,
   setSong,
@@ -102,6 +103,13 @@ describe("option changes on the home screen", () => {
     expect(setCameraCheck(home, true).options.cameraCheck).toBe(true);
     const playing = transition(home, "play");
     expect(setCameraCheck(playing, true)).toBe(playing);
+  });
+
+  it("sets the MIDI controls switch on the home screen only", () => {
+    expect(home.options.midiControls).toBe(true);
+    expect(setMidiControls(home, false).options.midiControls).toBe(false);
+    const playing = transition(home, "play");
+    expect(setMidiControls(playing, false)).toBe(playing);
   });
 
   it("sets the tree switch on the home screen only", () => {

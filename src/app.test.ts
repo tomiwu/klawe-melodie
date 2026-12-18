@@ -86,7 +86,11 @@ function setup(
           access === "reject"
             ? Promise.reject(new Error("denied"))
             : Promise.resolve(access);
+  const toasts: string[] = [];
+  const hostCommands: string[] = [];
   const app = createApp({
+    onToast: (text) => toasts.push(text),
+    onControl: (command) => hostCommands.push(command),
     requestMidi,
     storage,
     songs: SONGS,
@@ -107,6 +111,8 @@ function setup(
   });
   return {
     app,
+    toasts,
+    hostCommands,
     views,
     panels,
     downloads,
@@ -603,6 +609,7 @@ describe("app home form (PRD 4.3)", () => {
       cameraCheck: false,
       tree: false,
       treeAddress: "192.168.20.12",
+      midiControls: true,
     });
   });
 
@@ -1732,5 +1739,134 @@ describe("app Christmas tree (issue 59)", () => {
       await settle(harness, 10000);
       expect(harness.fetches).toEqual([]);
     });
+  });
+});
+
+describe("app MIDI controls", () => {
+  const press = (input: ReturnType<typeof fakeInput>, note: number) => {
+    input.emit([0x90, note, 90]);
+    input.emit([0x80, note, 0]);
+  };
+
+  const started = async () => {
+    const input = fakeInput();
+    const harness = setup(fakeAccess([input], []));
+    await harness.app.start();
+    return { ...harness, input };
+  };
+
+  it("cycles to the next carol and wraps around", async () => {
+    const { input, last, advance, toasts } = await started();
+    const first = SONGS[0]?.id;
+    for (let index = 0; index < SONGS.length; index += 1) {
+      press(input, 38);
+      advance(300);
+    }
+    expect(last().home?.songs.find((song) => song.selected)?.id).toBe(first);
+    expect(toasts).toHaveLength(SONGS.length);
+  });
+
+  it("goes to the last carol from the first one", async () => {
+    const { input, last, toasts } = await started();
+    press(input, 36);
+    const selected = last().home?.songs.find((song) => song.selected);
+    expect(selected?.id).toBe(SONGS.at(-1)?.id);
+    expect(toasts).toEqual([`MIDI: ${selected?.label ?? ""}`]);
+  });
+
+  it("starts play on E2 and shows the toast", async () => {
+    const { input, last, toasts } = await started();
+    press(input, 40);
+    expect(last().screen).toBe("play");
+    expect(toasts).toEqual(["MIDI: Graj"]);
+  });
+
+  it("keeps control keys out of the game", async () => {
+    const { input, app, last, notes, advance, indexes } = await started();
+    app.dispatch("play");
+    const before = indexes.length;
+    for (const note of [36, 38, 40, 93, 96]) press(input, note);
+    advance(100);
+    expect(notes).toEqual([]);
+    expect(indexes).toHaveLength(before);
+    expect(last().screen).toBe("play");
+  });
+
+  it("stops play after a 500 ms hold only", async () => {
+    const { input, app, last, advance, toasts } = await started();
+    app.dispatch("play");
+    input.emit([0x90, 40, 90]);
+    advance(300);
+    input.emit([0x80, 40, 0]);
+    advance(600);
+    expect(last().screen).toBe("play");
+    input.emit([0x90, 40, 90]);
+    advance(550);
+    expect(last().screen).toBe("home");
+    expect(toasts).toEqual(["MIDI: Stop"]);
+  });
+
+  it("returns from the done screen with E2", async () => {
+    const { input, app, last } = await started();
+    app.dispatch("play");
+    app.dispatch("finish");
+    expect(last().screen).toBe("done");
+    press(input, 40);
+    expect(last().screen).toBe("home");
+  });
+
+  it("ignores song and play keys outside the home screen", async () => {
+    const { input, app, last, toasts } = await started();
+    app.dispatch("play");
+    press(input, 38);
+    press(input, 36);
+    expect(last().screen).toBe("play");
+    expect(toasts).toEqual([]);
+  });
+
+  it("ignores song keys while the probe is open", async () => {
+    const output = fakeOutput();
+    const input = fakeInput();
+    const { app, last, toasts } = setup(fakeAccess([input], [output]));
+    await app.start();
+    app.dispatch("openProbe");
+    press(input, 38);
+    press(input, 40);
+    expect(last().screen).toBe("probe");
+    expect(toasts).toEqual([]);
+  });
+
+  it("leaves play and asks the host to toggle positioning", async () => {
+    const { input, app, last, advance, hostCommands } = await started();
+    app.dispatch("play");
+    input.emit([0x90, 93, 90]);
+    advance(550);
+    expect(last().screen).toBe("home");
+    expect(hostCommands).toEqual(["togglePositioning"]);
+  });
+
+  it("asks the host to toggle recording without leaving play", async () => {
+    const { input, app, last, advance, hostCommands } = await started();
+    app.dispatch("play");
+    input.emit([0x90, 96, 90]);
+    advance(550);
+    expect(last().screen).toBe("play");
+    expect(hostCommands).toEqual(["toggleRecording"]);
+  });
+
+  it("passes control keys to the game when the switch is off", async () => {
+    const { input, app, notes } = await started();
+    app.setMidiControls(false);
+    press(input, 38);
+    expect(notes.map((note) => note.note)).toEqual([38, 38]);
+  });
+
+  it("saves the MIDI controls switch and shows it", async () => {
+    const { app, last, data } = await started();
+    expect(last().home?.midi.toggle.checked).toBe(true);
+    app.setMidiControls(false);
+    expect(last().home?.midi.toggle.checked).toBe(false);
+    expect(savedOptions(data)).toMatchObject({ midiControls: false });
+    expect(last().home?.midi.legend).toHaveLength(5);
   });
 });
