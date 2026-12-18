@@ -21,7 +21,8 @@
     "test": "vitest run --coverage",
     "crap": "bash scripts/crap.sh",
     "test:e2e": "playwright test",
-    "precommit": "bash scripts/precommit.sh"
+    "precommit": "bash scripts/precommit.sh",
+    "test:sim": "playwright test e2e/gameplay-sim.spec.ts"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
