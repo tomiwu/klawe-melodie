@@ -7,7 +7,7 @@ import {
   Sprite,
   Vector3,
 } from "three";
-import { createFakeCanvas } from "../../test/support/fake-canvas";
+import { createFakeSource } from "../../test/support/fake-canvas";
 import { songById } from "../../test/support/songs";
 import { createHandGuide } from "../hand/guide";
 import { initialPose } from "../hand/motion";
@@ -460,9 +460,4 @@ describe("feedback in the play scene", () => {
   });
 });
 
-const fakeCanvas = () =>
-  ({
-    width: 0,
-    height: 0,
-    getContext: () => createFakeCanvas(),
-  }) as unknown as HTMLCanvasElement;
+const fakeCanvas = () => createFakeSource();

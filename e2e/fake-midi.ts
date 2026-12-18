@@ -28,6 +28,8 @@ declare global {
       pulse: number;
       wrong: number;
     }[];
+    __handSeen: Set<string>;
+    __padSeen: { flash: number; wrong: number; pulse: number; glow: number };
     __midiReplay: (recording: Recording, factor?: number) => Promise<void>;
   }
 }

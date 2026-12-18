@@ -1,10 +1,11 @@
 import type { CanvasLike } from "../../src/render/blocks";
+import type { CanvasSource } from "../../src/play3d/canvas-source";
 
 interface DrawCall {
   op: string;
   args: readonly unknown[];
-  fillStyle: string;
-  strokeStyle: string;
+  fillStyle: CanvasLike["fillStyle"];
+  strokeStyle: CanvasLike["strokeStyle"];
   font: string;
 }
 
@@ -48,4 +49,13 @@ export function createFakeCanvas(): FakeCanvas {
     });
   }
   return canvas;
+}
+
+export function createFakeSource(
+  context: CanvasLike | null = createFakeCanvas(),
+): CanvasSource {
+  return {
+    target: { width: 0, height: 0, getContext: () => context },
+    image: { width: 0, height: 0, close: () => undefined },
+  };
 }

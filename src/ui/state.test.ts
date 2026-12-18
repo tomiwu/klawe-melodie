@@ -139,7 +139,7 @@ describe("option changes on the home screen", () => {
   });
 
   it("ignores a fingering method that does not exist", () => {
-    expect(setFingering(home, "fourHands" as never)).toBe(home);
+    expect(setFingering(home, "fourHands")).toBe(home);
   });
 
   it("keeps the other options", () => {

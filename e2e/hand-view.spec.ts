@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { blockWebgl } from "./no-webgl";
 import { installFakeMidi, replay } from "./replay";
 
 const HAND = "#hand";
@@ -80,20 +81,7 @@ test("option on: the replayed song still ends with Brawo!", async ({
 test("no WebGL: the hand view stays hidden and the app works", async ({
   page,
 }) => {
-  await page.addInitScript(() => {
-    // eslint-disable-next-line @typescript-eslint/unbound-method
-    const original = HTMLCanvasElement.prototype.getContext;
-    HTMLCanvasElement.prototype.getContext = function (
-      this: HTMLCanvasElement,
-      type: string,
-      ...rest: unknown[]
-    ) {
-      if (/webgl/.test(type)) return null;
-      return (
-        original as (this: HTMLCanvasElement, ...args: unknown[]) => unknown
-      ).call(this, type, ...rest);
-    } as typeof original;
-  });
+  await blockWebgl(page);
   await openCichaNoc(page, true);
   await expect(page.locator(HAND)).toHaveAttribute("data-state", "unavailable");
   await expect(page.locator(HAND)).toBeHidden();
@@ -144,20 +132,7 @@ test("3D view off: the bottom keyboard stays on the play screen", async ({
 });
 
 test("no WebGL: the bottom keyboard stays as chosen", async ({ page }) => {
-  await page.addInitScript(() => {
-    // eslint-disable-next-line @typescript-eslint/unbound-method
-    const original = HTMLCanvasElement.prototype.getContext;
-    HTMLCanvasElement.prototype.getContext = function (
-      this: HTMLCanvasElement,
-      type: string,
-      ...rest: unknown[]
-    ) {
-      if (/webgl/.test(type)) return null;
-      return (
-        original as (this: HTMLCanvasElement, ...args: unknown[]) => unknown
-      ).call(this, type, ...rest);
-    } as typeof original;
-  });
+  await blockWebgl(page);
   await installFakeMidi(page);
   await page.goto("./");
   await expect(page.getByText("Klawiatura podłączona: GO:KEYS")).toBeVisible();

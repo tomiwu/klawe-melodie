@@ -7,7 +7,7 @@ export interface Rgb {
   b: number;
 }
 
-export type Frame = "white" | "red" | null;
+type Frame = "white" | "red" | null;
 
 export interface PadPaint {
   rgb: Rgb;

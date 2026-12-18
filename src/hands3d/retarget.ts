@@ -27,7 +27,7 @@ export function keyboardMap(cal: Calibration | null, d: Detection | null) {
   return { x, depth, error, step };
 }
 export type KeyboardMap = ReturnType<typeof keyboardMap>;
-export function playingSide(hand: TrackedHand, map: KeyboardMap): Side {
+function playingSide(hand: TrackedHand, map: KeyboardMap): Side {
   const index = hand.image?.[5];
   const little = hand.image?.[17];
   if (!index || !little) return hand.side;
@@ -42,7 +42,7 @@ function direction(a: Joint, b: Joint) {
   const length = Math.hypot(x, y, z) || 1;
   return { x: x / length, y: y / length, z: z / length };
 }
-export function solve(hand: TrackedHand, map: KeyboardMap) {
+function solve(hand: TrackedHand, map: KeyboardMap) {
   const wrist = hand.image?.[0] ?? zero;
   const world = hand.world ?? [];
   const at = (i: number) => world[i] ?? zero;

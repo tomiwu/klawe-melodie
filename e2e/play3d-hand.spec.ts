@@ -42,20 +42,7 @@ async function startSampler(page: Page): Promise<void> {
   });
 }
 
-const seen = (page: Page) =>
-  page.evaluate(
-    () =>
-      (
-        window as unknown as {
-          __padSeen: {
-            flash: number;
-            wrong: number;
-            pulse: number;
-            glow: number;
-          };
-        }
-      ).__padSeen,
-  );
+const seen = (page: Page) => page.evaluate(() => window.__padSeen);
 
 test("Poczekaj na mnie: the hand is at P5 with finger 3, the bar has the same number, the pad pulses", async ({
   page,

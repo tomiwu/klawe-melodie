@@ -5,7 +5,6 @@ import { pl } from "./i18n/pl";
 import {
   createLazySynth,
   createWebAudioSynth,
-  type AudioContextLike,
   type Synth,
 } from "./audio/synth";
 import type { HandCue } from "./hand/guide";
@@ -17,12 +16,7 @@ import {
   solfegeOf,
   textColourOf,
 } from "./notes/colours";
-import {
-  drawFrame,
-  drawGame,
-  type CanvasLike,
-  type GameScene,
-} from "./render/blocks";
+import { drawFrame, drawGame, type GameScene } from "./render/blocks";
 import { toHandFrame, type RawResult } from "./camera/landmarks";
 import { parseMessage } from "./midi/parse";
 import type { HandFrame } from "./camera/types";
@@ -66,6 +60,7 @@ import {
   type FingerCheck,
   type Source,
 } from "./camera/finger-check";
+import { sourceOf } from "./play3d/canvas-source";
 import { createPointerKeys, toNdc } from "./play3d/pointer";
 import type { PlayScene } from "./play3d/scene";
 import { createStage, type StageView } from "./play3d/stage";
@@ -159,9 +154,8 @@ function canvasSurface(canvas: HTMLCanvasElement): Surface {
 }
 
 function startDemo(canvas: HTMLCanvasElement, root: HTMLElement): void {
-  const real = canvas.getContext("2d");
-  if (real === null) return;
-  const context = real as unknown as CanvasLike;
+  const context = canvas.getContext("2d");
+  if (context === null) return;
   const startMs = performance.now();
   const scene = { notes: DEMO_NOTES, startMs, speed: DEMO_SPEED, hints: true };
   const loop: Loop = createLoop({
@@ -197,9 +191,8 @@ function buildGameStage(
   canvas: HTMLCanvasElement,
   sceneAt: (nowMs: number) => GameScene | null,
 ): GameStage {
-  const real = canvas.getContext("2d");
-  if (real === null) return { show: () => undefined };
-  const context = real as unknown as CanvasLike;
+  const context = canvas.getContext("2d");
+  if (context === null) return { show: () => undefined };
   const loop: Loop = createLoop({
     surface: canvasSurface(canvas),
     clock: { now: () => performance.now() },
@@ -261,7 +254,7 @@ async function loadPlayView(
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = three.PCFShadowMap;
     const scene = createPlayScene({
-      makeCanvas: () => document.createElement("canvas"),
+      makeCanvas: () => sourceOf(document.createElement("canvas")),
     });
     exposeForTests(scene);
     let rigs: Awaited<ReturnType<typeof import("./hands3d/rig").loadPair>> = [];
@@ -734,18 +727,13 @@ function wireComputerKeys(bus: NoteBus): void {
 }
 
 function browserSynth(): Synth {
-  return createLazySynth(() =>
-    createWebAudioSynth(new AudioContext() as unknown as AudioContextLike),
-  );
+  return createLazySynth(() => createWebAudioSynth(new AudioContext()));
 }
 
 function midiRequester(): (() => Promise<MidiAccessLike>) | null {
   const probe: { requestMIDIAccess?: unknown } = navigator;
   if (typeof probe.requestMIDIAccess !== "function") return null;
-  return async () =>
-    (await navigator.requestMIDIAccess({
-      sysex: false,
-    })) as unknown as MidiAccessLike;
+  return () => navigator.requestMIDIAccess({ sysex: false });
 }
 
 const CAMERA_WIDTH = 320;

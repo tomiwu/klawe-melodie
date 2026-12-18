@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { colourOf } from "../notes/colours";
 import type { FallingNote } from "../render/layout";
 import { keyX } from "../hand/layout";
-import { createFakeCanvas } from "../../test/support/fake-canvas";
+import { createFakeSource } from "../../test/support/fake-canvas";
 import {
   BAR_HEIGHT,
   BAR_LIFT,
@@ -193,15 +193,10 @@ describe("bar look", () => {
   });
 });
 
+const fakeCanvas = () => createFakeSource();
+
 describe("bar labels", () => {
-  const labels = createLabels(
-    () =>
-      ({
-        width: 0,
-        height: 0,
-        getContext: () => createFakeCanvas(),
-      }) as unknown as HTMLCanvasElement,
-  );
+  const labels = createLabels(fakeCanvas);
 
   it("shows the solfege label on the top when hints are on", () => {
     const pool = createBarPool(labels);
@@ -234,13 +229,6 @@ describe("bar labels", () => {
     expect((slotsOf(pool)[0]?.children[1] as Mesh).visible).toBe(false);
   });
 });
-
-const fakeCanvas = () =>
-  ({
-    width: 0,
-    height: 0,
-    getContext: () => createFakeCanvas(),
-  }) as unknown as HTMLCanvasElement;
 
 describe("finger badge on a bar", () => {
   const notes = [note(60, 5, 3), note(62, 5, 3)];

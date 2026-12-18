@@ -25,9 +25,9 @@ export const KNUCKLE_Z = 2.2;
 export const BADGE_Y = 2.1;
 export const BADGE_SIZE = 0.8;
 export const BADGE_CURRENT = 1.35;
-export const BADGE_OTHER = 0.8;
+const BADGE_OTHER = 0.8;
 export const BADGE_OTHER_OPACITY = 0.55;
-export const HIT_LINE_CLEARANCE = 0.3;
+const HIT_LINE_CLEARANCE = 0.3;
 
 const SKIN = "#369eff";
 const SLEEVE = "#1e5bb8";
@@ -50,7 +50,7 @@ export interface Hand {
   state: () => HandState;
 }
 
-export function fingerLength(finger: number): number {
+function fingerLength(finger: number): number {
   return FINGER_LENGTHS[finger - 1] ?? 2;
 }
 

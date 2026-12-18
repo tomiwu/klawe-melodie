@@ -1,6 +1,6 @@
 import { Mesh, type Object3D } from "three";
 import { describe, expect, it } from "vitest";
-import { createFakeCanvas } from "../../test/support/fake-canvas";
+import { createFakeSource } from "../../test/support/fake-canvas";
 import { createHandGuide } from "../hand/guide";
 import { fingerX, handX, keyX, thumbX } from "../hand/layout";
 import { initialPose, stepPose } from "../hand/motion";
@@ -25,12 +25,7 @@ import {
 } from "./hand";
 import { HIT_Z } from "./timing";
 
-const fakeCanvas = () =>
-  ({
-    width: 0,
-    height: 0,
-    getContext: () => createFakeCanvas(),
-  }) as unknown as HTMLCanvasElement;
+const fakeCanvas = () => createFakeSource();
 
 const song = songById("cicha-noc");
 const guide = createHandGuide(song);

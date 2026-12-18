@@ -65,8 +65,8 @@ interface AudioParamLike {
 }
 
 interface AudioNodeLike {
-  connect: (destination: unknown) => void;
-  disconnect: () => void;
+  connect(destination: unknown): void;
+  disconnect(): void;
 }
 
 interface GainLike extends AudioNodeLike {

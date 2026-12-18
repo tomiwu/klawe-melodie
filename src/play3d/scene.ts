@@ -41,16 +41,17 @@ import { NO_BADGES, createBadges, type BadgeSet } from "./badges";
 import { createBarPool, type BarInfo } from "./bars";
 import { FOV, KEYBOARD_BACK_Z, fitCamera } from "./camera";
 import { barFrameOf } from "./frame";
+import type { CanvasSource } from "./canvas-source";
 import { createHand, type HandState } from "./hand";
 import { handOpacity } from "./opacity";
 import { NO_LABELS, createLabels, type LabelSet } from "./labels";
 import { createTrack, type PadState, type Track } from "./track";
 
-export const KEY_LENGTH = keyLength;
-export const KEY_HEIGHT = 0.5;
-export const BLACK_HEIGHT = 0.6;
+const KEY_LENGTH = keyLength;
+const KEY_HEIGHT = 0.5;
+const BLACK_HEIGHT = 0.6;
 export const BLACK_RISE = blackRise;
-export const LANE_LENGTH = 70;
+const LANE_LENGTH = 70;
 export const SHADOW_MAP_SIZE = 1024;
 
 const LANE_CENTRE_Z = KEYBOARD_BACK_Z - 0.1 - LANE_LENGTH / 2;
@@ -336,7 +337,7 @@ function markKey(key: Mesh | undefined, pitch: number, on: boolean): void {
 }
 
 export interface PlayOptions {
-  makeCanvas?: () => HTMLCanvasElement;
+  makeCanvas?: () => CanvasSource;
 }
 
 export function createPlayScene(options: PlayOptions = {}): PlayScene {

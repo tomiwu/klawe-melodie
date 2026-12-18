@@ -1,8 +1,10 @@
-import type { Camera, Scene } from "three";
+import { PerspectiveCamera, Scene, type Camera } from "three";
 import { describe, expect, it } from "vitest";
 import type { HandCue } from "../hand/guide";
 import type { HandPose } from "../hand/motion";
 import type { GameScene } from "../render/blocks";
+import { NO_FEEDBACK } from "../render/pads";
+import { handOpacity } from "./opacity";
 import type { PlayScene } from "./scene";
 import {
   MAX_PIXEL_RATIO,
@@ -24,12 +26,22 @@ function setup() {
   const cues: (HandCue | null)[] = [
     { index: 0, pitch: 67, position: 0, finger: 5, hand: null, thumb: 60 },
   ];
-  const game = { songSec: 1 } as unknown as GameScene;
+  const game: GameScene = {
+    notes: [],
+    songSec: 1,
+    hints: false,
+    large: false,
+    shake: null,
+    pads: NO_FEEDBACK,
+  };
   const order: string[] = [];
   const cancelled: number[] = [];
-  const scene = {
-    scene: {},
-    camera: {},
+  const scene: PlayScene = {
+    opacity: handOpacity(),
+    scene: new Scene(),
+    camera: new PerspectiveCamera(),
+    keys: new Map(),
+    lanes: new Map(),
     fit: (aspect: number) => fits.push(aspect),
     update: (next: GameScene | null, nowMs: number) => {
       order.push("update");
@@ -43,8 +55,17 @@ function setup() {
     bars: () => [],
     mark: (pitch: number, kind: string, on: boolean) =>
       marks.push(`${String(pitch)} ${kind} ${String(on)}`),
+    hand: () => ({
+      visible: false,
+      x: 0,
+      finger: null,
+      hand: null,
+      mirrored: false,
+      down: [],
+    }),
+    pads: () => [],
     pick: () => 64,
-  } as unknown as PlayScene;
+  };
   const view = createPlayView({
     scene,
     sceneAt: (nowMs) => (nowMs > 16 ? null : game),

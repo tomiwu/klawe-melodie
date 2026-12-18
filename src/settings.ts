@@ -117,7 +117,7 @@ function isBoolean(value: unknown): value is boolean {
   return typeof value === "boolean";
 }
 
-export function normaliseAddress(value: unknown): string {
+function normaliseAddress(value: unknown): string {
   const result = typeof value === "string" ? parseAddress(value) : null;
   return result?.ok === true ? result.address : DEFAULT_TREE_ADDRESS;
 }

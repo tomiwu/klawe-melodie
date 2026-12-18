@@ -1,6 +1,6 @@
 export const BADGE_MAX = 0.6;
 export const BADGE_MARGIN = 0.08;
-export const BADGE_FILL = 0.85;
+const BADGE_FILL = 0.85;
 
 export interface BarMarks {
   badgeVisible: boolean;

@@ -23,7 +23,7 @@ export type Hand = {
   joints: Joint[];
   tips: Tip[];
 };
-export type Choice = Id & { distanceW: number; score: number };
+type Choice = Id & { distanceW: number; score: number };
 export type Decision = {
   onSeq: number;
   pitch: number;

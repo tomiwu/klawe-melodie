@@ -39,9 +39,7 @@ async function watchHands(page: Page): Promise<void> {
 }
 
 const handsSeen = (page: Page) =>
-  page.evaluate(() =>
-    [...(window as unknown as { __handSeen: Set<string> }).__handSeen].sort(),
-  );
+  page.evaluate(() => [...window.__handSeen].sort());
 
 const bars = (page: Page) => page.evaluate(() => window.__playBars?.() ?? []);
 

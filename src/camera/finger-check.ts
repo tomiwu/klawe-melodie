@@ -6,8 +6,8 @@ import { createPacer } from "./pacer";
 import type { HandFrame, Range, Side } from "./types";
 
 export const FEEDBACK_MS = 1500;
-export const BUFFER_MS = 300;
-export const MAX_GAP_MS = 250;
+const BUFFER_MS = 300;
+const MAX_GAP_MS = 250;
 
 export type CameraProblem = "noCamera" | "denied" | "model";
 
@@ -29,14 +29,14 @@ export interface Source {
   close: () => void;
 }
 
-export interface Dot {
+interface Dot {
   x: number;
   y: number;
   finger: number;
   side: Side;
 }
 
-export interface Feedback {
+interface Feedback {
   kind: "right" | "wrong";
   text: string;
 }

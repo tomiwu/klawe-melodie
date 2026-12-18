@@ -24,7 +24,7 @@ export const BLACK_BAR_RISE = blackRise;
 export const MAX_BARS = 64;
 export const NORMAL_WIDTH = { white: 0.8, black: 0.5 } as const;
 export const LARGE_WIDTH = { white: 0.9, black: 0.56 } as const;
-export const DOT_RADIUS = 0.12;
+const DOT_RADIUS = 0.12;
 export const DOT_MARGIN = 0.3;
 
 const BEVEL = 0.12;
@@ -33,7 +33,7 @@ const lessonX = new Map(
   [...WHITE_PITCHES, ...BLACK_PITCHES].map((pitch) => [pitch, stageX(pitch)]),
 );
 
-export interface Sway {
+interface Sway {
   index: number;
   offset: number;
 }
@@ -154,15 +154,15 @@ function badgeMaterials(badges: BadgeSet): Map<string, MeshBasicMaterial> {
   return map;
 }
 
-export function fingerOf(frame: BarFrame, index: number): number | null {
+function fingerOf(frame: BarFrame, index: number): number | null {
   return frame.finger?.index === index ? frame.finger.number : null;
 }
 
-export function handOf(frame: BarFrame, index: number): Hand | null {
+function handOf(frame: BarFrame, index: number): Hand | null {
   return frame.finger?.index === index ? (frame.finger.hand ?? null) : null;
 }
 
-export function swayOf(frame: BarFrame, index: number): number {
+function swayOf(frame: BarFrame, index: number): number {
   return frame.sway?.index === index ? frame.sway.offset : 0;
 }
 

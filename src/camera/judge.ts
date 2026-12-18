@@ -3,7 +3,7 @@ import { keyPoint, type Calibration } from "./mapping";
 import type { HandFrame, Point, Side } from "./types";
 
 export const MIN_SCORE = 0.5;
-export const MAX_DISTANCE = 0.12;
+const MAX_DISTANCE = 0.12;
 
 export interface Expected {
   readonly hand: Hand | null;

@@ -1,6 +1,6 @@
 import type { HandFrame, Point, Side, TrackedHand } from "./types";
 
-export const TIP_LANDMARKS = [4, 8, 12, 16, 20] as const;
+const TIP_LANDMARKS = [4, 8, 12, 16, 20] as const;
 
 interface RawPoint {
   readonly z?: number;

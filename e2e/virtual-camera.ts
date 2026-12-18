@@ -23,11 +23,7 @@ export function y4mHeader(width: number, height: number, fps = FPS): string {
   return `YUV4MPEG2 W${String(width)} H${String(height)} F${String(fps)}:1 Ip A1:1 C420jpeg\n`;
 }
 
-export function y4mFrame(
-  width: number,
-  height: number,
-  luma: Uint8Array,
-): Buffer {
+function y4mFrame(width: number, height: number, luma: Uint8Array): Buffer {
   const chroma = new Uint8Array((width >> 1) * (height >> 1)).fill(NEUTRAL);
   return Buffer.concat([Buffer.from("FRAME\n"), luma, chroma, chroma]);
 }

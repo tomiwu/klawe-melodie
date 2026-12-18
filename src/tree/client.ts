@@ -5,7 +5,7 @@ import { createSender, type Schedule } from "./sender";
 
 export const REQUEST_TIMEOUT_MS = 2000;
 
-export interface ResponseLike {
+interface ResponseLike {
   ok: boolean;
   json: () => Promise<unknown>;
 }
@@ -22,7 +22,7 @@ export type FetchLike = (
   init?: RequestInit,
 ) => Promise<ResponseLike>;
 
-export type CheckResult = "ok" | "http" | "network";
+type CheckResult = "ok" | "http" | "network";
 
 export interface Tree {
   note: (pitch: number, velocity: number, range: Range) => void;
