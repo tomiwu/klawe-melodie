@@ -16,6 +16,7 @@ const PARTS = [
   "tip",
 ];
 const LONGER = [1, 1, 1.14, 1.1, 1.04];
+const THUMB_LONGER = [1, 1.12, 1.12, 1.12];
 
 function slimFor(name: string) {
   const key = Object.keys(SLIM).find((k) => name.endsWith(k));
@@ -71,24 +72,39 @@ export function taper(mesh: SkinnedMesh) {
   position.needsUpdate = true;
 }
 
+function stretch(model: Object3D, names: string[], factors: number[]) {
+  const chain = names.map((name) => model.getObjectByName(name));
+  const rest = chain.map((b) => b?.position.clone());
+  chain.forEach((bone, i) => {
+    const before = chain[i - 1];
+    const from = rest[i - 1];
+    const to = rest[i];
+    if (!bone || !before || !from || !to) return;
+    bone.position
+      .copy(to)
+      .sub(from)
+      .multiplyScalar(factors[i] as number)
+      .add(before.position);
+  });
+}
+
 export function lengthen(model: Object3D) {
-  for (const finger of ["index", "middle", "ring", "pinky"]) {
-    const chain = PARTS.map((part) =>
-      model.getObjectByName(`${finger}-finger-${part}`),
+  for (const finger of ["index", "middle", "ring", "pinky"])
+    stretch(
+      model,
+      PARTS.map((part) => `${finger}-finger-${part}`),
+      LONGER,
     );
-    const rest = chain.map((b) => b?.position.clone());
-    chain.forEach((bone, i) => {
-      const before = chain[i - 1];
-      const from = rest[i - 1];
-      const to = rest[i];
-      if (!bone || !before || !from || !to) return;
-      bone.position
-        .copy(to)
-        .sub(from)
-        .multiplyScalar(LONGER[i] as number)
-        .add(before.position);
-    });
-  }
+  stretch(
+    model,
+    [
+      "thumb-metacarpal",
+      "thumb-phalanx-proximal",
+      "thumb-phalanx-distal",
+      "thumb-tip",
+    ],
+    THUMB_LONGER,
+  );
   model.updateMatrixWorld(true);
 }
 

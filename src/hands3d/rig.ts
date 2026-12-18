@@ -10,6 +10,7 @@ import {
 } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { fingerChain } from "./contact";
+import { palm } from "./palm";
 import { lengthen, taper, volume } from "./shape";
 import { knuckles, nails, skinMaterial, tint } from "./skin";
 import type { Hand, Id, Output, Tip } from "../tracking/session";
@@ -46,47 +47,98 @@ function orient(joints: Bone[], pivot: Group, model: Object3D) {
   return { bones, left };
 }
 
-function target(tip: Tip, output: Output) {
-  const contact = output.held.find(
+function contactOf(tip: Tip, output: Output) {
+  return output.held.find(
     (d) => d.chosen?.side === tip.side && d.chosen.finger === tip.finger,
   )?.contact;
+}
+
+function target(tip: Tip, output: Output) {
+  const contact = contactOf(tip, output);
   const p = tip.measured;
   return (
-    contact ?? { ...p, y: Math.min(0.85, p.y + 0.16) + (p.z < 0.65 ? 0.25 : 0) }
+    contact ?? { ...p, y: Math.min(0.85, p.y + 0.5) + (p.z < 0.65 ? 0.25 : 0) }
   );
 }
 
-function position(hand: Hand, targets: Joint[]) {
+type Shift = { depth: number; side: number };
+const SHIFTS: Shift[] = [0, 0.1, -0.1, 0.2, -0.2, 0.3].flatMap((depth) =>
+  [0, 0.05, -0.05].map((side) => ({ depth, side })),
+);
+const HAND_HEIGHT = 1.55;
+const HAND_DEPTH = 3.6;
+
+function position(hand: Hand, targets: Joint[], shift: Shift) {
   const center = targets
     .reduce<Vector3>((v, p) => v.add(p), new Vector3())
     .divideScalar(targets.length);
   const wrist = hand.joints[0] ?? center;
-  center.x += Math.max(-0.28, Math.min(0.28, (wrist.x - center.x) * 0.2));
-  center.y = 1.08;
+  const depth = HAND_DEPTH + shift.depth;
+  center.x +=
+    Math.max(-0.28, Math.min(0.28, (wrist.x - center.x) * 0.2)) + shift.side;
+  center.y = HAND_HEIGHT;
   center.z = Math.min(
-    (targets[0] as Joint).z + 3.2,
-    (targets[4] as Joint).z + 3.54,
-    center.z + 3.9,
+    (targets[0] as Joint).z + depth,
+    (targets[4] as Joint).z + depth + 0.34,
+    center.z + 9,
   );
   return center;
 }
 
 type Chain = ReturnType<typeof fingerChain>;
-function fit(root: Group, chains: Chain[], hand: Hand, targets: Joint[]) {
+function miss(chains: Chain[], targets: Joint[], pressed: boolean[]) {
+  return Math.max(
+    0,
+    ...chains.map((chain, i) =>
+      pressed[i] ? chain.pad().distanceTo(targets[i] as Joint) : 0,
+    ),
+  );
+}
+
+function place(
+  root: Group,
+  chains: Chain[],
+  hand: Hand,
+  targets: Joint[],
+  shift: Shift,
+  pressed: boolean[],
+) {
   root.scale.setScalar(hand.scale / 4);
-  root.position.copy(position(hand, targets));
+  root.position.copy(position(hand, targets, shift));
+  root.quaternion.copy(palm(hand.joints));
   root.updateMatrixWorld(true);
   chains.forEach((chain, i) => {
-    chain.start(targets[i] as Joint, hand.joints);
+    chain.start(targets[i] as Joint);
   });
   root.updateMatrixWorld(true);
-  for (let step = 0; step < 12; step++) {
+  for (let step = 0; step < 30; step++) {
     const changed = chains.map((chain, i) =>
       chain.correct(targets[i] as Joint),
     );
     if (!changed.some(Boolean)) break;
     root.updateMatrixWorld(true);
   }
+  chains.forEach((chain) => {
+    chain.settle();
+  });
+  root.updateMatrixWorld(true);
+  return miss(chains, targets, pressed);
+}
+
+function fit(
+  root: Group,
+  chains: Chain[],
+  hand: Hand,
+  targets: Joint[],
+  pressed: boolean[],
+) {
+  let best = { shift: SHIFTS[0] as Shift, error: Infinity };
+  for (const shift of SHIFTS) {
+    const error = place(root, chains, hand, targets, shift, pressed);
+    if (error < best.error) best = { shift, error };
+    if (error < 0.02) return;
+  }
+  place(root, chains, hand, targets, best.shift, pressed);
 }
 
 function result(side: Side, chains: Chain[], targets: Joint[]) {
@@ -149,12 +201,14 @@ export function bind(model: Object3D) {
         last = undefined;
         pads = [];
         root.position.set(0, 0, 0);
+        root.quaternion.identity();
         root.scale.setScalar(1);
         return [];
       }
       if (last === output) return pads;
       const targets = hand.tips.map((t) => target(t, output));
-      fit(root, chains, hand, targets);
+      const pressed = hand.tips.map((t) => contactOf(t, output) !== undefined);
+      fit(root, chains, hand, targets, pressed);
       last = output;
       pads = result(side, chains, targets);
       return pads;
