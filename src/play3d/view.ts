@@ -55,8 +55,9 @@ export function createPlayView(deps: PlayViewDeps): PlayView {
     requestFrame: deps.requestFrame,
     cancelFrame: deps.cancelFrame,
     draw: (frame) => {
+      const game = deps.sceneAt(frame.nowMs);
       moveHand(frame.nowMs);
-      deps.scene.update(deps.sceneAt(frame.nowMs), frame.nowMs);
+      deps.scene.update(game, frame.nowMs);
       deps.scene.fit(frame.size.width / Math.max(frame.size.height, 1));
       deps.renderer.render(deps.scene.scene, deps.scene.camera);
     },

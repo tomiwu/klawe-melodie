@@ -10,11 +10,11 @@ import {
   arch,
   bind,
   blendPose,
-  forearm,
   padSnapshot,
   thumbConfig,
 } from "./rig";
-import { Mesh, MeshPhysicalMaterial, type Object3D } from "three";
+import { Mesh, MeshPhysicalMaterial, SkinnedMesh } from "three";
+import { vertex } from "./contact";
 
 async function load(name: string) {
   const data = new Uint8Array(readFileSync(`public/hands/${name}.glb`));
@@ -105,17 +105,27 @@ it("keeps the root inside the screen for an extreme depth spike", async () => {
   expect(rig.root.position.z).toBeLessThanOrEqual(MAX_ROOT_Z);
 });
 
-it("extends the hand with a shadowed warm skin forearm", async () => {
-  const rig = await load("right");
-  const arm = rig.root.children.find((child) => child === forearmOf(rig.root));
-  expect(arm).toBeDefined();
-  const mesh = forearm();
-  expect(mesh.castShadow).toBe(true);
-  expect(mesh.receiveShadow).toBe(true);
-  expect(mesh.material).toBeInstanceOf(MeshPhysicalMaterial);
-  expect(mesh.material.color.getHexString()).toBe("c28162");
-  expect(mesh.children).toHaveLength(0);
-});
+it.each(["left", "right"])(
+  "extends the %s wrist with one continuous skin",
+  async (name) => {
+    const rig = await load(name);
+    const mesh = rig.root.getObjectByProperty("isSkinnedMesh", true) as
+      SkinnedMesh | undefined;
+    if (!(mesh instanceof SkinnedMesh)) throw new Error("Missing skin");
+    expect(rig.root.children.some((child) => child instanceof Mesh)).toBe(
+      false,
+    );
+    expect(mesh.castShadow).toBe(true);
+    expect(mesh.receiveShadow).toBe(true);
+    expect(mesh.material).toBeInstanceOf(MeshPhysicalMaterial);
+    const points = Array.from(
+      { length: mesh.geometry.getAttribute("position").count },
+      (_, i) => vertex(mesh, i),
+    );
+    expect(points.filter((p) => p.z > 2).length).toBeGreaterThan(16);
+    expect(points.every((p) => p.z < 3.1)).toBe(true);
+  },
+);
 
 it("arches free fingers more in the middle than at the thumb and pinky", () => {
   expect(arch(2)).toBeGreaterThan(arch(0));
@@ -123,11 +133,51 @@ it("arches free fingers more in the middle than at the thumb and pinky", () => {
   expect(arch(9)).toBe(0);
 });
 
-function forearmOf(root: Object3D) {
-  return root.children.find(
-    (child) => child instanceof Mesh && child.castShadow,
+it.each(["left", "right"])(
+  "rests the %s fingertips above the observed keys with a curved middle finger",
+  async (name) => {
+    const rig = await load(name);
+    const { camera } = session();
+    const hand = camera.hands.find((h) => h.side === rig.side);
+    if (!hand) throw new Error("Missing hand");
+    const pads = rig.apply(camera);
+    for (const [i, pad] of pads.entries()) {
+      const tip = hand.tips[i]?.measured;
+      if (!tip) throw new Error("Missing tip");
+      expect(Math.abs(pad.x - tip.x)).toBeLessThan(0.1);
+      expect(Math.abs(pad.z - tip.z)).toBeLessThan(0.15);
+      expect(pad.y).toBeGreaterThan(0);
+      expect(pad.y).toBeLessThan(0.35);
+    }
+    const { joints } = rig.geometrySnapshot();
+    const pip = joints[12]?.position;
+    const dip = joints[13]?.position;
+    const tip = joints[14]?.position;
+    if (!pip || !dip || !tip) throw new Error("Missing middle finger");
+    expect(pip[1]).toBeGreaterThan(dip[1]);
+    expect(dip[1]).toBeGreaterThan(tip[1]);
+    expect(pip[2]).toBeGreaterThan(tip[2]);
+  },
+);
+
+it("tracks a tucked thumb base without translating the wrist", async () => {
+  const rig = await load("right");
+  const { camera } = session();
+  rig.apply(camera);
+  const before = rig.geometrySnapshot().joints;
+  const hand = camera.hands.find((h) => h.side === "R");
+  if (!hand) throw new Error("Missing hand");
+  const joints = hand.joints.map((p, i) =>
+    i === 1 ? { ...p, z: p.z + 2.5 } : p,
   );
-}
+  rig.apply({ ...camera, hands: [{ ...hand, joints }] });
+  const after = rig.geometrySnapshot().joints;
+  const travel =
+    (after[1]?.position[2] ?? NaN) - (before[1]?.position[2] ?? NaN);
+  expect(travel).toBeGreaterThan(0.2);
+  expect(travel).toBeLessThan(0.9);
+  expect(after[0]?.position).toEqual(before[0]?.position);
+});
 
 it("snapshots the geometry as plain copied values", async () => {
   const rig = await load("right");

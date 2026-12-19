@@ -1,6 +1,26 @@
 import { Vector3, type Object3D, type SkinnedMesh } from "three";
 import { vertex } from "./contact";
 
+const WRIST_PLANE = new Vector3(0, 0.35, 1);
+const WRIST_SCALE = new Vector3(1.02, 1.01, 1);
+const FOREARM_SCALE = new Vector3(1.29, 1.22, 1);
+
+export function extendWrist(mesh: SkinnedMesh) {
+  const position = mesh.geometry.getAttribute("position");
+  const inverse = mesh.matrixWorld.clone().invert();
+  for (let i = 0; i < position.count; i++) {
+    const p = vertex(mesh, i);
+    const depth = p.dot(WRIST_PLANE);
+    if (depth < 0.15) continue;
+    const end = depth > 0.42;
+    p.multiply(end ? FOREARM_SCALE : WRIST_SCALE);
+    p.z += end ? 2.2 : 0.22;
+    p.applyMatrix4(inverse);
+    position.setXYZ(i, p.x, p.y, p.z);
+  }
+  position.needsUpdate = true;
+}
+
 const SLIM: Record<string, [number, number]> = {
   "thumb-phalanx-proximal": [0.96, 0.93],
   "thumb-phalanx-distal": [0.93, 0.88],
@@ -16,7 +36,7 @@ const PARTS = [
   "tip",
 ];
 const LONGER = [1, 1, 1.14, 1.1, 1.04];
-const THUMB_LONGER = [1, 1.12, 1.12, 1.12];
+const THUMB_LONGER = [1, 1.12, 1.07, 1.34];
 
 function slimFor(name: string) {
   const key = Object.keys(SLIM).find((k) => name.endsWith(k));
@@ -119,14 +139,14 @@ const LANDMARKS = [
 ];
 
 function ridge(p: Vector3, from: Vector3, to: Vector3, width: number) {
-  const s = from.clone().lerp(to, 0.35);
-  const axis = to.clone().sub(s);
+  const s = from.clone().lerp(to, 0.12).setY(p.y);
+  const axis = to.clone().setY(p.y).sub(s);
   const u = Math.max(
     0,
     Math.min(1, p.clone().sub(s).dot(axis) / axis.lengthSq()),
   );
-  const d = p.distanceTo(s.clone().addScaledVector(axis, u)) / (width * 0.07);
-  return d < 1 ? 0.025 * (1 - d) ** 2 * Math.sin(Math.PI * u) : 0;
+  const d = p.distanceTo(s.clone().addScaledVector(axis, u)) / (width * 0.085);
+  return 0.061 * Math.exp(-d * d) * Math.sin(Math.PI * u);
 }
 
 function lifter(points: Vector3[]) {

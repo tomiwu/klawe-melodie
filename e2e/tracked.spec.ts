@@ -28,7 +28,7 @@ test("drift after calibration does not stop play", async ({ page }) => {
   await expect(page.locator("#hand")).toHaveAttribute("data-state", "ready");
   await expect
     .poll(() => page.evaluate(() => window.__trackedHands().length))
-    .toBe(3);
+    .toBe(2);
   const nearby = async (status: number, pitch = 65) =>
     page.evaluate(
       ([on, note]: [number, number]) =>
@@ -103,14 +103,11 @@ test("synthetic tracking runs without the model or remote requests", async ({
         () => window.__trackedHands().filter((p) => p.visible).length,
       ),
     )
-    .toBe(3);
-  expect(await page.evaluate(() => window.__trackedHands()[2])).toMatchObject({
-    state: "ghost",
-    finger: 3,
-  });
+    .toBe(2);
+  expect(await page.evaluate(() => window.__playHand?.().visible)).toBe(false);
   await expect
-    .poll(() => page.evaluate(() => window.__trackedHands()[1]?.state))
-    .toBe("rest");
+    .poll(() => page.evaluate(() => window.__trackedHands()[2]))
+    .toMatchObject({ state: "ghost", finger: 3 });
   await expect
     .poll(() => page.evaluate(() => window.__trackedHands()[1]?.state))
     .toBe("tracked");

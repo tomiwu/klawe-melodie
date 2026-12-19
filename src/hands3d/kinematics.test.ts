@@ -3,8 +3,10 @@ import { Euler, Quaternion, Vector3 } from "three";
 import {
   DEFAULT_THUMB,
   LIMITS,
+  chordFinger,
   clamp,
   finger,
+  opposedThumb,
   outerFinger,
   planar,
   thumb,
@@ -155,6 +157,31 @@ describe.each(solvers)("%s arch", (_, solve) => {
   });
 });
 
+test("keeps the hinge angles independent of the rest pose", () => {
+  const tilted = fingerRest.map((p) => p.clone());
+  tilted[3]?.setZ(-0.16);
+  const pose = finger(tilted, v(0, 9, -1), down);
+  const [, proximal, middle, distal] = segments(pose) as [
+    Vector3,
+    Vector3,
+    Vector3,
+    Vector3,
+  ];
+  expect(proximal.angleTo(middle)).toBeCloseTo(LIMITS.pip[0], 6);
+  expect(middle.angleTo(distal)).toBeCloseTo(LIMITS.dip[0], 6);
+});
+
+test("reaches a wide chord without stretching the phalanges", () => {
+  const goal = v(0.94, 3.1, -1);
+  const relaxed = finger(fingerRest, goal, down);
+  const spread = chordFinger(fingerRest, goal, down);
+  expect(relaxed.positions.at(-1)?.distanceTo(goal)).toBeGreaterThan(0.2);
+  expect(spread.positions.at(-1)?.distanceTo(goal)).toBeLessThan(0.01);
+  lengths(spread.positions).forEach((length, i) => {
+    expect(length).toBeCloseTo(lengths(fingerRest)[i] as number, 9);
+  });
+});
+
 describe("thumb", () => {
   test("keeps a gentle IP curl for distant targets", () => {
     for (const target of targets()) {
@@ -198,6 +225,29 @@ describe("thumb naturalness", () => {
     ipMin: (8 * Math.PI) / 180,
     ipMax: (64 * Math.PI) / 180,
   };
+
+  test("tracks the observed side of the thumb bend without moving the goal", () => {
+    const target = v(0, 2.22, -0.4);
+    for (const side of [-1, 1]) {
+      const pose = opposedThumb(thumbRest, target, down, v(side, 0, 0), config);
+      expect((pose.positions[1] as Vector3).x * side).toBeLessThan(0);
+      expect(pose.positions.at(-1)?.distanceTo(target)).toBeLessThan(0.001);
+    }
+  });
+
+  test("keeps the thumb stable at the base and at extreme reaches", () => {
+    const rest = lengths(thumbRest);
+    for (const target of targets()) {
+      const pose = opposedThumb(thumbRest, target, down, v(1, 0, 0), config);
+      lengths(pose.positions).forEach((length, i) => {
+        expect(length).toBeCloseTo(rest[i] as number, 9);
+      });
+      expect(pose.rotations[0]?.angleTo(new Quaternion())).toBeLessThanOrEqual(
+        66 * DEG + 1e-6,
+      );
+      for (const q of pose.rotations) expect(q.length()).toBeCloseTo(1, 9);
+    }
+  });
 
   test("defaults to the natural pianist limits", () => {
     expect(LIMITS.thumbCone).toBeCloseTo((22 * Math.PI) / 180);

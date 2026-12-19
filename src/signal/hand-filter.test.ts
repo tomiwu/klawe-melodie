@@ -271,6 +271,16 @@ it("keeps coasting while a note is held by that side", () => {
   expect(other.visibility.R).toBeLessThan(1);
 });
 
+it("preserves palm direction when the wrist and knuckles are beyond the keys", () => {
+  const frame = hand("R");
+  const depths: Record<number, number> = { 0: 10.16, 9: 5.1, 12: 1.28 };
+  frame.joints = frame.joints.map((p, i) => ({ ...p, z: depths[i] ?? p.z }));
+  const result = handFilter().update(output(frame), 0).output?.hands[0];
+  expect(result?.joints[0]?.z).toBe(10.16);
+  expect(result?.joints[9]?.z).toBe(5.1);
+  expect(result?.joints[12]?.z).toBe(1.28);
+});
+
 it("clamps fingertip and joint depth spikes into the play bounds", () => {
   expect(bound({ x: 1, y: 9, z: 4.55 })).toEqual({ x: 1, y: 2.2, z: MAX_Z });
   expect(bound({ x: 1, y: -3, z: -2 })).toEqual({ x: 1, y: -0.2, z: MIN_Z });

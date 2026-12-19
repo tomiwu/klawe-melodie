@@ -1,7 +1,5 @@
 import {
-  CylinderGeometry,
   Group,
-  Mesh,
   SkinnedMesh,
   Euler,
   Quaternion,
@@ -17,24 +15,14 @@ import {
   predictHandResidual,
   smoothResidual,
 } from "./learnedModel";
-import { DEFAULT_THUMB, type ThumbConfig } from "./kinematics";
-import { lengthen, taper, volume } from "./shape";
-import { forearmMaterial, knuckles, nails, skinMaterial, tint } from "./skin";
+import { clamp, DEFAULT_THUMB, type ThumbConfig } from "./kinematics";
+import { extendWrist, lengthen, taper, volume } from "./shape";
+import { knuckles, nails, tint } from "./skin";
 import type { Hand, Id, Output, Tip } from "../tracking/session";
 import type { Joint, Side } from "../camera/types";
+import { blackRise } from "../play3d/keyboard";
 import { mix, type Contact, type Fusion } from "../signal/midi-fusion";
 
-const forearmGeometry = new CylinderGeometry(1.02, 0.84, 3.4, 32, 1, false);
-
-export function forearm() {
-  const mesh = new Mesh(forearmGeometry, forearmMaterial());
-  mesh.rotation.x = Math.PI / 2;
-  mesh.scale.set(1.2, 1, LEARNED_RIG_PARAMS.forearmScaleZ);
-  mesh.position.set(0, -0.1, LEARNED_RIG_PARAMS.forearmOffsetZ);
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
-  return mesh;
-}
 function orient(joints: Bone[], pivot: Group, model: Object3D) {
   const left = joints[0]?.name !== "wrist";
   const bones = left ? joints.toReversed() : joints;
@@ -108,7 +96,7 @@ function contactFor(
   return point ? { point, weight: 1 } : undefined;
 }
 
-const ARCH = [0.04, 0.1, 0.14, 0.1, 0.05];
+const ARCH = [0.02, 0.04, 0.06, 0.04, 0.02];
 
 export function arch(finger: number) {
   return ARCH[finger] ?? 0;
@@ -151,17 +139,13 @@ function freeHeight(
   arched: number,
 ) {
   const p = tip.measured;
-  const low = p.z < 0.55;
+  const clearance = blackRise * clamp((0.95 - p.z) / 0.4, [0, 1]);
   if (finger === 0) {
     const hover =
       p.y * 0.35 + LEARNED_RIG_PARAMS.thumbHoverY + residual.thumbDy;
-    return Math.min(0.46, Math.max(0.14, hover)) + (low ? 0.12 : 0);
+    return clamp(hover, [0.14, 0.46]) + clearance;
   }
-  return (
-    Math.min(0.58, Math.max(0.26, p.y * 0.45 + 0.28)) +
-    (low ? 0.18 : 0) +
-    arched
-  );
+  return Math.min(0.58, Math.max(0.12, p.y * 0.55 + 0.12)) + clearance + arched;
 }
 
 function target(
@@ -185,16 +169,18 @@ function shows(hand: Hand | undefined, visibility: number) {
   return hand?.tips.length === 5 && hand.state !== "lost" && visibility > 0.01;
 }
 
-type Shift = { depth: number; side: number };
-const SHIFTS: Shift[] = [0, 0.25, -0.25, 0.5, -0.5, 0.75, -0.75].flatMap(
-  (depth) => [0, 0.08, -0.08].map((side) => ({ depth, side })),
-);
+type Shift = { depth: number; side: number; lift?: number };
+const ORIGIN: Shift = { depth: 0, side: 0 };
+const SHIFTS: Shift[] = [0, 0.25, -0.25, 0.5, -0.5, 0.75, -0.75]
+  .flatMap((depth) => [0, 0.08, -0.08].map((side) => ({ depth, side })))
+  .slice(1);
 const BASE_HEIGHT = 1.5;
 const BASE_DEPTH = 3.85;
 const BLENDS = [1, 0.5, 0];
-const SHIFT_ERROR = 0.02;
-const REACH_ERROR = 0.0001;
+const SHIFT_ERROR = 0.004;
 const FREE_FLOOR = 0.1;
+const MIDDLE_REACH = 5.55;
+const MIN_ARCH_SPAN = 4.85;
 export const MAX_ROOT_Z = 6.2;
 
 type Residual = ReturnType<typeof predictHandResidual>;
@@ -220,25 +206,41 @@ export function blendPose(residual: Residual, blend: number): Pose {
   };
 }
 
-function position(hand: Hand, targets: Joint[], shift: Shift, pose: Pose) {
+function depthLimit(hand: Hand) {
+  return clamp(hand.joints[0]?.z ?? MAX_ROOT_Z, [MAX_ROOT_Z, 7.5]);
+}
+
+function position(
+  hand: Hand,
+  targets: Joint[],
+  shift: Shift,
+  pose: Pose,
+  scale: number,
+) {
   const { residual } = pose;
   const center = targets
     .reduce<Vector3>((v, p) => v.add(p), new Vector3())
     .divideScalar(targets.length);
   const wrist = hand.joints[0] ?? center;
-  const depth = pose.depth + shift.depth;
+  const limit = depthLimit(hand);
+  const depth = pose.depth;
   center.x +=
-    Math.max(-0.28, Math.min(0.28, (wrist.x - center.x) * 0.2)) +
-    shift.side +
-    residual.dx;
+    clamp((wrist.x - center.x) * 0.33, [-0.6, 0.6]) +
+    clamp(residual.dx, [-0.32, 0.32]) +
+    shift.side;
   const baseZ = Math.min(
     (targets[0] as Joint).z + depth,
     (targets[4] as Joint).z + depth + 0.34,
     center.z + 9,
-    MAX_ROOT_Z,
+    limit,
   );
-  center.y = Math.max(0.85, Math.min(2.2, pose.height + residual.dy));
-  center.z = Math.min(baseZ + residual.dz, MAX_ROOT_Z);
+  center.y = clamp(pose.height + residual.dy + (shift.lift ?? 0), [0.95, 2.35]);
+  const archDepth =
+    hand.joints.length === 21
+      ? (targets[2] as Joint).z + MIDDLE_REACH * scale
+      : 0;
+  const restDepth = clamp(baseZ + residual.dz, [archDepth, limit]);
+  center.z = Math.min(restDepth + shift.depth, limit);
   return center;
 }
 
@@ -264,6 +266,25 @@ function miss(chains: Chain[], targets: Joint[], pressed: boolean[]) {
   );
 }
 
+function palmWidth(hand: Hand, scale: number) {
+  const index = hand.joints[5];
+  const little = hand.joints[17];
+  if (!index || !little) return scale;
+  const span = Math.hypot(index.x - little.x, index.z - little.z);
+  return clamp(span / 2, [1.1 * scale, 1.2 * scale]);
+}
+
+function wideChord(targets: Joint[], pressed: boolean[], finger: number) {
+  const tip = targets[finger] as Joint;
+  return (
+    pressed[finger] &&
+    targets.some(
+      (other, i) =>
+        pressed[i] && Math.abs(other.x - tip.x) > 1.35 * Math.abs(i - finger),
+    )
+  );
+}
+
 function place(
   root: Group,
   chains: Chain[],
@@ -273,12 +294,15 @@ function place(
   pressed: boolean[],
   pose: Pose,
 ) {
-  root.scale.setScalar((hand.scale / 4) * pose.residual.scaleMul);
-  root.position.copy(position(hand, targets, shift, pose));
+  const learned = (hand.scale / 4) * pose.residual.scaleMul;
+  const available = depthLimit(hand) - (targets[2] as Joint).z;
+  const scale = Math.min(learned, Math.max(0.9, available / MIN_ARCH_SPAN));
+  root.scale.set(palmWidth(hand, scale), scale, scale);
+  root.position.copy(position(hand, targets, shift, pose, scale));
   root.quaternion.copy(palm(hand.joints).multiply(tilt(pose.residual)));
   root.updateMatrixWorld(true);
   chains.forEach((chain, i) => {
-    chain.start(targets[i] as Joint);
+    chain.start(targets[i] as Joint, wideChord(targets, pressed, i));
   });
   root.updateMatrixWorld(true);
   for (let step = 0; step < 30; step++) {
@@ -297,6 +321,38 @@ function place(
 
 type Attempt = { shift: Shift; pose: Pose; error: number };
 
+function correction(
+  chains: Chain[],
+  targets: Joint[],
+  pressed: boolean[],
+  shift: Shift,
+) {
+  const delta = new Vector3();
+  for (const [i, chain] of chains.entries()) {
+    if (!pressed[i]) continue;
+    const offset = new Vector3().copy(targets[i] as Joint).sub(chain.pad());
+    if (offset.lengthSq() > delta.lengthSq()) delta.copy(offset);
+  }
+  return {
+    side: clamp(shift.side + delta.x, [-1, 1]),
+    depth: clamp(shift.depth + delta.z, [-2.25, 0.9]),
+    lift: clamp((shift.lift ?? 0) + delta.y, [-0.45, 0.45]),
+  };
+}
+
+function approach(
+  evaluate: (shift: Shift) => Attempt,
+  adjust: (shift: Shift) => Shift,
+) {
+  let best = evaluate(ORIGIN);
+  for (let step = 0; step < 6 && best.error >= SHIFT_ERROR; step++) {
+    const attempt = evaluate(adjust(best.shift));
+    if (attempt.error >= best.error) break;
+    best = attempt;
+  }
+  return best;
+}
+
 function search(
   root: Group,
   chains: Chain[],
@@ -305,11 +361,18 @@ function search(
   pressed: boolean[],
   pose: Pose,
 ): Attempt {
-  let best: Attempt = { shift: SHIFTS[0] as Shift, pose, error: Infinity };
+  const evaluate = (shift: Shift) => ({
+    shift,
+    pose,
+    error: place(root, chains, hand, targets, shift, pressed, pose),
+  });
+  let best = approach(evaluate, (shift) =>
+    correction(chains, targets, pressed, shift),
+  );
   for (const shift of SHIFTS) {
-    const error = place(root, chains, hand, targets, shift, pressed, pose);
-    if (error < best.error) best = { shift, pose, error };
-    if (error < SHIFT_ERROR) break;
+    if (best.error < SHIFT_ERROR) break;
+    const attempt = evaluate(shift);
+    if (attempt.error < best.error) best = attempt;
   }
   return best;
 }
@@ -327,7 +390,7 @@ function fit(
     const pose = blendPose(residual, blend);
     const attempt = search(root, chains, hand, targets, pressed, pose);
     if (!best || attempt.error < best.error) best = attempt;
-    if (best.error < REACH_ERROR) break;
+    if (best.error < SHIFT_ERROR) return;
   }
   const chosen = best as Attempt;
   place(root, chains, hand, targets, chosen.shift, pressed, chosen.pose);
@@ -352,15 +415,22 @@ function pressedPitches(output: Output, side: Side) {
   return output.held.filter((d) => d.chosen?.side === side).map((d) => d.pitch);
 }
 
+function thumbDirection(hand: Hand) {
+  const mcp = hand.joints[2];
+  const tip = hand.joints[4];
+  if (!mcp || !tip) return undefined;
+  const axis = new Vector3(tip.x - mcp.x, 0, tip.z - mcp.z);
+  return axis.length() > 0.25 ? axis.normalize() : undefined;
+}
+
 export function bind(model: Object3D) {
   const root = new Group();
   const pivot = new Group();
-  root.add(pivot, forearm());
+  root.add(pivot);
   pivot.add(model);
   const mesh = model.getObjectByProperty("isSkinnedMesh", true) as
     SkinnedMesh | undefined;
   if (!(mesh instanceof SkinnedMesh)) throw new Error("No hand skin");
-  mesh.material = skinMaterial;
   mesh.castShadow = true;
   mesh.receiveShadow = true;
   mesh.frustumCulled = false;
@@ -369,6 +439,7 @@ export function bind(model: Object3D) {
   taper(mesh);
   lengthen(model);
   volume(mesh, model);
+  extendWrist(mesh);
   knuckles(mesh, model);
   tint(mesh);
   nails(mesh, model);
@@ -432,7 +503,12 @@ export function bind(model: Object3D) {
       const targets = hand.tips.map((t, i) =>
         target(t, i, residual, contacts[i]),
       );
-      (chains[0] as Chain).configure(thumbConfig(residual));
+      (chains[0] as Chain).configure(
+        thumbConfig(residual),
+        thumbDirection(hand),
+        hand.joints[1],
+        contacts[0]?.weight,
+      );
       fit(
         root,
         chains,
