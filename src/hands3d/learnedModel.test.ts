@@ -3,6 +3,7 @@ import {
   LEARNED_RIG_PARAMS,
   handFeatures,
   predictHandResidual,
+  smoothResidual,
 } from "./learnedModel";
 import { stageX } from "../play3d/keyboard";
 import type { Hand } from "../tracking/session";
@@ -28,25 +29,32 @@ function finite(values: number[]) {
 describe("learned rig parameters", () => {
   it("keeps the trained rig values", () => {
     expect(LEARNED_RIG_PARAMS).toEqual({
-      handHeight: 1.85,
-      handDepth: 3.65,
-      forearmScaleZ: 0.45,
-      forearmOffsetZ: 0.55,
+      handHeight: 1.9,
+      handDepth: 3.8,
+      scaleMul: 1.1,
+      forearmScaleZ: 0.35,
+      forearmOffsetZ: 0.4,
       shiftSpan: 0.75,
+      temporalAlpha: 0.55,
+      thumbHoverY: 0.22,
+      thumbConeDeg: 22,
+      thumbMcpMinDeg: 2,
+      thumbIpMinDeg: 8,
+      thumbIpMaxDeg: 64,
+      thumbDownBias: 0.35,
     });
   });
 });
 
 describe("hand features", () => {
-  it("builds 18 finite features for each side", () => {
+  it("builds 26 finite features for each side", () => {
     const right = handFeatures(hand("R", joints("R", 4)), []);
     const left = handFeatures(hand("L", joints("L", 4)), []);
-    expect(right).toHaveLength(18);
+    expect(right).toHaveLength(26);
     expect(finite(right) && finite(left)).toBe(true);
     expect(right[0]).toBe(1);
     expect(left[0]).toBe(-1);
     expect(right[13]).toBe(-(left[13] as number));
-    expect(right[17]).toBe(1);
   });
 
   it("encodes a single white note", () => {
@@ -80,6 +88,25 @@ describe("hand features", () => {
     expect(f.slice(8, 12)).toEqual([0, 0, 0, 0]);
   });
 
+  it("encodes thumb context and per finger offsets", () => {
+    const list = joints("R", 4);
+    const f = handFeatures(hand("R", list), []);
+    const at = (i: number) => list[i] as Joint;
+    expect(f[17]).toBeCloseTo((at(8).x - at(4).x) / 3);
+    expect(f[18]).toBeCloseTo((at(4).z - at(8).z) / 3);
+    expect(f[19]).toBeCloseTo((at(4).x - at(2).x) / 2);
+    expect(f[20]).toBeCloseTo((at(4).z - at(2).z) / 2);
+    expect(f[21]).toBeGreaterThanOrEqual(0);
+    expect(f[21]).toBeLessThanOrEqual(1);
+    expect(f[22]).toBe(at(4).z < 0.8 ? 1 : 0);
+    expect(f[23]).toBeCloseTo((at(20).x - at(16).x) / 3);
+  });
+
+  it("marks a thumb resting forward as on a black key", () => {
+    const list = joints("R", 4).map((j, i) => (i === 4 ? { ...j, z: 0.2 } : j));
+    expect(handFeatures(hand("R", list), [])[22]).toBe(1);
+  });
+
   it("clamps the scale estimate", () => {
     const wide = handFeatures(hand("R", joints("R", 4, 20)), []);
     const flat = handFeatures(hand("R", joints("R", 4, 0)), []);
@@ -90,15 +117,11 @@ describe("hand features", () => {
 
 describe("hand residual", () => {
   it("returns a neutral residual for missing joints", () => {
-    const neutral = {
-      dx: 0,
-      dy: 0,
-      dz: 0,
-      scaleMul: 1,
-      pitch: 0,
-      roll: 0,
-      yaw: 0,
-    };
+    const neutral = Object.fromEntries(
+      Object.keys(predictHandResidual(hand("R", joints("R", 4)), [])).map(
+        (key) => [key, key === "scaleMul" ? 1 : 0],
+      ),
+    );
     expect(predictHandResidual(hand("R", []), [60])).toEqual(neutral);
     expect(
       predictHandResidual(hand("L", joints("L", 4).slice(0, 20)), []),
@@ -126,8 +149,17 @@ describe("hand residual", () => {
     );
   });
 
-  it("keeps the roll gain at zero", () => {
-    expect(predictHandResidual(hand("R", joints("R", 4)), []).roll).toBe(0);
+  it("predicts all 17 residuals with disabled finger gains at zero", () => {
+    const r = predictHandResidual(hand("R", joints("R", 4)), [60]);
+    expect(Object.keys(r)).toHaveLength(17);
+    expect(r.roll).not.toBe(0);
+    expect(r.thumbDy).not.toBe(0);
+    expect(r.thumbTuck).not.toBe(0);
+    expect(r.thumbCurl).not.toBe(0);
+    expect(r.thumbDx).toBe(0);
+    expect(
+      [r.indexDx, r.indexDz, r.middleDz, r.ringDz, r.pinkyDx].map(Math.abs),
+    ).toEqual([0, 0, 0, 0, 0]);
   });
 
   it("clamps the scale for extreme input", () => {
@@ -137,5 +169,26 @@ describe("hand residual", () => {
       expect(r.scaleMul).toBeGreaterThanOrEqual(0.72);
       expect(r.scaleMul).toBeLessThanOrEqual(1.35);
     }
+  });
+});
+
+describe("smoothResidual", () => {
+  const base = predictHandResidual(hand("R", joints("R", 4)), []);
+  const other = { ...base, dx: base.dx + 1, scaleMul: base.scaleMul + 0.2 };
+
+  it("returns the next residual without history", () => {
+    expect(smoothResidual(undefined, other, 0.55)).toBe(other);
+  });
+
+  it("blends every field with an exponential average", () => {
+    const mixed = smoothResidual(base, other, 0.55);
+    expect(mixed.dx).toBeCloseTo(base.dx + 0.55);
+    expect(mixed.scaleMul).toBeCloseTo(base.scaleMul + 0.11);
+    expect(mixed.yaw).toBeCloseTo(base.yaw);
+  });
+
+  it("keeps the previous value at alpha zero and follows at one", () => {
+    expect(smoothResidual(base, other, 0)).toEqual(base);
+    expect(smoothResidual(base, other, 1)).toEqual(other);
   });
 });

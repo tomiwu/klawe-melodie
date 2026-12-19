@@ -1,5 +1,11 @@
 import { Quaternion, Vector3, type Bone, type SkinnedMesh } from "three";
-import { finger as fingerPose, outerFinger, thumb } from "./kinematics";
+import {
+  DEFAULT_THUMB,
+  finger as fingerPose,
+  outerFinger,
+  thumb,
+  type ThumbConfig,
+} from "./kinematics";
 import type { Joint } from "../camera/types";
 
 const vector = (p: Joint) => new Vector3(p.x, p.y, p.z);
@@ -44,15 +50,26 @@ function padReader(mesh: SkinnedMesh, chain: Bone[]) {
   return () => vertex(mesh, index);
 }
 
-export function fingerChain(mesh: SkinnedMesh, bones: Bone[], finger: number) {
+export function fingerChain(
+  mesh: SkinnedMesh,
+  bones: Bone[],
+  finger: number,
+  thumbConfig: ThumbConfig = DEFAULT_THUMB,
+) {
   const chain = bones.slice(Math.max(1, finger * 5), 5 + finger * 5);
   const pad = padReader(mesh, chain);
   const parent = (chain[0] as Bone).parent as Bone;
   const rest = chain.map((b) => b.position.clone());
   const rotations = chain.map((b) => b.quaternion.clone());
-  const solve = [thumb, outerFinger, fingerPose, fingerPose, outerFinger][
-    finger
-  ] as typeof thumb;
+  let config = thumbConfig;
+  const solvers = [
+    (r: Vector3[], g: Vector3, d: Vector3) => thumb(r, g, d, config),
+    outerFinger,
+    fingerPose,
+    fingerPose,
+    outerFinger,
+  ];
+  const solve = solvers[finger] as typeof fingerPose;
   let aim = new Vector3();
   function fit() {
     const down = new Vector3(0, -1, 0).transformDirection(
@@ -86,5 +103,8 @@ export function fingerChain(mesh: SkinnedMesh, bones: Bone[], finger: number) {
     aim.copy(best.aim);
     fit();
   }
-  return { start, correct, settle, pad };
+  function configure(next: ThumbConfig) {
+    config = next;
+  }
+  return { start, correct, settle, pad, configure };
 }

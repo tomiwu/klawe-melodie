@@ -11,9 +11,10 @@ export const LIMITS = {
   outerAbduction: range(-17, 17),
   pip: range(34, 105),
   dip: range(26, 80),
-  thumbMcp: range(8, 70),
-  thumbIp: range(18, 80),
-  thumbCone: 56 * DEG,
+  thumbMcp: range(2, 68),
+  thumbIp: range(8, 64),
+  thumbCone: 22 * DEG,
+  thumbDownBias: 0.35,
   dipCoupling: 0.78,
 };
 
@@ -122,27 +123,61 @@ function cone(from: Vector3, to: Vector3, limit: number) {
   );
 }
 
-function thumbOnce(rest: Vector3[], target: Vector3, down: Vector3) {
+export type ThumbConfig = {
+  coneRad: number;
+  mcpMin: number;
+  ipMin: number;
+  ipMax: number;
+  downBias: number;
+  tuck: number;
+  curlBias: number;
+};
+
+export const DEFAULT_THUMB: ThumbConfig = {
+  coneRad: LIMITS.thumbCone,
+  mcpMin: LIMITS.thumbMcp[0],
+  ipMin: LIMITS.thumbIp[0],
+  ipMax: LIMITS.thumbIp[1],
+  downBias: LIMITS.thumbDownBias,
+  tuck: 0,
+  curlBias: 0,
+};
+
+function thumbSwing(rest: Vector3[], target: Vector3, config: ThumbConfig) {
   const root = rest[0] as Vector3;
-  const first = segment(rest, 0);
-  const swing = cone(
-    first.clone().normalize(),
-    target.clone().sub(root).normalize(),
-    LIMITS.thumbCone,
-  );
-  const knuckle = first.applyQuaternion(swing).add(root);
+  const first = segment(rest, 0).normalize();
+  const tuck = Math.min(0.65, Math.max(0, config.tuck));
+  const aim = target.clone().sub(root).normalize().lerp(first, tuck);
+  return cone(first, aim.normalize(), config.coneRad);
+}
+
+function thumbOnce(
+  rest: Vector3[],
+  target: Vector3,
+  down: Vector3,
+  config: ThumbConfig,
+) {
+  const root = rest[0] as Vector3;
+  const swing = thumbSwing(rest, target, config);
+  const knuckle = segment(rest, 0).applyQuaternion(swing).add(root);
   const w = segment(rest, 1).applyQuaternion(swing).normalize();
   const t = target.clone().sub(knuckle);
   const side = flat(
-    t.clone().addScaledVector(down, t.length() * 0.55 + 1e-4),
+    t.clone().addScaledVector(down, t.length() * config.downBias + 1e-4),
     w,
   );
   const axis = w.clone().cross(side).normalize();
+  const span = config.ipMax - config.ipMin;
   const [a1, a2] = planar(
     [1, 2].map((i) => link(segment(rest, i).applyQuaternion(swing), w, side)),
-    (s) => [LIMITS.thumbIp[0] + s * (LIMITS.thumbIp[1] - LIMITS.thumbIp[0])],
+    (s) => [
+      Math.min(
+        config.ipMax,
+        Math.max(config.ipMin, config.ipMin + s * span + config.curlBias),
+      ),
+    ],
     { x: t.dot(w), y: t.dot(side) },
-    LIMITS.thumbMcp,
+    [config.mcpMin, LIMITS.thumbMcp[1]],
   ) as [number, number];
   const hinge = (angle: number) =>
     new Quaternion().setFromAxisAngle(axis, angle).multiply(swing);
@@ -170,4 +205,11 @@ function refine(solve: Solver) {
 
 export const finger = refine(fingerOnce(LIMITS.abduction));
 export const outerFinger = refine(fingerOnce(LIMITS.outerAbduction));
-export const thumb = refine(thumbOnce);
+export function thumb(
+  rest: Vector3[],
+  target: Vector3,
+  down: Vector3,
+  config: ThumbConfig = DEFAULT_THUMB,
+) {
+  return refine((r, g, d) => thumbOnce(r, g, d, config))(rest, target, down);
+}

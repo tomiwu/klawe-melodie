@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { Euler, Quaternion, Vector3 } from "three";
 import {
+  DEFAULT_THUMB,
   LIMITS,
   clamp,
   finger,
@@ -186,6 +187,66 @@ describe("thumb", () => {
       expect(r1.angleTo(swing)).toBeLessThanOrEqual(LIMITS.thumbMcp[1] + 1e-6);
       expect(r2.angleTo(r1)).toBeLessThanOrEqual(LIMITS.thumbIp[1] + 1e-6);
       expect(r3.angleTo(r2)).toBeLessThan(1e-6);
+    }
+  });
+});
+
+describe("thumb naturalness", () => {
+  const config = {
+    ...DEFAULT_THUMB,
+    coneRad: (22 * Math.PI) / 180,
+    ipMin: (8 * Math.PI) / 180,
+    ipMax: (64 * Math.PI) / 180,
+  };
+
+  test("defaults to the natural pianist limits", () => {
+    expect(LIMITS.thumbCone).toBeCloseTo((22 * Math.PI) / 180);
+    expect(LIMITS.thumbMcp[0]).toBeCloseTo((2 * Math.PI) / 180);
+    expect(LIMITS.thumbIp[1]).toBeCloseTo((64 * Math.PI) / 180);
+    expect(LIMITS.thumbDownBias).toBe(0.35);
+    expect(DEFAULT_THUMB.tuck).toBe(0);
+    expect(DEFAULT_THUMB.curlBias).toBe(0);
+  });
+
+  test("matches the default call when given the default config", () => {
+    for (const target of targets()) {
+      const a = thumb(thumbRest, target, down);
+      const b = thumb(thumbRest, target, down, DEFAULT_THUMB);
+      expect(
+        b.positions.at(-1)?.distanceTo(a.positions.at(-1) as Vector3),
+      ).toBe(0);
+    }
+  });
+
+  test("a tighter cone limits the swing", () => {
+    const narrow = { ...config, coneRad: 0.05 };
+    for (const target of targets()) {
+      const swing = thumb(thumbRest, target, down, narrow).rotations[0];
+      expect(swing?.angleTo(new Quaternion())).toBeLessThanOrEqual(0.05 + 1e-6);
+    }
+  });
+
+  test("tuck pulls the swing back toward the rest direction", () => {
+    const target = v(3, 2, 1);
+    const free = thumb(thumbRest, target, down, config).rotations[0];
+    const tucked = thumb(thumbRest, target, down, { ...config, tuck: 0.65 })
+      .rotations[0];
+    expect(tucked?.angleTo(new Quaternion())).toBeLessThan(
+      free?.angleTo(new Quaternion()) as number,
+    );
+  });
+
+  test("clamps tuck and keeps the IP within its range for any curl bias", () => {
+    const target = v(1, 3, 0.5);
+    for (const curlBias of [-5, 0, 5]) {
+      const pose = thumb(thumbRest, target, down, {
+        ...config,
+        tuck: 4,
+        curlBias,
+      });
+      const [, r1, r2] = pose.rotations as [Quaternion, Quaternion, Quaternion];
+      expect(r2.angleTo(r1)).toBeGreaterThanOrEqual(config.ipMin - 1e-6);
+      expect(r2.angleTo(r1)).toBeLessThanOrEqual(config.ipMax + 1e-6);
     }
   });
 });

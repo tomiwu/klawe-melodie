@@ -12,7 +12,12 @@ import {
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { fingerChain } from "./contact";
 import { palm } from "./palm";
-import { LEARNED_RIG_PARAMS, predictHandResidual } from "./learnedModel";
+import {
+  LEARNED_RIG_PARAMS,
+  predictHandResidual,
+  smoothResidual,
+} from "./learnedModel";
+import { DEFAULT_THUMB, type ThumbConfig } from "./kinematics";
 import { lengthen, taper, volume } from "./shape";
 import { forearmMaterial, knuckles, nails, skinMaterial, tint } from "./skin";
 import type { Hand, Id, Output, Tip } from "../tracking/session";
@@ -109,14 +114,69 @@ export function arch(finger: number) {
   return ARCH[finger] ?? 0;
 }
 
-function target(tip: Tip, finger: number, contact?: Contact): Joint {
+const DEG = Math.PI / 180;
+
+export function thumbConfig(residual: Residual): ThumbConfig {
+  const p = LEARNED_RIG_PARAMS;
+  return {
+    ...DEFAULT_THUMB,
+    coneRad: p.thumbConeDeg * DEG,
+    mcpMin: p.thumbMcpMinDeg * DEG,
+    ipMin: p.thumbIpMinDeg * DEG,
+    ipMax: p.thumbIpMaxDeg * DEG,
+    downBias: p.thumbDownBias,
+    tuck: residual.thumbTuck,
+    curlBias: residual.thumbCurl,
+  };
+}
+
+function nudge(residual: Residual, finger: number) {
+  const dx = [residual.thumbDx, residual.indexDx, 0, 0, residual.pinkyDx][
+    finger
+  ];
+  const dz = [
+    residual.thumbDz,
+    residual.indexDz,
+    residual.middleDz,
+    residual.ringDz,
+    0,
+  ][finger];
+  return { dx: dx ?? 0, dz: dz ?? 0 };
+}
+
+function freeHeight(
+  tip: Tip,
+  finger: number,
+  residual: Residual,
+  arched: number,
+) {
   const p = tip.measured;
+  const low = p.z < 0.55;
+  if (finger === 0) {
+    const hover =
+      p.y * 0.35 + LEARNED_RIG_PARAMS.thumbHoverY + residual.thumbDy;
+    return Math.min(0.46, Math.max(0.14, hover)) + (low ? 0.12 : 0);
+  }
+  return (
+    Math.min(0.58, Math.max(0.26, p.y * 0.45 + 0.28)) +
+    (low ? 0.18 : 0) +
+    arched
+  );
+}
+
+function target(
+  tip: Tip,
+  finger: number,
+  residual: Residual,
+  contact?: Contact,
+): Joint {
+  const p = tip.measured;
+  const { dx, dz } = nudge(residual, finger);
   const free = {
     ...p,
-    y:
-      Math.min(0.58, Math.max(0.26, p.y * 0.45 + 0.28)) +
-      (p.z < 0.55 ? 0.18 : 0) +
-      (contact ? 0 : arch(finger)),
+    x: p.x + dx,
+    y: freeHeight(tip, finger, residual, contact ? 0 : arch(finger)),
+    z: p.z + dz,
   };
   return contact ? mix(free, contact.point, contact.weight) : free;
 }
@@ -134,6 +194,7 @@ const BASE_DEPTH = 3.85;
 const BLENDS = [1, 0.5, 0];
 const SHIFT_ERROR = 0.02;
 const REACH_ERROR = 0.0001;
+const FREE_FLOOR = 0.1;
 export const MAX_ROOT_Z = 6.2;
 
 type Residual = ReturnType<typeof predictHandResidual>;
@@ -144,18 +205,18 @@ function lerp(from: number, to: number, blend: number) {
 }
 
 export function blendPose(residual: Residual, blend: number): Pose {
+  const scaled = { ...residual };
+  for (const key of Object.keys(scaled) as (keyof Residual)[])
+    scaled[key] = residual[key] * blend;
+  scaled.scaleMul = lerp(
+    1,
+    LEARNED_RIG_PARAMS.scaleMul * residual.scaleMul,
+    blend,
+  );
   return {
     height: lerp(BASE_HEIGHT, LEARNED_RIG_PARAMS.handHeight, blend),
     depth: lerp(BASE_DEPTH, LEARNED_RIG_PARAMS.handDepth, blend),
-    residual: {
-      dx: residual.dx * blend,
-      dy: residual.dy * blend,
-      dz: residual.dz * blend,
-      scaleMul: lerp(1, residual.scaleMul, blend),
-      pitch: residual.pitch * blend,
-      roll: residual.roll * blend,
-      yaw: residual.yaw * blend,
-    },
+    residual: scaled,
   };
 }
 
@@ -188,11 +249,17 @@ function tilt(residual: Residual) {
 }
 
 type Chain = ReturnType<typeof fingerChain>;
+
+function chainMiss(chain: Chain, target: Joint, pressed: boolean) {
+  const pad = chain.pad();
+  return pressed ? pad.distanceTo(target) : Math.max(0, FREE_FLOOR - pad.y);
+}
+
 function miss(chains: Chain[], targets: Joint[], pressed: boolean[]) {
   return Math.max(
     0,
     ...chains.map((chain, i) =>
-      pressed[i] ? chain.pad().distanceTo(targets[i] as Joint) : 0,
+      chainMiss(chain, targets[i] as Joint, pressed[i] === true),
     ),
   );
 }
@@ -281,6 +348,10 @@ function result(side: Side, chains: Chain[], targets: Joint[]) {
   });
 }
 
+function pressedPitches(output: Output, side: Side) {
+  return output.held.filter((d) => d.chosen?.side === side).map((d) => d.pitch);
+}
+
 export function bind(model: Object3D) {
   const root = new Group();
   const pivot = new Group();
@@ -306,10 +377,12 @@ export function bind(model: Object3D) {
   );
   const rests = bones.map((bone) => bone.quaternion.clone());
   let last: Output | undefined;
+  let smooth: Residual | undefined;
   let pads: ReturnType<typeof result> = [];
   let fade: (visibility: number) => void = () => undefined;
   function clear() {
     last = undefined;
+    smooth = undefined;
     pads = [];
     root.position.set(0, 0, 0);
     root.quaternion.identity();
@@ -350,17 +423,23 @@ export function bind(model: Object3D) {
       const contacts = hand.tips.map((t) =>
         contactFor(t, output, state.fusion),
       );
-      const targets = hand.tips.map((t, i) => target(t, i, contacts[i]));
-      const pressedPitches = output.held
-        .filter((d) => d.chosen?.side === side)
-        .map((d) => d.pitch);
+      smooth = smoothResidual(
+        smooth,
+        predictHandResidual(hand, pressedPitches(output, side)),
+        LEARNED_RIG_PARAMS.temporalAlpha,
+      );
+      const residual = smooth;
+      const targets = hand.tips.map((t, i) =>
+        target(t, i, residual, contacts[i]),
+      );
+      (chains[0] as Chain).configure(thumbConfig(residual));
       fit(
         root,
         chains,
         hand,
         targets,
         contacts.map((c) => c !== undefined),
-        predictHandResidual(hand, pressedPitches),
+        residual,
       );
       last = output;
       pads = result(side, chains, targets);

@@ -93,7 +93,8 @@ for (const name of ["right", "left"])
       expect(pad.unreachable).toBe(false);
     }
     expect(Math.abs((pads[0]?.x ?? 0) - (pads[4]?.x ?? 0))).toBeCloseTo(4, 1);
-    expect(rig.apply({ ...output, held: [] }).every((p) => p.y > 0)).toBe(true);
+    const rel = rig.apply({ ...output, held: [] });
+    expect(rel.every((p) => p.y > 0)).toBe(true);
     const black = structuredClone(output);
     const middle = black.held[2];
     if (middle) middle.contact = { x: 2, y: 0.11, z: 0.3 };
