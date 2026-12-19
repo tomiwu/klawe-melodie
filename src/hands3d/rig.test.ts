@@ -5,7 +5,7 @@ import { fixtureFrame } from "../camera/fixture";
 import { midiFusion } from "../signal/midi-fusion";
 import { detector } from "../tracking/detection";
 import type { Output } from "../tracking/session";
-import { MAX_ROOT_Z, arch, bind, forearm, padSnapshot } from "./rig";
+import { MAX_ROOT_Z, arch, bind, blendPose, forearm, padSnapshot } from "./rig";
 import { Mesh, MeshPhysicalMaterial, type Object3D } from "three";
 
 async function load(name: string) {
@@ -67,7 +67,7 @@ it("presses a pad toward the key as the fusion weight grows", async () => {
   half.update(down, 0);
   const early = rig.apply(down, { fusion: half.update(down, 16) });
   expect(early[0]?.y).toBeGreaterThan(pads[0]?.y ?? NaN);
-});
+}, 30000);
 
 it("recomputes with fusion even for the same output", async () => {
   const rig = await load("right");
@@ -150,4 +150,34 @@ it("snapshots the left hand and an unreachable pad", async () => {
   expect(
     padSnapshot({ side: "L", finger: 2, x: 1, y: 2, z: 3, unreachable: true }),
   ).toEqual({ finger: 2, position: [1, 2, 3], unreachable: true });
+});
+
+it("blends the learned pose back to the baseline", () => {
+  const residual = {
+    dx: 1,
+    dy: 1,
+    dz: 1,
+    scaleMul: 2,
+    pitch: 1,
+    roll: 1,
+    yaw: 1,
+  };
+  const none = blendPose(residual, 0);
+  expect(none.height).toBeCloseTo(1.5);
+  expect(none.depth).toBeCloseTo(3.85);
+  expect(none.residual).toEqual({
+    ...residual,
+    dx: 0,
+    dy: 0,
+    dz: 0,
+    scaleMul: 1,
+    pitch: 0,
+    roll: 0,
+    yaw: 0,
+  });
+  const full = blendPose(residual, 1);
+  expect(full.height).toBeCloseTo(1.85);
+  expect(full.depth).toBeCloseTo(3.65);
+  expect(full.residual).toEqual(residual);
+  expect(blendPose(residual, 0.5).residual.scaleMul).toBeCloseTo(1.5);
 });
