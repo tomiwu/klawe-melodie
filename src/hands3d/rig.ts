@@ -3,6 +3,7 @@ import {
   Group,
   Mesh,
   SkinnedMesh,
+  Euler,
   Quaternion,
   Vector3,
   type Bone,
@@ -11,6 +12,7 @@ import {
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { fingerChain } from "./contact";
 import { palm } from "./palm";
+import { LEARNED_RIG_PARAMS, predictHandResidual } from "./learnedModel";
 import { lengthen, taper, volume } from "./shape";
 import { forearmMaterial, knuckles, nails, skinMaterial, tint } from "./skin";
 import type { Hand, Id, Output, Tip } from "../tracking/session";
@@ -22,8 +24,8 @@ const forearmGeometry = new CylinderGeometry(1.02, 0.84, 3.4, 32, 1, false);
 export function forearm() {
   const mesh = new Mesh(forearmGeometry, forearmMaterial());
   mesh.rotation.x = Math.PI / 2;
-  mesh.scale.set(1.2, 1, 0.95);
-  mesh.position.set(0, -0.1, 1.18);
+  mesh.scale.set(1.2, 1, LEARNED_RIG_PARAMS.forearmScaleZ);
+  mesh.position.set(0, -0.1, LEARNED_RIG_PARAMS.forearmOffsetZ);
   mesh.castShadow = true;
   mesh.receiveShadow = true;
   return mesh;
@@ -124,29 +126,65 @@ function shows(hand: Hand | undefined, visibility: number) {
 }
 
 type Shift = { depth: number; side: number };
-const SHIFTS: Shift[] = [0, 0.1, -0.1, 0.2, -0.2, 0.3].flatMap((depth) =>
-  [0, 0.05, -0.05].map((side) => ({ depth, side })),
+const SHIFTS: Shift[] = [0, 0.25, -0.25, 0.5, -0.5, 0.75, -0.75].flatMap(
+  (depth) => [0, 0.08, -0.08].map((side) => ({ depth, side })),
 );
-const HAND_HEIGHT = 1.5;
-const HAND_DEPTH = 3.85;
+const BASE_HEIGHT = 1.5;
+const BASE_DEPTH = 3.85;
+const BLENDS = [1, 0.5, 0];
+const SHIFT_ERROR = 0.02;
+const REACH_ERROR = 0.0001;
 export const MAX_ROOT_Z = 6.2;
 
-function position(hand: Hand, targets: Joint[], shift: Shift) {
+type Residual = ReturnType<typeof predictHandResidual>;
+type Pose = { height: number; depth: number; residual: Residual };
+
+function lerp(from: number, to: number, blend: number) {
+  return from + (to - from) * blend;
+}
+
+export function blendPose(residual: Residual, blend: number): Pose {
+  return {
+    height: lerp(BASE_HEIGHT, LEARNED_RIG_PARAMS.handHeight, blend),
+    depth: lerp(BASE_DEPTH, LEARNED_RIG_PARAMS.handDepth, blend),
+    residual: {
+      dx: residual.dx * blend,
+      dy: residual.dy * blend,
+      dz: residual.dz * blend,
+      scaleMul: lerp(1, residual.scaleMul, blend),
+      pitch: residual.pitch * blend,
+      roll: residual.roll * blend,
+      yaw: residual.yaw * blend,
+    },
+  };
+}
+
+function position(hand: Hand, targets: Joint[], shift: Shift, pose: Pose) {
+  const { residual } = pose;
   const center = targets
     .reduce<Vector3>((v, p) => v.add(p), new Vector3())
     .divideScalar(targets.length);
   const wrist = hand.joints[0] ?? center;
-  const depth = HAND_DEPTH + shift.depth;
+  const depth = pose.depth + shift.depth;
   center.x +=
-    Math.max(-0.28, Math.min(0.28, (wrist.x - center.x) * 0.2)) + shift.side;
-  center.y = HAND_HEIGHT;
-  center.z = Math.min(
+    Math.max(-0.28, Math.min(0.28, (wrist.x - center.x) * 0.2)) +
+    shift.side +
+    residual.dx;
+  const baseZ = Math.min(
     (targets[0] as Joint).z + depth,
     (targets[4] as Joint).z + depth + 0.34,
     center.z + 9,
     MAX_ROOT_Z,
   );
+  center.y = Math.max(0.85, Math.min(2.2, pose.height + residual.dy));
+  center.z = Math.min(baseZ + residual.dz, MAX_ROOT_Z);
   return center;
+}
+
+function tilt(residual: Residual) {
+  return new Quaternion().setFromEuler(
+    new Euler(residual.pitch, residual.yaw, residual.roll, "YXZ"),
+  );
 }
 
 type Chain = ReturnType<typeof fingerChain>;
@@ -166,10 +204,11 @@ function place(
   targets: Joint[],
   shift: Shift,
   pressed: boolean[],
+  pose: Pose,
 ) {
-  root.scale.setScalar(hand.scale / 4);
-  root.position.copy(position(hand, targets, shift));
-  root.quaternion.copy(palm(hand.joints));
+  root.scale.setScalar((hand.scale / 4) * pose.residual.scaleMul);
+  root.position.copy(position(hand, targets, shift, pose));
+  root.quaternion.copy(palm(hand.joints).multiply(tilt(pose.residual)));
   root.updateMatrixWorld(true);
   chains.forEach((chain, i) => {
     chain.start(targets[i] as Joint);
@@ -189,20 +228,42 @@ function place(
   return miss(chains, targets, pressed);
 }
 
+type Attempt = { shift: Shift; pose: Pose; error: number };
+
+function search(
+  root: Group,
+  chains: Chain[],
+  hand: Hand,
+  targets: Joint[],
+  pressed: boolean[],
+  pose: Pose,
+): Attempt {
+  let best: Attempt = { shift: SHIFTS[0] as Shift, pose, error: Infinity };
+  for (const shift of SHIFTS) {
+    const error = place(root, chains, hand, targets, shift, pressed, pose);
+    if (error < best.error) best = { shift, pose, error };
+    if (error < SHIFT_ERROR) break;
+  }
+  return best;
+}
+
 function fit(
   root: Group,
   chains: Chain[],
   hand: Hand,
   targets: Joint[],
   pressed: boolean[],
+  residual: Residual,
 ) {
-  let best = { shift: SHIFTS[0] as Shift, error: Infinity };
-  for (const shift of SHIFTS) {
-    const error = place(root, chains, hand, targets, shift, pressed);
-    if (error < best.error) best = { shift, error };
-    if (error < 0.02) return;
+  let best: Attempt | undefined;
+  for (const blend of BLENDS) {
+    const pose = blendPose(residual, blend);
+    const attempt = search(root, chains, hand, targets, pressed, pose);
+    if (!best || attempt.error < best.error) best = attempt;
+    if (best.error < REACH_ERROR) break;
   }
-  place(root, chains, hand, targets, best.shift, pressed);
+  const chosen = best as Attempt;
+  place(root, chains, hand, targets, chosen.shift, pressed, chosen.pose);
 }
 
 function result(side: Side, chains: Chain[], targets: Joint[]) {
@@ -290,12 +351,16 @@ export function bind(model: Object3D) {
         contactFor(t, output, state.fusion),
       );
       const targets = hand.tips.map((t, i) => target(t, i, contacts[i]));
+      const pressedPitches = output.held
+        .filter((d) => d.chosen?.side === side)
+        .map((d) => d.pitch);
       fit(
         root,
         chains,
         hand,
         targets,
         contacts.map((c) => c !== undefined),
+        predictHandResidual(hand, pressedPitches),
       );
       last = output;
       pads = result(side, chains, targets);
