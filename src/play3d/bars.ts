@@ -103,10 +103,12 @@ function materialsByColour(
         colour,
         new MeshPhysicalMaterial({
           color: colour,
-          roughness: 0.3,
-          clearcoat: 0.85,
-          clearcoatRoughness: 0.18,
-          metalness: 0.12,
+          roughness: 0.36,
+          clearcoat: 0.25,
+          clearcoatRoughness: 0.28,
+          metalness: 0.05,
+          emissive: colour,
+          emissiveIntensity: 0.22,
         }),
       );
     }

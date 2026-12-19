@@ -60,12 +60,15 @@ export const skinMaterial = new MeshPhysicalMaterial({
 export function forearmMaterial() {
   return new MeshPhysicalMaterial({
     color: 0xc28162,
+    bumpMap: detail,
+    bumpScale: 0.6,
+    roughnessMap: detail,
     roughness: 0.56,
     envMapIntensity: 0.35,
-    sheen: 0.22,
-    sheenRoughness: 0.52,
+    sheen: 0.25,
+    sheenRoughness: 0.48,
     sheenColor: new Color(0xffb599),
-    clearcoat: 0.06,
+    clearcoat: 0.04,
     clearcoatRoughness: 0.45,
     emissive: new Color(0x160704),
   });
@@ -140,8 +143,6 @@ export function tint(mesh: SkinnedMesh) {
   const points = Array.from({ length: count }, (_, i) => vertex(mesh, i));
   const low = Math.min(...points.map((p) => p.y));
   const high = Math.max(...points.map((p) => p.y));
-  const near = Math.min(...points.map((p) => p.z));
-  const far = Math.max(...points.map((p) => p.z));
   const colors = new Float32Array(count * 3);
   const color = new Color();
   for (let i = 0; i < count; i++) {
@@ -151,8 +152,6 @@ export function tint(mesh: SkinnedMesh) {
     if (name.endsWith("distal")) color.lerp(tones.tip, 0.55);
     if (name.endsWith("proximal") && height > 0.5)
       color.lerp(tones.knuckle, 0.35);
-    const wrist = ((points[i] as Vector3).z - near) / (far - near);
-    color.multiplyScalar(1 - 0.22 * Math.max(0, wrist - 0.6) * 2.5);
     color.multiplyScalar(crease(name, weight));
     const occlusion = Math.max(0, (depth[i] as number) / scale);
     color.multiplyScalar(1 - 0.5 * Math.min(1, occlusion * 3));

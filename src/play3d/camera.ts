@@ -1,13 +1,13 @@
 import { centreX as CENTRE_X, width } from "./keyboard";
 
 export const FOV = 16;
-export const ELEVATION_DEG = 88;
+export const ELEVATION_DEG = 78;
 export const KEYBOARD_FRONT_Z = 6.2;
 export const KEYBOARD_BACK_Z = -3.4;
 export const VISIBLE_LANE_LENGTH = 12;
 
 const HALF_WIDTH = width / 2 + 1;
-const BOTTOM_MARGIN = 0.92;
+const BOTTOM_MARGIN = 0.96;
 
 export interface CameraFit {
   distance: number;

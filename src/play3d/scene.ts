@@ -70,10 +70,10 @@ const STRIP_DEPTH = KEY_LENGTH * 0.1;
 const STRIP_Z = KEY_LENGTH - 0.4 - STRIP_DEPTH / 2;
 const DOT_RADIUS = 0.1;
 const LIFT = 0.01;
-const LANE_BASE = "#0b0b10";
-const LANE_WHITE = "#1b1b26";
-const LANE_BLACK = "#101018";
-const BACKGROUND = "#0b0b10";
+const LANE_BASE = "#0a0c12";
+const LANE_WHITE = "#11141e";
+const LANE_BLACK = "#0b0d15";
+const BACKGROUND = "#0a0c12";
 
 export interface PlayScene {
   opacity: ReturnType<typeof handOpacity>;
@@ -301,8 +301,8 @@ function buildLanes(): { group: Group; lanes: Map<number, Mesh> } {
 }
 
 function sunLight(): DirectionalLight {
-  const sun = new DirectionalLight("#fff4e8", 1.9);
-  sun.position.set(centreX + 3, 14, 7);
+  const sun = new DirectionalLight("#fff6ec", 1.35);
+  sun.position.set(centreX - 5, 16, -5);
   sun.target.position.set(centreX, 0, 0);
   sun.castShadow = true;
   sun.shadow.mapSize.set(SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
@@ -314,13 +314,13 @@ function sunLight(): DirectionalLight {
   sun.shadow.camera.far = 40;
   sun.shadow.bias = -0.0004;
   sun.shadow.normalBias = 0.02;
-  sun.shadow.radius = 3.5;
+  sun.shadow.radius = 4;
   return sun;
 }
 
 function rimLight(): DirectionalLight {
-  const rim = new DirectionalLight("#dfe8ff", 0.45);
-  rim.position.set(centreX, 6, KEYBOARD_BACK_Z - 9);
+  const rim = new DirectionalLight("#dce6ff", 0.38);
+  rim.position.set(centreX, 7, 10);
   rim.target.position.set(centreX, 0, 0);
   rim.castShadow = false;
   return rim;
@@ -330,7 +330,7 @@ function buildLights(): Object3D[] {
   const sun = sunLight();
   const rim = rimLight();
   return [
-    new HemisphereLight("#f2f6ff", "#3a3a4a", 0.55),
+    new HemisphereLight("#e8efff", "#262836", 0.72),
     new AmbientLight("#ffffff", 0.12),
     sun,
     sun.target,

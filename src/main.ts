@@ -477,6 +477,12 @@ function makeDemoButton(onClick: () => void): HTMLElement {
   return button;
 }
 
+function makeRecordTestButton(onClick: () => void): HTMLElement {
+  const button = makeText("button", "record-test", pl.home.recordTest);
+  button.addEventListener("click", onClick);
+  return button;
+}
+
 function makeSwitch(
   id: string,
   item: KeyboardSwitch,
@@ -510,6 +516,7 @@ interface HomeHandlers {
   onTreeCheck: (text: string) => void;
   onMidiControls: (on: boolean) => void;
   onAction: (action: AppAction) => void;
+  onRecordTest: () => void;
 }
 
 function makeChoices(
@@ -716,6 +723,7 @@ function makeHomeScreen(
     ...makeSettingsFields(form, on),
     ...view.buttons.map((item) => makeActionButton(item, onAction)),
     makeDemoButton(onDemo),
+    ...(offline ? [] : [makeRecordTestButton(on.onRecordTest)]),
     ...(view.keyboardSwitch
       ? [
           makeSwitch("keyboard-switch", view.keyboardSwitch, () => {
@@ -1685,7 +1693,7 @@ function sessionControls(
     videoStatus.textContent = pl.tracking.noVideo;
     attachVideo = connect;
     if (cameraStream) connect(cameraStream);
-    else if (!lab && (synthetic || cameraFound)) setLab("free");
+    else if (!lab && !offline) setLab("free");
     log.session().offsetMs = Number(offset.value) || 0;
     panel.clear(log.session().offsetMs);
     markIndex = 0;
@@ -1967,20 +1975,40 @@ async function hasCamera(): Promise<boolean> {
   }
 }
 
-async function openStream(): Promise<MediaStream> {
+const PREFERRED_VIDEO: MediaStreamConstraints = {
+  video: { width: 1280, height: 720, facingMode: "user" },
+  audio: false,
+};
+const ANY_VIDEO: MediaStreamConstraints = { video: true, audio: false };
+const RETRY_ERRORS = new Set(["OverconstrainedError", "NotFoundError"]);
+const DENIED_ERRORS = new Set(["NotAllowedError", "PermissionDeniedError"]);
+let announceCamera: (() => void) | undefined;
+
+function errorName(error: unknown): string {
+  return error instanceof Error ? error.name : "";
+}
+
+async function requestStream(media: MediaDevices): Promise<MediaStream> {
   try {
-    return await navigator.mediaDevices.getUserMedia({
-      video: {
-        width: 1280,
-        height: 720,
-        facingMode: "user",
-      },
-      audio: false,
-    });
+    return await media.getUserMedia(PREFERRED_VIDEO);
   } catch (error) {
-    const denied =
-      error instanceof DOMException && error.name === "NotAllowedError";
-    throw new CameraFailure(denied ? "denied" : "noCamera");
+    if (!RETRY_ERRORS.has(errorName(error))) throw error;
+    return media.getUserMedia(ANY_VIDEO);
+  }
+}
+
+async function openStream(): Promise<MediaStream> {
+  const media = navigator.mediaDevices as MediaDevices | undefined;
+  if (!media?.getUserMedia) throw new CameraFailure("noCamera");
+  try {
+    const stream = await requestStream(media);
+    cameraFound = true;
+    announceCamera?.();
+    return stream;
+  } catch (error) {
+    throw new CameraFailure(
+      DENIED_ERRORS.has(errorName(error)) ? "denied" : "noCamera",
+    );
   }
 }
 
@@ -2651,10 +2679,18 @@ function start(
     if (lab === "live" || lab === "free") check.start({ low: 60, high: 84 });
     return true;
   }
-  const toggleDebugSession =
-    new URLSearchParams(location.search).get("debug") === "1"
-      ? sessionControls(monitorBox, setLab, reviewKeys, check.reset)
-      : undefined;
+  let toggleDebugSession: (() => void) | undefined;
+  const ensureSession = (): (() => void) => {
+    toggleDebugSession ??= sessionControls(
+      monitorBox,
+      setLab,
+      reviewKeys,
+      check.reset,
+    );
+    return toggleDebugSession;
+  };
+  if (new URLSearchParams(location.search).get("debug") === "1")
+    ensureSession();
   syncRecordingFlag();
   const togglePositioning = (): void => {
     const active = lab === "free" || lab === "live";
@@ -2782,10 +2818,17 @@ function start(
           onAction: (action) => {
             app.dispatch(action);
           },
+          onRecordTest: () => {
+            ensureSession();
+            app.dispatch("toggleMonitor");
+          },
         },
       );
     },
   });
+  announceCamera = () => {
+    app.setCameraAvailable(true);
+  };
   wireMonitorShortcut(app);
   if (!offline)
     void hasCamera().then((found) => {

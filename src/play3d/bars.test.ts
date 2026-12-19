@@ -137,7 +137,8 @@ describe("bar look", () => {
       (slot) => (slot.children[0] as Mesh).material as MeshPhysicalMaterial,
     );
     expect(materials[0]).toBeInstanceOf(MeshPhysicalMaterial);
-    expect(materials[0]?.clearcoat).toBeGreaterThan(0.5);
+    expect(materials[0]?.clearcoat).toBe(0.25);
+    expect(materials[0]?.emissiveIntensity).toBe(0.22);
     expect(materials[0]).toBe(materials[1]);
     expect(materials[0]).not.toBe(materials[2]);
     expect(materials[0]?.color.getHexString()).toBe(
