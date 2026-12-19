@@ -5,7 +5,15 @@ import { fixtureFrame } from "../camera/fixture";
 import { midiFusion } from "../signal/midi-fusion";
 import { detector } from "../tracking/detection";
 import type { Output } from "../tracking/session";
-import { MAX_ROOT_Z, arch, bind, blendPose, forearm, padSnapshot } from "./rig";
+import {
+  MAX_ROOT_Z,
+  arch,
+  bind,
+  blendPose,
+  forearm,
+  padSnapshot,
+  thumbConfig,
+} from "./rig";
 import { Mesh, MeshPhysicalMaterial, type Object3D } from "three";
 
 async function load(name: string) {
@@ -152,8 +160,29 @@ it("snapshots the left hand and an unreachable pad", async () => {
   ).toEqual({ finger: 2, position: [1, 2, 3], unreachable: true });
 });
 
+const NEUTRAL_RESIDUAL = {
+  dx: 0,
+  dy: 0,
+  dz: 0,
+  scaleMul: 1,
+  pitch: 0,
+  roll: 0,
+  yaw: 0,
+  thumbDx: 0,
+  thumbDy: 0,
+  thumbDz: 0,
+  thumbTuck: 0,
+  thumbCurl: 0,
+  indexDx: 0,
+  indexDz: 0,
+  middleDz: 0,
+  ringDz: 0,
+  pinkyDx: 0,
+};
+
 it("blends the learned pose back to the baseline", () => {
   const residual = {
+    ...NEUTRAL_RESIDUAL,
     dx: 1,
     dy: 1,
     dz: 1,
@@ -161,23 +190,47 @@ it("blends the learned pose back to the baseline", () => {
     pitch: 1,
     roll: 1,
     yaw: 1,
+    thumbTuck: 1,
   };
   const none = blendPose(residual, 0);
   expect(none.height).toBeCloseTo(1.5);
   expect(none.depth).toBeCloseTo(3.85);
-  expect(none.residual).toEqual({
-    ...residual,
-    dx: 0,
-    dy: 0,
-    dz: 0,
-    scaleMul: 1,
-    pitch: 0,
-    roll: 0,
-    yaw: 0,
-  });
+  expect(none.residual).toEqual(NEUTRAL_RESIDUAL);
   const full = blendPose(residual, 1);
-  expect(full.height).toBeCloseTo(1.85);
-  expect(full.depth).toBeCloseTo(3.65);
-  expect(full.residual).toEqual(residual);
-  expect(blendPose(residual, 0.5).residual.scaleMul).toBeCloseTo(1.5);
+  expect(full.height).toBeCloseTo(1.9);
+  expect(full.depth).toBeCloseTo(3.8);
+  expect(full.residual).toEqual({ ...residual, scaleMul: 2.2 });
+  expect(blendPose(residual, 0.5).residual.scaleMul).toBeCloseTo(1.6);
+  expect(blendPose(residual, 0.5).residual.thumbTuck).toBeCloseTo(0.5);
+});
+
+it("builds the thumb config from the learned parameters", () => {
+  const config = thumbConfig({
+    ...NEUTRAL_RESIDUAL,
+    thumbTuck: 0.3,
+    thumbCurl: 0.1,
+  });
+  expect(config.coneRad).toBeCloseTo((22 * Math.PI) / 180);
+  expect(config.mcpMin).toBeCloseTo((2 * Math.PI) / 180);
+  expect(config.ipMin).toBeCloseTo((8 * Math.PI) / 180);
+  expect(config.ipMax).toBeCloseTo((64 * Math.PI) / 180);
+  expect(config.downBias).toBe(0.35);
+  expect(config.tuck).toBe(0.3);
+  expect(config.curlBias).toBe(0.1);
+});
+
+it("smooths the residual and resets it when the hand disappears", async () => {
+  const rig = await load("right");
+  const { camera } = session();
+  const first = rig.apply(camera);
+  const again = rig.apply({ ...camera });
+  expect(again).toHaveLength(5);
+  rig.apply(camera, { visibility: 0 });
+  const restarted = rig.apply({ ...camera });
+  expect(restarted.map((p) => p.finger)).toEqual(first.map((p) => p.finger));
+  restarted.forEach((pad, i) => {
+    const before = first[i] as (typeof first)[number];
+    expect(pad.x).toBeCloseTo(before.x, 6);
+    expect(pad.z).toBeCloseTo(before.z, 6);
+  });
 });

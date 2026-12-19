@@ -11,14 +11,48 @@ export type HandResidual = {
   pitch: number;
   roll: number;
   yaw: number;
+  thumbDx: number;
+  thumbDy: number;
+  thumbDz: number;
+  thumbTuck: number;
+  thumbCurl: number;
+  indexDx: number;
+  indexDz: number;
+  middleDz: number;
+  ringDz: number;
+  pinkyDx: number;
 };
 
 export const LEARNED_RIG_PARAMS = {
-  handHeight: 1.85,
-  handDepth: 3.65,
-  forearmScaleZ: 0.45,
-  forearmOffsetZ: 0.55,
+  handHeight: 1.9,
+  handDepth: 3.8,
+  scaleMul: 1.1,
+  forearmScaleZ: 0.35,
+  forearmOffsetZ: 0.4,
   shiftSpan: 0.75,
+  temporalAlpha: 0.55,
+  thumbHoverY: 0.22,
+  thumbConeDeg: 22,
+  thumbMcpMinDeg: 2,
+  thumbIpMinDeg: 8,
+  thumbIpMaxDeg: 64,
+  thumbDownBias: 0.35,
+};
+
+const GAINS = {
+  dx: 0.75,
+  dy: 0.35,
+  dz: 0.75,
+  scale: 0.9,
+  pitch: 0.55,
+  roll: 0.45,
+  yaw: 0.85,
+  thumbDx: 0,
+  thumbDy: 0.2,
+  thumbDz: 0.16,
+  thumbTuck: 0.2,
+  thumbCurl: 0.45,
+  finger: 0,
 };
 
 const NEUTRAL: HandResidual = {
@@ -29,6 +63,16 @@ const NEUTRAL: HandResidual = {
   pitch: 0,
   roll: 0,
   yaw: 0,
+  thumbDx: 0,
+  thumbDy: 0,
+  thumbDz: 0,
+  thumbTuck: 0,
+  thumbCurl: 0,
+  indexDx: 0,
+  indexDz: 0,
+  middleDz: 0,
+  ringDz: 0,
+  pinkyDx: 0,
 };
 const BLACK_PITCH_CLASSES = new Set([1, 3, 6, 8, 10]);
 const TIPS = [4, 8, 12, 16, 20];
@@ -90,11 +134,45 @@ function pressing(pressedPitches: readonly number[], centre: number) {
   };
 }
 
+function angleBetween(ax: number, az: number, bx: number, bz: number) {
+  const la = Math.hypot(ax, az) + 1e-6;
+  const lb = Math.hypot(bx, bz) + 1e-6;
+  return Math.acos(clamp((ax * bx + az * bz) / (la * lb), -1, 1));
+}
+
+function thumbFeatures(joints: Joint[], tips: Joint[], sign: number) {
+  const [mcp, tip, index, wrist] = [2, 4, 5, 0].map((i) => joints[i] as Joint);
+  const [thumb, indexTip] = tips as [Joint, Joint];
+  return [
+    ((indexTip.x - thumb.x) * sign) / 3,
+    (thumb.z - indexTip.z) / 3,
+    (((tip as Joint).x - (mcp as Joint).x) * sign) / 2,
+    ((tip as Joint).z - (mcp as Joint).z) / 2,
+    angleBetween(
+      (tip as Joint).x - (mcp as Joint).x,
+      (tip as Joint).z - (mcp as Joint).z,
+      (index as Joint).x - (wrist as Joint).x,
+      (index as Joint).z - (wrist as Joint).z,
+    ) / Math.PI,
+    thumb.z < 0.8 ? 1 : 0,
+  ];
+}
+
+function fingerFeatures(tips: Joint[], meanZ: number, sign: number) {
+  const [, index, , ring, pinky] = tips as [Joint, Joint, Joint, Joint, Joint];
+  return [
+    ((pinky.x - ring.x) * sign) / 3,
+    (pinky.z - meanZ) / 2,
+    (index.z - meanZ) / 2,
+  ];
+}
+
 export function handFeatures(
   hand: Hand,
   pressedPitches: readonly number[],
 ): number[] {
   const { joints } = hand;
+  const sign = hand.side === "R" ? 1 : -1;
   const tips = TIPS.map((i) => joints[i] as Joint);
   const wrist = joints[0] as Joint;
   const spread = Math.hypot(
@@ -108,7 +186,7 @@ export function handFeatures(
   const thumb = tips[0] as Joint;
   const pinky = tips[4] as Joint;
   return [
-    hand.side === "R" ? 1 : -1,
+    sign,
     spread / 3,
     Math.hypot(thumb.x - pinky.x, thumb.z - pinky.z) / 6,
     tipZ / 3,
@@ -125,7 +203,8 @@ export function handFeatures(
     angles.yaw,
     deviation(tips.map((t) => t.z)) / 2,
     clamp(spread * 1.35, 3.8, 4.8) / 4,
-    1,
+    ...thumbFeatures(joints, tips, sign),
+    ...fingerFeatures(tips, tipZ, sign),
   ];
 }
 
@@ -155,21 +234,38 @@ export function predictHandResidual(
   pressedPitches: readonly number[],
 ): HandResidual {
   if (hand.joints.length < 21) return { ...NEUTRAL };
-  const [dx, dy, dz, scale, pitch, roll, yaw] = forward(
-    handFeatures(hand, pressedPitches),
-  ) as [number, number, number, number, number, number, number];
-  const gains = model.rigParams;
+  const o = forward(handFeatures(hand, pressedPitches));
+  const at = (i: number) => o[i] as number;
+  const f = GAINS.finger;
   return {
-    dx: dx * gains.mlpDxGain,
-    dy: dy * gains.mlpDyGain,
-    dz: dz * gains.mlpDzGain,
-    scaleMul: clamp(
-      1 + scale * gains.mlpScaleGain,
-      SCALE_RANGE.min,
-      SCALE_RANGE.max,
-    ),
-    pitch: pitch * gains.mlpPitchGain,
-    roll: roll * gains.mlpRollGain,
-    yaw: yaw * gains.mlpYawGain,
+    dx: at(0) * GAINS.dx,
+    dy: at(1) * GAINS.dy,
+    dz: at(2) * GAINS.dz,
+    scaleMul: clamp(1 + at(3) * GAINS.scale, SCALE_RANGE.min, SCALE_RANGE.max),
+    pitch: at(4) * GAINS.pitch,
+    roll: at(5) * GAINS.roll,
+    yaw: at(6) * GAINS.yaw,
+    thumbDx: at(7) * GAINS.thumbDx,
+    thumbDy: at(8) * GAINS.thumbDy,
+    thumbDz: at(9) * GAINS.thumbDz,
+    thumbTuck: at(10) * GAINS.thumbTuck,
+    thumbCurl: at(11) * GAINS.thumbCurl,
+    indexDx: at(12) * f,
+    indexDz: at(13) * f,
+    middleDz: at(14) * f,
+    ringDz: at(15) * f,
+    pinkyDx: at(16) * f,
   };
+}
+
+export function smoothResidual(
+  prev: HandResidual | undefined,
+  next: HandResidual,
+  alpha: number,
+): HandResidual {
+  if (!prev) return next;
+  const mixed = { ...next };
+  for (const key of Object.keys(next) as (keyof HandResidual)[])
+    mixed[key] = alpha * next[key] + (1 - alpha) * prev[key];
+  return mixed;
 }

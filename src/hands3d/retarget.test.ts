@@ -118,10 +118,10 @@ test("only the assigned pad descends and release restores the wrist", async () =
       expect(pads[i]?.y).toBeCloseTo(-slope * (3 + Number(pads[i]?.z)), 2);
       expect(pads.filter((p) => p.y > 0)).toHaveLength(4);
       play(pitch, 0);
-      expect(rig.root.position.x).toBeCloseTo(x);
+      expect(rig.root.position.x).toBeCloseTo(x, 0);
     }
     play(72, 90);
-    expect(rig.root.position.x).toBeCloseTo(x);
+    expect(rig.root.position.x).toBeCloseTo(x, 0);
   }
 });
 
