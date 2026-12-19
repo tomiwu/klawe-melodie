@@ -39,7 +39,7 @@ import { padEffects, type PadEffects } from "../render/pads";
 import type { HandCue } from "../hand/guide";
 import type { HandPose } from "../hand/motion";
 import { NO_BADGES, createBadges, type BadgeSet } from "./badges";
-import { createBarPool, type BarInfo } from "./bars";
+import { createBarPool, type BarInfo, type BarPoolOptions } from "./bars";
 import { FOV, KEYBOARD_BACK_Z, fitCamera } from "./camera";
 import { barFrameOf } from "./frame";
 import type { CanvasSource } from "./canvas-source";
@@ -82,6 +82,7 @@ export interface PlayScene {
   keys: ReadonlyMap<number, Mesh>;
   lanes: ReadonlyMap<number, Mesh>;
   mark: KeyboardView["mark"];
+  setKeyTravel: (pitch: number, down: number) => void;
   update: (game: GameScene | null, nowMs: number) => void;
   setHand: (pose: HandPose, cue: HandCue | null) => void;
   bars: () => BarInfo[];
@@ -357,6 +358,10 @@ export function keyOfHits(
   return null;
 }
 
+export function clampTravel(down: number): number {
+  return Math.min(1, Math.max(0, down));
+}
+
 function markKey(key: Mesh | undefined, pitch: number, on: boolean): void {
   if (key) key.rotation.x = keyAt(pitch, on ? 1 : 0).angle;
 }
@@ -379,6 +384,7 @@ function pickMaterial(
 
 export interface PlayOptions {
   makeCanvas?: () => CanvasSource;
+  barPool?: BarPoolOptions;
 }
 
 export function createPlayScene(options: PlayOptions = {}): PlayScene {
@@ -395,7 +401,7 @@ export function createPlayScene(options: PlayOptions = {}): PlayScene {
     options.makeCanvas === undefined
       ? NO_BADGES
       : createBadges(options.makeCanvas);
-  const pool = createBarPool(labels, badges);
+  const pool = createBarPool(labels, badges, options.barPool);
   const hand = createHand(badges);
   const opacity = handOpacity();
   opacity.add(hand.group);
@@ -446,6 +452,11 @@ export function createPlayScene(options: PlayOptions = {}): PlayScene {
     key.material = pickMaterial(state, keyAt(pitch).black, materials);
   };
 
+  const setKeyTravel = (pitch: number, down: number): void => {
+    const key = keyboard.keys.get(pitch);
+    if (key) key.rotation.x = keyAt(pitch, clampTravel(down)).angle;
+  };
+
   const noEffects: PadEffects = new Map();
   const update = (game: GameScene | null, nowMs: number): void => {
     pool.update(barFrameOf(game, nowMs));
@@ -472,6 +483,7 @@ export function createPlayScene(options: PlayOptions = {}): PlayScene {
     keys: keyboard.keys,
     lanes: lanes.lanes,
     mark,
+    setKeyTravel,
     update,
     setHand: hand.apply,
     bars: pool.snapshot,

@@ -5,7 +5,11 @@ import { alignment, type Output, type Session } from "../tracking/session";
 
 export type Press = (pitch: number, on: boolean) => void;
 
-export function createReplay3d(press: Press) {
+export type ReplayOptions = {
+  createDetector?: (session: Session) => (entry: Arrival) => Output;
+};
+
+export function createReplay3d(press: Press, options: ReplayOptions = {}) {
   const down = new Set<number>();
   let cursor: ReturnType<typeof replay> | undefined;
   let latest: Output | undefined;
@@ -31,7 +35,8 @@ export function createReplay3d(press: Press) {
   }
   function start(session: Session) {
     stop();
-    const detect = detector(alignment(session));
+    const detect =
+      options.createDetector?.(session) ?? detector(alignment(session));
     cursor = replay(
       session,
       (entry) => {

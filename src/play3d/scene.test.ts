@@ -108,6 +108,55 @@ describe("keys of the play scene", () => {
   });
 });
 
+describe("continuous key travel", () => {
+  it.each([0, 0.25, 1])("sets the angle for travel %f", (down) => {
+    const { keys, setKeyTravel } = createPlayScene();
+    setKeyTravel(60, down);
+    expect((keys.get(60) as Mesh).rotation.x).toBe(keyAt(60, down).angle);
+  });
+
+  it("clamps the travel to the range from 0 to 1", () => {
+    const { keys, setKeyTravel } = createPlayScene();
+    setKeyTravel(60, 3);
+    expect((keys.get(60) as Mesh).rotation.x).toBe(keyAt(60, 1).angle);
+    setKeyTravel(60, -2);
+    expect((keys.get(60) as Mesh).rotation.x).toBe(keyAt(60, 0).angle);
+  });
+
+  it("ignores a pitch without a key and keeps the logical state", () => {
+    const { keys, setKeyTravel, mark } = createPlayScene();
+    expect(() => {
+      setKeyTravel(1, 1);
+    }).not.toThrow();
+    const mesh = keys.get(60) as Mesh;
+    const material = mesh.material;
+    setKeyTravel(60, 0.5);
+    expect(mesh.material).toBe(material);
+    mark(60, "pressed", true);
+    expect(mesh.material).not.toBe(material);
+  });
+});
+
+describe("bar pool options of the scene", () => {
+  it("forwards the options to the bar pool", () => {
+    const scene = createPlayScene({ barPool: { strict: true, capacity: 1 } });
+    const game: GameScene = {
+      notes: [
+        { pitch: 60, startSec: 0, durationSec: 1 },
+        { pitch: 62, startSec: 0, durationSec: 1 },
+      ],
+      songSec: 0,
+      hints: false,
+      large: false,
+      shake: null,
+      pads: { pulse: [], cues: [], flashOnStart: false },
+    };
+    expect(() => {
+      scene.update(game, 0);
+    }).toThrow("More than 1 bars are active");
+  });
+});
+
 describe("pressed keys", () => {
   it.each([36, 60, 61, 66, 96])(
     "rotates key %i about the rear edge and releases it",
@@ -362,6 +411,7 @@ describe("target zone, hit line and bars of the play scene", () => {
         x: keyX(64),
         finger: null,
         hand: null,
+        sourceIndex: 0,
       },
     ]);
     play.update(null, 0);

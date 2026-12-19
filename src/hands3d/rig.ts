@@ -3,6 +3,7 @@ import {
   Group,
   Mesh,
   SkinnedMesh,
+  Quaternion,
   Vector3,
   type Bone,
   type Object3D,
@@ -40,6 +41,50 @@ function orient(joints: Bone[], pivot: Group, model: Object3D) {
   pivot.scale.setScalar(2.0 / knuckleSpread);
   pivot.updateMatrixWorld(true);
   return { bones, left };
+}
+
+type Triple = [number, number, number];
+type Quad = [number, number, number, number];
+
+export type RigJointSnapshot = {
+  name: string;
+  position: Triple;
+  localRotation: Quad;
+  restRotation: Quad;
+};
+
+export type RigPadSnapshot = {
+  finger: number;
+  position: Triple;
+  unreachable: boolean;
+};
+
+export type RigGeometrySnapshot = {
+  side: Side;
+  scale: number;
+  joints: RigJointSnapshot[];
+  pads: RigPadSnapshot[];
+};
+
+export function jointSnapshot(bone: Bone, rest: Quaternion): RigJointSnapshot {
+  const { x, y, z } = bone.getWorldPosition(new Vector3());
+  const q = bone.quaternion;
+  return {
+    name: bone.name,
+    position: [x, y, z],
+    localRotation: [q.x, q.y, q.z, q.w],
+    restRotation: [rest.x, rest.y, rest.z, rest.w],
+  };
+}
+
+export function padSnapshot(
+  pad: ReturnType<typeof result>[number],
+): RigPadSnapshot {
+  return {
+    finger: pad.finger,
+    position: [pad.x, pad.y, pad.z],
+    unreachable: pad.unreachable,
+  };
 }
 
 export type RigState = { visibility?: number; fusion?: Fusion };
@@ -198,6 +243,7 @@ export function bind(model: Object3D) {
   const chains = Array.from({ length: 5 }, (_, i) =>
     fingerChain(mesh, bones, i),
   );
+  const rests = bones.map((bone) => bone.quaternion.clone());
   let last: Output | undefined;
   let pads: ReturnType<typeof result> = [];
   let fade: (visibility: number) => void = () => undefined;
@@ -215,6 +261,14 @@ export function bind(model: Object3D) {
     onFade(next: (visibility: number) => void) {
       fade = next;
     },
+    geometrySnapshot: (): RigGeometrySnapshot => ({
+      side,
+      scale: root.scale.x,
+      joints: bones.map((bone, i) =>
+        jointSnapshot(bone, rests[i] as Quaternion),
+      ),
+      pads: pads.map(padSnapshot),
+    }),
     directions: () =>
       Array.from({ length: 15 }, (_, i) => {
         const start = 1 + i + Math.floor(i / 3) * 2;

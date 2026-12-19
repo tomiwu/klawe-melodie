@@ -15,6 +15,7 @@ import {
   barLift,
   barWidth,
   createBarPool,
+  type BarPoolOptions,
   dotOffset,
 } from "./bars";
 import { createBadges } from "./badges";
@@ -59,6 +60,7 @@ describe("bar placement", () => {
         x: keyX(64),
         finger: null,
         hand: null,
+        sourceIndex: 0,
       },
     ]);
   });
@@ -310,5 +312,55 @@ describe("shake of a bar", () => {
     expect(second?.position.x).toBeCloseTo((keyX(62) ?? 0) + 0.2);
     pool.update(frame(notes, 5));
     expect(slotsOf(pool)[1]?.position.x).toBeCloseTo(1.5, 10);
+  });
+});
+
+describe("bar pool options", () => {
+  const pool = (options: BarPoolOptions) =>
+    createBarPool(NO_LABELS, undefined, options);
+
+  it("records the source index of each placed note", () => {
+    const bars = createBarPool(NO_LABELS);
+    bars.update(frame([note(61, 50), note(60, 0), note(62, 0)], 0));
+    expect(bars.snapshot().map((bar) => bar.sourceIndex)).toEqual([1, 2]);
+  });
+
+  it("supports pitches outside the lesson range", () => {
+    const bars = pool({ pitches: [36, 96] });
+    bars.update(frame([note(36, 0), note(96, 0), note(60, 0)], 0));
+    expect(bars.snapshot().map((bar) => bar.pitch)).toEqual([36, 96]);
+  });
+
+  it("limits the pool to the capacity", () => {
+    const bars = pool({ capacity: 1 });
+    bars.update(frame([note(60, 0), note(62, 0)], 0));
+    expect(bars.snapshot()).toHaveLength(1);
+    expect(bars.group.children).toHaveLength(1);
+  });
+
+  it("rejects an unsupported pitch in strict mode", () => {
+    const bars = pool({ strict: true });
+    expect(() => {
+      bars.update(frame([note(37, 0)], 0));
+    }).toThrow("Unsupported bar pitch 37");
+  });
+
+  it("ignores an unsupported pitch off the track in strict mode", () => {
+    const bars = pool({ strict: true });
+    bars.update(frame([note(37, 500)], 0));
+    expect(bars.snapshot()).toEqual([]);
+  });
+
+  it("rejects an overflow in strict mode", () => {
+    const bars = pool({ strict: true, capacity: 1 });
+    expect(() => {
+      bars.update(frame([note(60, 0), note(62, 0)], 0));
+    }).toThrow("More than 1 bars are active");
+  });
+
+  it("accepts a full pool in strict mode", () => {
+    const bars = pool({ strict: true, capacity: 2 });
+    bars.update(frame([note(60, 0), note(62, 0)], 0));
+    expect(bars.snapshot()).toHaveLength(2);
   });
 });
