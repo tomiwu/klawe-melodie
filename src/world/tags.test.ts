@@ -88,23 +88,29 @@ function displaced(mm: number, degrees: number) {
   };
 }
 
-it("ignores small joint motion and snaps on either large motion", () => {
+it("ignores small joint motion and clamps large motion", () => {
   expect(smoothPose(start, displaced(0.9, 0.19))).toBe(start);
-  for (const goal of [displaced(3.1, 0), displaced(0, 1.1)]) {
-    expect(smoothPose(start, goal)).toBe(goal);
-  }
   expect(smoothPose(start, displaced(2, 0)).center.x).toBeCloseTo(0.7);
   expect(smoothPose(start, displaced(0, 0.5)).angles.y).toBeCloseTo(
     (0.35 * Math.PI) / 360,
     6,
   );
+  expect(smoothPose(start, displaced(30, 0)).center.x).toBeCloseTo(3);
+  expect(smoothPose(start, displaced(0, 10)).angles.y).toBeCloseTo(
+    Math.PI / 180,
+    6,
+  );
 });
 
-it("filters repeated measurements and follows a large change", () => {
+it("filters repeated measurements and needs five views of a large change", () => {
   const pose = registration(start);
   for (const mm of [0, 0.5, 2, 2])
     pose.observe(tags(displaced(mm, 0)), 32, false);
-  expect(pose.camera().center.x).toBeCloseTo(1.155);
+  expect(pose.camera().center.x).toBeCloseTo(0.875);
+  for (let i = 0; i < 4; i++) {
+    pose.observe(tags(target), 32, false);
+    expect(pose.camera().center.x).toBeCloseTo(0.875);
+  }
   pose.observe(tags(target), 32, false);
   check(pose.camera(), target);
 });

@@ -32,7 +32,7 @@ for (const size of [20, 25]) {
       () => t,
     );
     log.start();
-    for (const shift of [0, 10]) {
+    for (const shift of [0, ...Array<number>(12).fill(10)]) {
       const result = scan(size, shift);
       expect(result.tags.map((tag) => tag.id).sort()).toEqual([0, 1]);
       const left = result.tags.find((tag) => tag.id === 0);
@@ -61,11 +61,14 @@ for (const size of [20, 25]) {
       tagSize: size,
       tagOffset: session.tagOffset,
     });
-    expect(outputs[1]?.reprojection?.px).toBeLessThan(1);
     expect(outputs[1]?.camera?.center.x).toBeLessThan(
+      Number(outputs[0]?.camera?.center.x) - 1,
+    );
+    expect(outputs[12]?.reprojection?.px).toBeLessThan(5);
+    expect(outputs[12]?.camera?.center.x).toBeLessThan(
       Number(outputs[0]?.camera?.center.x) - 4,
     );
-    expect(outputs[2]?.tagOffset).toBeUndefined();
-    expect(outputs[3]?.tagOffset).toBeUndefined();
+    expect(outputs[13]?.tagOffset).toBeUndefined();
+    expect(outputs[14]?.tagOffset).toBeUndefined();
   });
 }

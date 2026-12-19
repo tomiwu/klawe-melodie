@@ -263,8 +263,15 @@ async function loadPlayView(
     let rigs: Awaited<ReturnType<typeof import("./hands3d/rig").loadPair>> = [];
     let requested = false;
     let poses: Pose[] = [];
+    const { handPipeline } = await import("./signal/pipeline");
+    const { createReplay3d } = await import("./play3d/replay3d");
+    const calm = handPipeline();
+    const replay3d = createReplay3d((pitch, on) => {
+      scene.mark(pitch, "pressed", on);
+    });
     const { GHOST_Z } = await import("./play3d/hand");
     Object.assign(window, {
+      __replay3d: replay3d,
       __skinOpacity: () =>
         rigs.map(({ root }) => {
           const skin = root.getObjectByProperty("isSkinnedMesh", true);
@@ -287,8 +294,9 @@ async function loadPlayView(
     });
     function updateHands(now: number) {
       scene.opacity.set(opacity);
-      if (!trackHands()) {
+      if (!trackHands() && !replay3d.active()) {
         poses = [];
+        calm.reset();
         for (const rig of rigs) rig.apply(undefined);
         return;
       }
@@ -301,7 +309,7 @@ async function loadPlayView(
             rigs = pair;
             for (const rig of rigs) {
               rig.root.visible = false;
-              scene.opacity.add(rig.root);
+              rig.onFade(scene.opacity.add(rig.root));
               scene.scene.add(rig.root);
             }
           })
@@ -309,12 +317,19 @@ async function loadPlayView(
             console.error("Hand models unavailable", error);
           });
       }
-      const output =
+      const source =
         lab === "review"
           ? playbackOutput
           : (playbackOutput ??
             atRender(displayed, log.time(now) - displayOffset));
-      const pads = rigs.flatMap((rig) => rig.apply(output));
+      const output = replay3d.active() ? replay3d.output() : source;
+      const smooth = calm.update(output, now);
+      const pads = rigs.flatMap((rig) =>
+        rig.apply(smooth.output, {
+          visibility: smooth.visibility[rig.side],
+          fusion: smooth.fusion,
+        }),
+      );
       poses = rigs.map(({ side, root, directions }) => {
         const press = output?.held.findLast((d) => d.chosen?.side === side);
         const { x, y, z } = root.position;
@@ -323,7 +338,7 @@ async function loadPlayView(
           position: { x, y, z },
           finger: press?.chosen?.finger ?? null,
           key: press?.contact?.x ?? null,
-          weight: root.visible ? 1 : 0,
+          weight: root.visible ? smooth.visibility[side] : 0,
           yaw: root.rotation.y,
           roll: root.rotation.z,
           get bones() {
@@ -332,7 +347,7 @@ async function loadPlayView(
           visible: root.visible,
           state: root.visible ? "tracked" : "rest",
           trackingState:
-            output?.hands.find((h) => h.side === side)?.state ?? "lost",
+            smooth.output?.hands.find((h) => h.side === side)?.state ?? "lost",
         };
       });
       if (lab !== "review" && !playbackOutput && (log.active() || observe))

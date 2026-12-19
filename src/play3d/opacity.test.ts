@@ -56,3 +56,24 @@ it("keeps the teacher tint and draws the numbers after the hand", () => {
   expect(palm.material).toMatchObject({ opacity: 0.46 * 0.25 });
   expect(palm.children).toHaveLength(1);
 });
+
+it("fades one hand without changing the shared opacity", () => {
+  const layers = handOpacity();
+  const skin = new SkinnedMesh();
+  skin.bind(new Skeleton());
+  const original = skin.material;
+  layers.set(100);
+  const fade = layers.add(skin);
+  expect(skin.material).toBe(original);
+  fade(0.5);
+  expect(skin.material).not.toBe(original);
+  expect(skin.material).toMatchObject({ opacity: 0.5, transparent: true });
+  fade(0.5);
+  layers.set(50);
+  expect(skin.material).toMatchObject({ opacity: 0.25 });
+  fade(2);
+  layers.set(100);
+  expect(skin.material).toBe(original);
+  fade(-1);
+  expect(skin.material).toMatchObject({ opacity: 0 });
+});

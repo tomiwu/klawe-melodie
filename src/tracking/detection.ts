@@ -183,9 +183,8 @@ function history() {
     }
     return [...seen.values()].map(({ hand, t: last }): Hand => {
       if (expired(hand, t)) return hide(hand);
-      if (!current.includes(hand))
-        return current.length ? hide(hand) : { ...hand, state: "stale" };
-      if (t - last > proposed.gapMs) return { ...hand, state: "stale" };
+      if (!current.includes(hand) || t - last > proposed.gapMs)
+        return { ...hand, state: "stale" };
       return hand;
     });
   };

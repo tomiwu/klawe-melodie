@@ -4,7 +4,8 @@ import type { Calibration } from "../camera/mapping";
 import type { Point } from "../camera/types";
 import { backProject, project, type Camera } from "./camera";
 import { board, keyAt, keyContact, pitchMm, toStage, toWorld } from "./keys";
-import { fitPose, fitRigid, refinePose, smoothPose, type Pair } from "./solver";
+import { poseFilter, tierOf, type Tier } from "./pose-filter";
+import { fitPose, fitRigid, refinePose, type Pair } from "./solver";
 import { alignment, bounded, locate, type Offset } from "./tags";
 
 const keys = board();
@@ -81,8 +82,9 @@ export function registration(initial: Camera, offset?: Offset) {
   let locked = false;
   let correction = bounded(offset);
   let tagsPose: Camera | undefined;
-  function update(next: Camera, pairs: Pair[]) {
-    const filtered = locked ? smoothPose(camera, next) : next;
+  const filter = poseFilter();
+  function update(next: Camera, pairs: Pair[], tier: Tier) {
+    const filtered = filter.update(tier, next);
     if (filtered === next && next !== camera) taps = [];
     camera = filtered;
     fixed = pairs;
@@ -95,7 +97,7 @@ export function registration(initial: Camera, offset?: Offset) {
       fixed = [];
     }
     tagsPose = result?.pose;
-    if (result) update(result.pose, result.pairs);
+    if (result) update(result.pose, result.pairs, tierOf(tags.length));
   }
   function align(pairs: Pair[]) {
     if (correction || !tagsPose) return;
@@ -103,6 +105,7 @@ export function registration(initial: Camera, offset?: Offset) {
     if (!fit) return;
     correction = fit.offset;
     tagsPose = camera = fit.pose;
+    filter.set(fit.pose);
     fixed = fixed.map(fit.transform);
     taps = [];
   }
@@ -121,30 +124,35 @@ export function registration(initial: Camera, offset?: Offset) {
     if (measured === camera && locked && stickers.length >= 4)
       next = fitRigid(camera, stickers, true) ?? camera;
     if (next === camera || next.center.z >= -136.8) return;
-    update(next, features);
+    update(next, features, "stickers");
   }
-  function refine(midi: number, point: Point) {
-    if (!locked || fixed.length < 4) return;
-    const p = pixel(camera, point);
+  function tagTap(midi: number, p: Point) {
+    if (correction) return;
     const key = keyAt(midi);
-    if (tagsPose) {
-      if (correction) return;
-      const world = {
-        x: key.x,
-        y: key.black ? 7 : -6,
-        z: key.black ? -95.8 : -54,
-      };
-      taps = [...taps.slice(-7), { world, pixel: p }];
-      align(taps);
-      return;
-    }
+    const world = {
+      x: key.x,
+      y: key.black ? 7 : -6,
+      z: key.black ? -95.8 : -54,
+    };
+    taps = [...taps.slice(-7), { world, pixel: p }];
+    align(taps);
+  }
+  function stickerTap(midi: number, p: Point) {
+    const key = keyAt(midi);
     const guess = toStage(backProject(camera, p, key.black ? 7 : -6));
     const target = toWorld(keyContact(midi, guess));
     taps = [...taps.slice(-39), { world: target, pixel: p }];
     const next = refinePose(camera, [...fixed, ...taps]);
     const error = residual(next, fixed);
-    if (error && error.px <= (residual(camera, fixed)?.px ?? 0) + 0.01)
-      camera = next;
+    if (!error || error.px > (residual(camera, fixed)?.px ?? 0) + 0.01) return;
+    camera = next;
+    filter.set(next);
+  }
+  function refine(midi: number, point: Point) {
+    if (!locked || fixed.length < 4) return;
+    const p = pixel(camera, point);
+    if (tagsPose) tagTap(midi, p);
+    else if (!filter.pinned()) stickerTap(midi, p);
   }
   return {
     observe,
@@ -152,6 +160,7 @@ export function registration(initial: Camera, offset?: Offset) {
     offset: () => correction,
     resetOffset() {
       correction = undefined;
+      filter.reset();
       taps = [];
       tagsPose = undefined;
       fixed = [];

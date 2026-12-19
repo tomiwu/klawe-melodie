@@ -1,0 +1,53 @@
+import { midiToNoteEvent } from "../input/bus";
+import { detector } from "../tracking/detection";
+import { replay, type Arrival } from "../tracking/replay";
+import { alignment, type Output, type Session } from "../tracking/session";
+
+export type Press = (pitch: number, on: boolean) => void;
+
+export function createReplay3d(press: Press) {
+  const down = new Set<number>();
+  let cursor: ReturnType<typeof replay> | undefined;
+  let latest: Output | undefined;
+  function mark(entry: Arrival) {
+    if (entry.kind !== "midi") return;
+    const note = midiToNoteEvent(entry.event.data);
+    if (!note) return;
+    const on = note.type === "noteOn";
+    if (on) down.add(note.note);
+    else down.delete(note.note);
+    press(note.note, on);
+  }
+  function release() {
+    for (const pitch of down) press(pitch, false);
+    down.clear();
+  }
+  function stop() {
+    release();
+    cursor = undefined;
+    latest = undefined;
+  }
+  function start(session: Session) {
+    stop();
+    const detect = detector(alignment(session));
+    cursor = replay(
+      session,
+      (entry) => {
+        latest = detect(entry);
+        mark(entry);
+      },
+      () => undefined,
+    );
+  }
+  function advance(untilMs: number) {
+    cursor?.advance(untilMs);
+    return latest;
+  }
+  return {
+    start,
+    advance,
+    stop,
+    output: () => latest,
+    active: () => cursor !== undefined,
+  };
+}
