@@ -2,7 +2,6 @@ import {
   CylinderGeometry,
   Group,
   Mesh,
-  MeshStandardMaterial,
   SkinnedMesh,
   Vector3,
   type Bone,
@@ -12,23 +11,18 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { fingerChain } from "./contact";
 import { palm } from "./palm";
 import { lengthen, taper, volume } from "./shape";
-import { knuckles, nails, skinMaterial, tint } from "./skin";
+import { forearmMaterial, knuckles, nails, skinMaterial, tint } from "./skin";
 import type { Hand, Id, Output, Tip } from "../tracking/session";
 import type { Joint, Side } from "../camera/types";
 import { mix, type Contact, type Fusion } from "../signal/midi-fusion";
 
-const fabric = new MeshStandardMaterial({ color: 0x263851, roughness: 0.94 });
-const sleeveGeometry = new CylinderGeometry(0.96, 0.73, 3, 32);
-const cuffGeometry = new CylinderGeometry(0.79, 0.76, 0.22, 32);
-const knit = new MeshStandardMaterial({ color: 0x394f6d, roughness: 1 });
-function sleeve() {
-  const mesh = new Mesh(sleeveGeometry, fabric);
-  const cuff = new Mesh(cuffGeometry, knit);
-  cuff.position.y = -1.4;
-  mesh.add(cuff);
+const forearmGeometry = new CylinderGeometry(1.02, 0.84, 3.4, 32, 1, false);
+
+export function forearm() {
+  const mesh = new Mesh(forearmGeometry, forearmMaterial());
   mesh.rotation.x = Math.PI / 2;
-  mesh.scale.set(1.35, 1, 1.02);
-  mesh.position.set(0, -0.12, 1.49);
+  mesh.scale.set(1.2, 1, 0.95);
+  mesh.position.set(0, -0.1, 1.18);
   mesh.castShadow = true;
   mesh.receiveShadow = true;
   return mesh;
@@ -62,11 +56,20 @@ function contactFor(
   return point ? { point, weight: 1 } : undefined;
 }
 
-function target(tip: Tip, contact?: Contact): Joint {
+const ARCH = [0.04, 0.1, 0.14, 0.1, 0.05];
+
+export function arch(finger: number) {
+  return ARCH[finger] ?? 0;
+}
+
+function target(tip: Tip, finger: number, contact?: Contact): Joint {
   const p = tip.measured;
   const free = {
     ...p,
-    y: Math.min(0.85, p.y + 0.5) + (p.z < 0.65 ? 0.25 : 0),
+    y:
+      Math.min(0.85, p.y + 0.5) +
+      (p.z < 0.65 ? 0.25 : 0) +
+      (contact ? 0 : arch(finger)),
   };
   return contact ? mix(free, contact.point, contact.weight) : free;
 }
@@ -175,7 +178,7 @@ function result(side: Side, chains: Chain[], targets: Joint[]) {
 export function bind(model: Object3D) {
   const root = new Group();
   const pivot = new Group();
-  root.add(pivot, sleeve());
+  root.add(pivot, forearm());
   pivot.add(model);
   const mesh = model.getObjectByProperty("isSkinnedMesh", true) as
     SkinnedMesh | undefined;
@@ -232,7 +235,7 @@ export function bind(model: Object3D) {
       const contacts = hand.tips.map((t) =>
         contactFor(t, output, state.fusion),
       );
-      const targets = hand.tips.map((t, i) => target(t, contacts[i]));
+      const targets = hand.tips.map((t, i) => target(t, i, contacts[i]));
       fit(
         root,
         chains,

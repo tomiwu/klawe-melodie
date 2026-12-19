@@ -114,7 +114,7 @@ let settingsOpen = false;
 let teacher = localStorage.getItem(teacherKey) !== "false";
 const opacityKey = "klawe-melodie.handOpacity";
 const savedOpacity = Number(localStorage.getItem(opacityKey));
-let opacity = savedOpacity >= 25 && savedOpacity <= 100 ? savedOpacity : 75;
+let opacity = savedOpacity >= 25 && savedOpacity <= 100 ? savedOpacity : 100;
 let latest: HandFrame | null = null;
 Object.assign(window, { __handFrame: () => latest });
 
@@ -254,6 +254,8 @@ async function loadPlayView(
     const { cappedPixelRatio, createPlayView } = await import("./play3d/view");
     const renderer = new three.WebGLRenderer({ antialias: true });
     renderer.setPixelRatio(cappedPixelRatio(window.devicePixelRatio));
+    renderer.toneMapping = three.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 0.98;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = three.PCFShadowMap;
     const scene = createPlayScene({
@@ -300,7 +302,6 @@ async function loadPlayView(
         for (const rig of rigs) rig.apply(undefined);
         return;
       }
-      scene.scene.environmentIntensity = 0.32;
       if (!requested) {
         requested = true;
         void import("./hands3d/rig")
@@ -366,7 +367,7 @@ async function loadPlayView(
       new RoomEnvironment(),
       0.04,
     ).texture;
-    scene.scene.environmentIntensity = 0.5;
+    scene.scene.environmentIntensity = 0.62;
     environment.dispose();
     const canvas = renderer.domElement;
     canvas.setAttribute("aria-label", pl.play3d.label);
@@ -428,7 +429,7 @@ async function loadPlayView(
       stop: () => {
         view.stop();
         poses = [];
-        scene.scene.environmentIntensity = 0.5;
+        scene.scene.environmentIntensity = 0.62;
         for (const rig of rigs) rig.root.visible = false;
         pointer.releaseAll();
       },

@@ -40,7 +40,7 @@ export function handOpacity() {
     depthWrite: true,
   });
   const updates: ((percent: number) => void)[] = [];
-  let value = 75;
+  let value = 100;
   function register(update: (percent: number) => void) {
     update(value);
     updates.push(update);

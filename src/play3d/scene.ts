@@ -21,7 +21,7 @@ import {
   Vector2,
   type Intersection,
 } from "three";
-import { KEY_COLOURS, colourOf, isMiddleC } from "../notes/colours";
+import { colourOf, isMiddleC } from "../notes/colours";
 import { keyAt, pitchMm, type Key } from "../world/keys";
 import {
   keys as profile,
@@ -46,6 +46,14 @@ import type { CanvasSource } from "./canvas-source";
 import { createHand, type HandState } from "./hand";
 import { handOpacity } from "./opacity";
 import { NO_LABELS, createLabels, type LabelSet } from "./labels";
+import {
+  chassisMaterial,
+  ebonyMaterial,
+  feltMaterial,
+  ivoryMaterial,
+  keybedMaterial,
+  trimMaterial,
+} from "./materials";
 import { createTrack, type PadState, type Track } from "./track";
 
 const KEY_LENGTH = keyLength;
@@ -53,7 +61,7 @@ const KEY_HEIGHT = 0.5;
 const BLACK_HEIGHT = 0.6;
 export const BLACK_RISE = blackRise;
 const LANE_LENGTH = 70;
-export const SHADOW_MAP_SIZE = 1024;
+export const SHADOW_MAP_SIZE = 2048;
 
 const LANE_CENTRE_Z = KEYBOARD_BACK_Z - 0.1 - LANE_LENGTH / 2;
 const BEVEL = 0.02;
@@ -62,8 +70,6 @@ const STRIP_DEPTH = KEY_LENGTH * 0.1;
 const STRIP_Z = KEY_LENGTH - 0.4 - STRIP_DEPTH / 2;
 const DOT_RADIUS = 0.1;
 const LIFT = 0.01;
-const BODY_WOOD = "#3e2723";
-const CHEEK_WOOD = "#4e342e";
 const LANE_BASE = "#0b0b10";
 const LANE_WHITE = "#1b1b26";
 const LANE_BLACK = "#101018";
@@ -87,7 +93,7 @@ export interface PlayScene {
 
 interface Shared {
   white: MeshPhysicalMaterial;
-  black: MeshStandardMaterial;
+  black: MeshPhysicalMaterial;
   shapes: Map<number, ExtrudeGeometry>;
   stripGeometry: PlaneGeometry;
   dotGeometry: CircleGeometry;
@@ -99,21 +105,12 @@ interface Shared {
 function createShared(): Shared {
   return {
     track: createTrack(-KEY_LENGTH / 2),
-    white: new MeshPhysicalMaterial({
-      color: KEY_COLOURS.white,
-      roughness: 0.28,
-      clearcoat: 1,
-      clearcoatRoughness: 0.08,
-    }),
-    black: new MeshStandardMaterial({
-      color: KEY_COLOURS.black,
-      roughness: 0.42,
-      metalness: 0.1,
-    }),
+    white: ivoryMaterial(),
+    black: ebonyMaterial(),
     shapes: new Map(),
     stripGeometry: new PlaneGeometry(STRIP_WIDTH, STRIP_DEPTH),
     dotGeometry: new CircleGeometry(DOT_RADIUS, 16),
-    dot: new MeshBasicMaterial({ color: "#ffffff" }),
+    dot: new MeshBasicMaterial({ color: "#ffffff", toneMapped: false }),
     strips: new Map(),
   };
 }
@@ -121,7 +118,7 @@ function createShared(): Shared {
 function stripMaterial(shared: Shared, colour: string): MeshBasicMaterial {
   const known = shared.strips.get(colour);
   if (known) return known;
-  const made = new MeshBasicMaterial({ color: colour });
+  const made = new MeshBasicMaterial({ color: colour, toneMapped: false });
   shared.strips.set(colour, made);
   return made;
 }
@@ -190,41 +187,51 @@ function makeKey(shared: Shared, key: Key): Mesh {
   return mesh;
 }
 
-function plank(
+function block(
   size: readonly [number, number, number],
-  colour: string,
+  material: Material,
   at: readonly [number, number, number],
-  roughness: number,
 ): Mesh {
-  const mesh = shadowed(
-    new Mesh(
-      new BoxGeometry(...size),
-      new MeshStandardMaterial({ color: colour, roughness }),
-    ),
-  );
+  const mesh = shadowed(new Mesh(new BoxGeometry(...size), material));
   mesh.position.set(...at);
   return mesh;
 }
 
+const FELT_DEPTH = 0.26;
+const FELT_Z = KEYBOARD_BACK_Z + 0.4 + FELT_DEPTH / 2;
+
+function keybed(): Mesh {
+  return block([width + 0.3, 0.5, KEY_LENGTH + 0.2], keybedMaterial(), [
+    centreX,
+    -0.75,
+    0,
+  ]);
+}
+
+function felt(): Mesh {
+  return block([width + 0.3, 0.1, FELT_DEPTH], feltMaterial(), [
+    centreX,
+    -0.02,
+    FELT_Z,
+  ]);
+}
+
 function buildBody(): Group {
   const depth = KEY_LENGTH + 0.8;
+  const chassis = chassisMaterial();
   const body = new Group();
-  const bed = plank(
-    [width + 1.4, 0.8, depth],
-    BODY_WOOD,
-    [centreX, -1.35, 0],
-    0.55,
-  );
+  const bed = block([width + 1.4, 0.8, depth], chassis, [centreX, -1.35, 0]);
   const cheek = (x: number): Mesh =>
-    plank([0.6, 1.6, depth], CHEEK_WOOD, [x, -0.5, 0], 0.45);
-  const rail = plank(
-    [width + 1.4, 1.1, 0.5],
-    BODY_WOOD,
-    [centreX, -0.45, KEYBOARD_BACK_Z + 0.15],
-    0.5,
-  );
+    block([0.6, 1.6, depth], chassis, [x, -0.5, 0]);
+  const rail = block([width + 1.4, 1.1, 0.5], trimMaterial(), [
+    centreX,
+    -0.45,
+    KEYBOARD_BACK_Z + 0.15,
+  ]);
   body.add(
     bed,
+    keybed(),
+    felt(),
     cheek(centreX - width / 2 - 0.5),
     cheek(centreX + width / 2 + 0.5),
     rail,
@@ -292,25 +299,42 @@ function buildLanes(): { group: Group; lanes: Map<number, Mesh> } {
   return { group, lanes };
 }
 
-function buildLights(): Object3D[] {
-  const sun = new DirectionalLight("#fff4e8", 1.65);
-  sun.position.set(centreX + 4, 14, 9);
+function sunLight(): DirectionalLight {
+  const sun = new DirectionalLight("#fff4e8", 1.9);
+  sun.position.set(centreX + 3, 14, 7);
   sun.target.position.set(centreX, 0, 0);
   sun.castShadow = true;
   sun.shadow.mapSize.set(SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
-  sun.shadow.camera.left = -20;
-  sun.shadow.camera.right = 20;
-  sun.shadow.camera.top = 14;
-  sun.shadow.camera.bottom = -14;
+  sun.shadow.camera.left = -(width / 2 + 2);
+  sun.shadow.camera.right = width / 2 + 2;
+  sun.shadow.camera.top = KEY_LENGTH / 2 + 6;
+  sun.shadow.camera.bottom = -(KEY_LENGTH / 2 + 6);
   sun.shadow.camera.near = 1;
   sun.shadow.camera.far = 40;
-  sun.shadow.bias = -0.0005;
-  sun.shadow.radius = 3;
+  sun.shadow.bias = -0.0004;
+  sun.shadow.normalBias = 0.02;
+  sun.shadow.radius = 3.5;
+  return sun;
+}
+
+function rimLight(): DirectionalLight {
+  const rim = new DirectionalLight("#dfe8ff", 0.45);
+  rim.position.set(centreX, 6, KEYBOARD_BACK_Z - 9);
+  rim.target.position.set(centreX, 0, 0);
+  rim.castShadow = false;
+  return rim;
+}
+
+function buildLights(): Object3D[] {
+  const sun = sunLight();
+  const rim = rimLight();
   return [
-    new HemisphereLight("#e4eeff", "#3a3a4a", 0.5),
-    new AmbientLight("#ffffff", 0.17),
+    new HemisphereLight("#f2f6ff", "#3a3a4a", 0.55),
+    new AmbientLight("#ffffff", 0.12),
     sun,
     sun.target,
+    rim,
+    rim.target,
   ];
 }
 
@@ -397,7 +421,7 @@ export function createPlayScene(options: PlayOptions = {}): PlayScene {
   };
   fit(1);
 
-  const target = new MeshBasicMaterial({ color: "#ffcb19" });
+  const target = new MeshBasicMaterial({ color: "#ffcb19", toneMapped: false });
   const materials = {
     target,
     white: shared.white,

@@ -3,6 +3,7 @@ import {
   Mesh,
   MeshBasicMaterial,
   MeshPhysicalMaterial,
+  MeshStandardMaterial,
   Object3D,
   Sprite,
   Vector3,
@@ -13,10 +14,11 @@ import { createHandGuide } from "../hand/guide";
 import { initialPose } from "../hand/motion";
 import type { GameScene } from "../render/blocks";
 import { describe, expect, it } from "vitest";
-import { KEY_COLOURS, colourOf } from "../notes/colours";
+import { colourOf } from "../notes/colours";
 import { keyX } from "../hand/layout";
 import { board, keyAt, pitchMm, toStage } from "../world/keys";
 import { stageX } from "./keyboard";
+import { KEYBOARD_BACK_Z } from "./camera";
 import { HIT_Z, UNITS_PER_SECOND } from "./timing";
 import { padColour } from "./track";
 import {
@@ -65,15 +67,15 @@ describe("keys of the play scene", () => {
     expect(new Set(blacks.map((key) => key?.material)).size).toBe(1);
   });
 
-  it("uses glossy white keys and satin black keys", () => {
+  it("uses ivory white keys and glossy ebony black keys", () => {
     const { keys } = createPlayScene();
     const white = keys.get(60)?.material as MeshPhysicalMaterial;
     const black = keys.get(61)?.material as MeshPhysicalMaterial;
-    expect(white.clearcoat).toBe(1);
-    expect(white.color.getHexString()).toBe("fafafa");
-    expect(white.color.getHexString()).toBe(KEY_COLOURS.white.replace("#", ""));
-    expect(black.color.getHexString()).toBe("000000");
-    expect(black.roughness).toBeGreaterThan(white.roughness);
+    expect(white.color.getHexString()).toBe("f7f5f0");
+    expect(white.clearcoat).toBe(0.35);
+    expect(black.color.getHexString()).toBe("111216");
+    expect(black.clearcoat).toBe(0.55);
+    expect(black.envMapIntensity).toBeLessThan(white.envMapIntensity);
   });
 
   it("bevels the keys", () => {
@@ -187,16 +189,23 @@ describe("lanes", () => {
 });
 
 describe("light", () => {
-  it("has one directional light with a 1024 shadow map", () => {
+  it("has a shadow casting key light with a 2048 shadow map and a rim light", () => {
     const { scene } = createPlayScene();
-    const suns: DirectionalLight[] = [];
+    const lights: DirectionalLight[] = [];
     scene.traverse((node) => {
-      if (node instanceof DirectionalLight) suns.push(node);
+      if (node instanceof DirectionalLight) lights.push(node);
     });
+    expect(lights).toHaveLength(2);
+    const suns = lights.filter((light) => light.castShadow);
+    const rims = lights.filter((light) => !light.castShadow);
     expect(suns).toHaveLength(1);
-    expect(suns[0]?.castShadow).toBe(true);
+    expect(rims).toHaveLength(1);
+    expect(rims[0]?.intensity).toBeCloseTo(0.45);
     expect(suns[0]?.shadow.mapSize.x).toBe(SHADOW_MAP_SIZE);
-    expect(SHADOW_MAP_SIZE).toBe(1024);
+    expect(SHADOW_MAP_SIZE).toBe(2048);
+    expect(suns[0]?.shadow.bias).toBe(-0.0004);
+    expect(suns[0]?.shadow.normalBias).toBe(0.02);
+    expect(suns[0]?.shadow.radius).toBe(3.5);
   });
 
   it("casts and receives shadows on the keys", () => {
@@ -365,7 +374,8 @@ describe("target zone, hit line and bars of the play scene", () => {
       true,
     );
     const sun = play.scene.children.find(
-      (child): child is DirectionalLight => child instanceof DirectionalLight,
+      (child): child is DirectionalLight =>
+        child instanceof DirectionalLight && child.castShadow,
     );
     expect(sun?.castShadow).toBe(true);
   });
@@ -478,3 +488,37 @@ describe("feedback in the play scene", () => {
 });
 
 const fakeCanvas = () => createFakeSource();
+
+describe("body", () => {
+  const parts = (hex: string) => {
+    const { scene } = createPlayScene();
+    const found: { mesh: Object3D; material: MeshStandardMaterial }[] = [];
+    scene.traverse((node) => {
+      if (!(node instanceof Mesh)) return;
+      const material: unknown = node.material;
+      if (
+        material instanceof MeshStandardMaterial &&
+        material.color.getHexString() === hex
+      )
+        found.push({ mesh: node, material });
+    });
+    return found;
+  };
+
+  it("has a dark keybed under the keys", () => {
+    const [bed] = parts("0a0b0e");
+    expect(bed?.mesh.position.y).toBeLessThan(0);
+    expect(bed?.material.roughness).toBe(0.95);
+  });
+
+  it("has a crimson felt strip in front of the rail", () => {
+    const [felt] = parts("8b1a24");
+    expect(felt?.mesh.position.y).toBeGreaterThan(-0.1);
+    expect(felt?.mesh.position.z).toBeGreaterThan(KEYBOARD_BACK_Z);
+  });
+
+  it("has a satin black chassis with metallic trim", () => {
+    expect(parts("1d1f24")).toHaveLength(3);
+    expect(parts("2c3038")[0]?.material.metalness).toBe(0.45);
+  });
+});

@@ -130,7 +130,7 @@ test("records the initial controls and restores changes in replay", async ({
   const latency = page.getByRole("combobox", { name: ui.latency });
   const opacity = page.getByRole("slider", { name: ui.opacity });
   const skin = () => page.evaluate(() => window.__skinOpacity?.());
-  await expect(opacity).toHaveValue("75");
+  await expect(opacity).toHaveValue("100");
   await expect(opacity).toHaveAttribute("min", "25");
   await expect(opacity).toHaveAttribute("max", "100");
   await threshold.fill("0.4");
@@ -138,7 +138,7 @@ test("records the initial controls and restores changes in replay", async ({
   await expect
     .poll(() => page.evaluate(() => window.__handFrame()?.hands.length))
     .toBe(2);
-  await expect.poll(skin).toEqual([0.75, 0.75]);
+  await expect.poll(skin).toEqual([1, 1]);
   await opacity.fill("25");
   await expect.poll(skin).toEqual([0.25, 0.25]);
   await threshold.fill("0.8");
