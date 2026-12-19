@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { fixtureFrame } from "../camera/fixture";
-import type { Input, Session } from "../tracking/session";
+import type { Input, Output, Session } from "../tracking/session";
 import { createReplay3d } from "./replay3d";
 
 function session(inputs: Input[]): Session {
@@ -80,4 +80,25 @@ it("restarts from the first entry and clears old keys", () => {
   driver.start(data);
   expect(driver.output()).toBeUndefined();
   expect(log).toEqual(["60 true", "60 false"]);
+});
+
+it("uses an injected detector factory", () => {
+  const seen: string[] = [];
+  const output: Output = {
+    t: 7,
+    hands: [],
+    held: [],
+    changes: [],
+    calibration: null,
+    drift: false,
+  };
+  const driver = createReplay3d(() => undefined, {
+    createDetector: (given) => (entry) => {
+      seen.push(`${given.build} ${entry.kind}`);
+      return output;
+    },
+  });
+  driver.start(session([camera]));
+  expect(driver.advance(100)).toBe(output);
+  expect(seen).toEqual(["test camera"]);
 });

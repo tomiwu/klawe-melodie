@@ -53,6 +53,7 @@ function setup() {
       hands.push({ pose, cue: next });
     },
     bars: () => [],
+    setKeyTravel: () => undefined,
     mark: (pitch: number, kind: string, on: boolean) =>
       marks.push(`${String(pitch)} ${kind} ${String(on)}`),
     hand: () => ({

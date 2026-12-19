@@ -5,7 +5,7 @@ import { fixtureFrame } from "../camera/fixture";
 import { midiFusion } from "../signal/midi-fusion";
 import { detector } from "../tracking/detection";
 import type { Output } from "../tracking/session";
-import { MAX_ROOT_Z, arch, bind, forearm } from "./rig";
+import { MAX_ROOT_Z, arch, bind, forearm, padSnapshot } from "./rig";
 import { Mesh, MeshPhysicalMaterial, type Object3D } from "three";
 
 async function load(name: string) {
@@ -120,3 +120,34 @@ function forearmOf(root: Object3D) {
     (child) => child instanceof Mesh && child.castShadow,
   );
 }
+
+it("snapshots the geometry as plain copied values", async () => {
+  const rig = await load("right");
+  const { camera } = session();
+  const before = rig.geometrySnapshot();
+  expect(before.side).toBe("R");
+  expect(before.pads).toEqual([]);
+  expect(before.joints.length).toBeGreaterThan(21);
+  rig.apply(camera);
+  const after = rig.geometrySnapshot();
+  expect(after.scale).toBe(rig.root.scale.x);
+  expect(after.pads.map((pad) => pad.finger)).toEqual([1, 2, 3, 4, 5]);
+  const joint = after.joints[0];
+  expect(joint?.name).toBe("wrist");
+  expect(joint?.position).toHaveLength(3);
+  expect(joint?.localRotation).toHaveLength(4);
+  expect(joint?.restRotation).toHaveLength(4);
+  const copy = after.joints.map((j) => [...j.position]);
+  after.joints.forEach((j) => j.position.fill(99));
+  expect(rig.geometrySnapshot().joints.map((j) => [...j.position])).toEqual(
+    copy,
+  );
+});
+
+it("snapshots the left hand and an unreachable pad", async () => {
+  const rig = await load("left");
+  expect(rig.geometrySnapshot().side).toBe("L");
+  expect(
+    padSnapshot({ side: "L", finger: 2, x: 1, y: 2, z: 3, unreachable: true }),
+  ).toEqual({ finger: 2, position: [1, 2, 3], unreachable: true });
+});
