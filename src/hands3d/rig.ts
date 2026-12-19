@@ -81,6 +81,7 @@ const SHIFTS: Shift[] = [0, 0.1, -0.1, 0.2, -0.2, 0.3].flatMap((depth) =>
 );
 const HAND_HEIGHT = 1.55;
 const HAND_DEPTH = 3.6;
+export const MAX_ROOT_Z = 6.2;
 
 function position(hand: Hand, targets: Joint[], shift: Shift) {
   const center = targets
@@ -95,6 +96,7 @@ function position(hand: Hand, targets: Joint[], shift: Shift) {
     (targets[0] as Joint).z + depth,
     (targets[4] as Joint).z + depth + 0.34,
     center.z + 9,
+    MAX_ROOT_Z,
   );
   return center;
 }

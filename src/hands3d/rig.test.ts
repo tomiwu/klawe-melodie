@@ -5,7 +5,7 @@ import { fixtureFrame } from "../camera/fixture";
 import { midiFusion } from "../signal/midi-fusion";
 import { detector } from "../tracking/detection";
 import type { Output } from "../tracking/session";
-import { bind } from "./rig";
+import { MAX_ROOT_Z, bind } from "./rig";
 
 async function load(name: string) {
   const data = new Uint8Array(readFileSync(`public/hands/${name}.glb`));
@@ -77,4 +77,21 @@ it("recomputes with fusion even for the same output", async () => {
   const second = rig.apply(down, { fusion: fusion.update(down, 400) });
   expect(second).not.toBe(first);
   expect(rig.apply(down)).toBe(rig.apply(down));
+});
+
+it("keeps the root inside the screen for an extreme depth spike", async () => {
+  const rig = await load("right");
+  const { camera } = session();
+  const spiked: Output = {
+    ...camera,
+    hands: camera.hands.map((h) => ({
+      ...h,
+      tips: h.tips.map((tip) => ({
+        ...tip,
+        measured: { ...tip.measured, z: 4.55 },
+      })),
+    })),
+  };
+  rig.apply(spiked, { visibility: 1 });
+  expect(rig.root.position.z).toBeLessThanOrEqual(MAX_ROOT_Z);
 });

@@ -127,6 +127,23 @@ describe("pressed keys", () => {
     },
   );
 
+  it.each([60, 61])("highlights pressed key %i and restores it", (pitch) => {
+    const { keys, mark } = createPlayScene();
+    const mesh = keys.get(pitch) as Mesh;
+    const base = mesh.material;
+    mark(pitch, "pressed", true);
+    expect(mesh.material).not.toBe(base);
+    expect(mesh.rotation.x).not.toBe(0);
+    const pressed = mesh.material;
+    mark(pitch, "target", true);
+    expect(mesh.material).not.toBe(pressed);
+    mark(pitch, "target", false);
+    expect(mesh.material).toBe(pressed);
+    mark(pitch, "pressed", false);
+    expect(mesh.material).toBe(base);
+    expect(mesh.rotation.x).toBe(0);
+  });
+
   it("shows a reversible target on black and white keys without depressing them", () => {
     const { keys, mark } = createPlayScene();
     mark(64, "pressed", true);

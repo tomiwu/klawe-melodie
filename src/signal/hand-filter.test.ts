@@ -4,6 +4,9 @@ import type { Hand, Id, Output } from "../tracking/session";
 import {
   COAST_MS,
   FADE_MS,
+  MAX_Z,
+  MIN_Z,
+  bound,
   MIN_STEP,
   fade,
   handFilter,
@@ -147,7 +150,7 @@ it("smooths the hand scale", () => {
   expect(scale).toBeLessThan(5);
 });
 
-it("coasts at full visibility and then fades out in 500 ms", () => {
+it("coasts at full visibility and then fades out in 750 ms", () => {
   const filter = handFilter();
   const { at } = settle(filter, output(hand("R")), 0, 30);
   const before = filter.update(output(hand("R")), at + 16).output?.hands[0];
@@ -156,11 +159,11 @@ it("coasts at full visibility and then fades out in 500 ms", () => {
   expect(early.output?.hands[0]?.state).toBe("stale");
   expect(early.output?.hands[0]?.joints).toEqual(before?.joints);
   expect(early.visibility.R).toBeGreaterThan(0.99);
-  const mid = filter.update(output(), at + 16 + 375);
+  const mid = filter.update(output(), at + 16 + 575);
   expect(mid.visibility.R).toBeGreaterThan(0.2);
   expect(mid.visibility.R).toBeLessThan(0.9);
   expect(mid.output?.hands).toHaveLength(1);
-  const gone = filter.update(output(), at + 16 + 520);
+  const gone = filter.update(output(), at + 16 + 800);
   expect(gone.visibility.R).toBe(0);
   expect(gone.output?.hands).toEqual([]);
 });
@@ -211,4 +214,78 @@ it("clears its tracks on reset", () => {
   settle(filter, output(hand("R")), 0, 5);
   filter.reset();
   expect(filter.update(output(), 200).output?.hands).toEqual([]);
+});
+
+function stale(side: Side, seenMs: number): Hand {
+  return { ...hand(side), state: "stale", seenMs };
+}
+
+it("keeps a hand alive on stale frames that carry a fresh camera stamp", () => {
+  const filter = handFilter();
+  let at = 0;
+  filter.update(output(hand("R")), at);
+  let result = filter.update(output(stale("R", 1)), (at += 16));
+  for (let i = 2; i < 40; i++)
+    result = filter.update(output(stale("R", i)), (at += 300));
+  expect(result.visibility.R).toBeGreaterThan(0.99);
+  expect(result.output?.hands[0]?.state).toBe("stale");
+});
+
+it("coasts a stale hand without a fresh stamp and then fades it", () => {
+  const filter = handFilter();
+  const { at } = settle(filter, output(hand("R")), 0, 30);
+  const early = filter.update(output(stale("R", 0)), at + COAST_MS - 50);
+  expect(early.visibility.R).toBeGreaterThan(0.99);
+  const mid = filter.update(output(stale("R", 0)), at + COAST_MS + FADE_MS / 2);
+  expect(mid.visibility.R).toBeGreaterThan(0);
+  expect(mid.visibility.R).toBeLessThan(1);
+  const gone = filter.update(
+    output(stale("R", 0)),
+    at + COAST_MS + FADE_MS * 3,
+  );
+  expect(gone.visibility.R).toBe(0);
+  expect(gone.output?.hands).toEqual([]);
+});
+
+it("never drops a lost hand into the live path", () => {
+  const filter = handFilter();
+  filter.update(output(hand("R")), 0);
+  const lost = { ...hand("R"), state: "lost" as const, seenMs: 99 };
+  const result = filter.update(output(lost), 16);
+  expect(result.output?.hands[0]?.state).toBe("stale");
+});
+
+it("keeps coasting while a note is held by that side", () => {
+  const filter = handFilter();
+  const { at } = settle(filter, output(hand("R")), 0, 30);
+  const held: Output = {
+    ...output(),
+    held: [{ chosen: { side: "R" } } as Output["held"][number]],
+  };
+  const result = filter.update(held, at + 10_000);
+  const later = filter.update(held, at + 20_000);
+  expect(result.visibility.R).toBeGreaterThan(0.99);
+  expect(later.visibility.R).toBeGreaterThan(0.99);
+  expect(later.output?.hands).toHaveLength(1);
+  const other = filter.update(output(), at + 30_000);
+  expect(other.visibility.R).toBeLessThan(1);
+});
+
+it("clamps fingertip and joint depth spikes into the play bounds", () => {
+  expect(bound({ x: 1, y: 9, z: 4.55 })).toEqual({ x: 1, y: 2.2, z: MAX_Z });
+  expect(bound({ x: 1, y: -3, z: -2 })).toEqual({ x: 1, y: -0.2, z: MIN_Z });
+  const base = hand("R");
+  const spike: Hand = {
+    ...base,
+    tips: base.tips.map((tip) => ({
+      ...tip,
+      measured: { ...tip.measured, z: 4.55 },
+    })),
+    joints: base.joints.map((joint) => ({ ...joint, z: 4.55 })),
+  };
+  const out = handFilter().update(output(spike), 0).output?.hands[0];
+  for (const tip of out?.tips ?? [])
+    expect(tip.measured.z).toBeLessThanOrEqual(MAX_Z);
+  for (const joint of out?.joints ?? [])
+    expect(joint.z).toBeLessThanOrEqual(MAX_Z);
 });

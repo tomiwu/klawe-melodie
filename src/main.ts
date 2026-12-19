@@ -323,7 +323,10 @@ async function loadPlayView(
           : (playbackOutput ??
             atRender(displayed, log.time(now) - displayOffset));
       const output = replay3d.active() ? replay3d.output() : source;
-      const smooth = calm.update(output, now);
+      const smooth = calm.update(
+        output,
+        replay3d.active() ? replay3d.time() : now,
+      );
       const pads = rigs.flatMap((rig) =>
         rig.apply(smooth.output, {
           visibility: smooth.visibility[rig.side],

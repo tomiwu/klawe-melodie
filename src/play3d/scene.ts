@@ -8,6 +8,7 @@ import {
   Group,
   HemisphereLight,
   Mesh,
+  Material,
   MeshBasicMaterial,
   MeshPhysicalMaterial,
   MeshStandardMaterial,
@@ -336,6 +337,22 @@ function markKey(key: Mesh | undefined, pitch: number, on: boolean): void {
   if (key) key.rotation.x = keyAt(pitch, on ? 1 : 0).angle;
 }
 
+type KeyState = { pressed: boolean; target: boolean };
+
+function pickMaterial(
+  state: KeyState,
+  black: boolean,
+  materials: Record<
+    "target" | "white" | "black" | "pressedWhite" | "pressedBlack",
+    Material
+  >,
+): Material {
+  if (state.target) return materials.target;
+  if (state.pressed)
+    return black ? materials.pressedBlack : materials.pressedWhite;
+  return black ? materials.black : materials.white;
+}
+
 export interface PlayOptions {
   makeCanvas?: () => CanvasSource;
 }
@@ -381,15 +398,28 @@ export function createPlayScene(options: PlayOptions = {}): PlayScene {
   fit(1);
 
   const target = new MeshBasicMaterial({ color: "#ffcb19" });
+  const materials = {
+    target,
+    white: shared.white,
+    black: shared.black,
+    pressedWhite: new MeshStandardMaterial({
+      color: "#5ec8ff",
+      roughness: 0.4,
+    }),
+    pressedBlack: new MeshStandardMaterial({
+      color: "#3b8fd9",
+      roughness: 0.4,
+    }),
+  };
+  const states = new Map<number, KeyState>();
   const mark = (pitch: number, kind: Mark, on: boolean): void => {
     const key = keyboard.keys.get(pitch);
+    if (!key) return;
+    const state = states.get(pitch) ?? { pressed: false, target: false };
+    state[kind] = on;
+    states.set(pitch, state);
     if (kind === "pressed") markKey(key, pitch, on);
-    else if (key)
-      key.material = on
-        ? target
-        : keyAt(pitch).black
-          ? shared.black
-          : shared.white;
+    key.material = pickMaterial(state, keyAt(pitch).black, materials);
   };
 
   const noEffects: PadEffects = new Map();
