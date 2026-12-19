@@ -101,7 +101,7 @@ describe.each(solvers)("%s", (_, solve) => {
   });
 
   test("keeps MCP flexion and abduction inside their limits", () => {
-    const limit = solve === finger ? 18 : 22;
+    const limit = solve === finger ? 13 : 17;
     for (const target of targets()) {
       const d1 = segments(solve(fingerRest, target, down))[1] as Vector3;
       const flat = d1.clone().addScaledVector(down, -d1.dot(down));
@@ -137,7 +137,36 @@ describe.each(solvers)("%s", (_, solve) => {
   });
 });
 
+describe.each(solvers)("%s arch", (_, solve) => {
+  test("keeps a PIP and DIP arch for distant targets", () => {
+    for (const target of targets()) {
+      const [, , d2, d3] = segments(solve(fingerRest, target, down)) as [
+        Vector3,
+        Vector3,
+        Vector3,
+        Vector3,
+      ];
+      const d1 = segments(solve(fingerRest, target, down))[1] as Vector3;
+      const side = d1.clone().cross(down).normalize();
+      expect(bend(d1, d2, side)).toBeGreaterThanOrEqual(LIMITS.pip[0] - 1e-6);
+      expect(bend(d2, d3, side)).toBeGreaterThanOrEqual(LIMITS.dip[0] - 1e-6);
+    }
+  });
+});
+
 describe("thumb", () => {
+  test("keeps a gentle IP curl for distant targets", () => {
+    for (const target of targets()) {
+      const [, r1, r2] = thumb(thumbRest, target, down).rotations as [
+        Quaternion,
+        Quaternion,
+        Quaternion,
+        Quaternion,
+      ];
+      expect(r2.angleTo(r1)).toBeGreaterThanOrEqual(LIMITS.thumbIp[0] - 1e-6);
+    }
+  });
+
   test("keeps bone lengths and joint limits under noisy targets", () => {
     const rest = lengths(thumbRest);
     for (const target of targets()) {

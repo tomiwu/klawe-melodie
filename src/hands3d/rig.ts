@@ -36,8 +36,8 @@ function orient(joints: Bone[], pivot: Group, model: Object3D) {
   if (left) pivot.rotateY(Math.PI);
   const at = (i: number) =>
     (bones[i] as Bone).getWorldPosition(new Vector3()).x;
-  const spread = Math.abs(at(24) - at(4));
-  pivot.scale.setScalar(4 / spread);
+  const knuckleSpread = Math.abs(at(21) - at(6));
+  pivot.scale.setScalar(2.0 / knuckleSpread);
   pivot.updateMatrixWorld(true);
   return { bones, left };
 }
@@ -67,8 +67,8 @@ function target(tip: Tip, finger: number, contact?: Contact): Joint {
   const free = {
     ...p,
     y:
-      Math.min(0.85, p.y + 0.5) +
-      (p.z < 0.65 ? 0.25 : 0) +
+      Math.min(0.58, Math.max(0.26, p.y * 0.45 + 0.28)) +
+      (p.z < 0.55 ? 0.18 : 0) +
       (contact ? 0 : arch(finger)),
   };
   return contact ? mix(free, contact.point, contact.weight) : free;
@@ -82,8 +82,8 @@ type Shift = { depth: number; side: number };
 const SHIFTS: Shift[] = [0, 0.1, -0.1, 0.2, -0.2, 0.3].flatMap((depth) =>
   [0, 0.05, -0.05].map((side) => ({ depth, side })),
 );
-const HAND_HEIGHT = 1.55;
-const HAND_DEPTH = 3.6;
+const HAND_HEIGHT = 1.5;
+const HAND_DEPTH = 3.85;
 export const MAX_ROOT_Z = 6.2;
 
 function position(hand: Hand, targets: Joint[], shift: Shift) {

@@ -2,11 +2,11 @@ import { Vector3, type Object3D, type SkinnedMesh } from "three";
 import { vertex } from "./contact";
 
 const SLIM: Record<string, [number, number]> = {
-  "thumb-phalanx-proximal": [0.94, 0.9],
-  "thumb-phalanx-distal": [0.9, 0.82],
-  "phalanx-proximal": [0.86, 0.8],
-  "phalanx-intermediate": [0.8, 0.76],
-  "phalanx-distal": [0.76, 0.66],
+  "thumb-phalanx-proximal": [0.96, 0.93],
+  "thumb-phalanx-distal": [0.93, 0.88],
+  "phalanx-proximal": [0.93, 0.89],
+  "phalanx-intermediate": [0.9, 0.86],
+  "phalanx-distal": [0.87, 0.81],
 };
 const PARTS = [
   "metacarpal",

@@ -6,15 +6,15 @@ export type Pose = { positions: Vector3[]; rotations: Quaternion[] };
 const DEG = Math.PI / 180;
 const range = (lo: number, hi: number): Limit => [lo * DEG, hi * DEG];
 export const LIMITS = {
-  mcpFlexion: range(-10, 85),
-  abduction: range(-18, 18),
-  outerAbduction: range(-22, 22),
-  pip: range(0, 105),
-  dip: range(0, 80),
-  thumbMcp: range(0, 65),
-  thumbIp: range(0, 80),
-  thumbCone: 35 * DEG,
-  dipCoupling: 0.7,
+  mcpFlexion: range(-22, 85),
+  abduction: range(-13, 13),
+  outerAbduction: range(-17, 17),
+  pip: range(34, 105),
+  dip: range(26, 80),
+  thumbMcp: range(8, 70),
+  thumbIp: range(18, 80),
+  thumbCone: 56 * DEG,
+  dipCoupling: 0.78,
 };
 
 export function clamp(value: number, [lo, hi]: Limit) {
@@ -96,8 +96,12 @@ const fingerOnce =
     const [a1, a2, a3] = planar(
       [1, 2, 3].map((i) => link(segment(rest, i), u0, down)),
       (s) => {
-        const pip = s * LIMITS.pip[1];
-        return [pip, Math.min(LIMITS.dip[1], pip * LIMITS.dipCoupling)];
+        const pip = LIMITS.pip[0] + s * (LIMITS.pip[1] - LIMITS.pip[0]);
+        const dip = Math.max(
+          LIMITS.dip[0],
+          Math.min(LIMITS.dip[1], pip * LIMITS.dipCoupling),
+        );
+        return [pip, dip];
       },
       { x: t.dot(u), y: t.dot(down) },
       LIMITS.mcpFlexion,
@@ -129,11 +133,14 @@ function thumbOnce(rest: Vector3[], target: Vector3, down: Vector3) {
   const knuckle = first.applyQuaternion(swing).add(root);
   const w = segment(rest, 1).applyQuaternion(swing).normalize();
   const t = target.clone().sub(knuckle);
-  const side = flat(t.addScaledVector(down, 1e-4), w);
+  const side = flat(
+    t.clone().addScaledVector(down, t.length() * 0.55 + 1e-4),
+    w,
+  );
   const axis = w.clone().cross(side).normalize();
   const [a1, a2] = planar(
     [1, 2].map((i) => link(segment(rest, i).applyQuaternion(swing), w, side)),
-    (s) => [s * LIMITS.thumbIp[1]],
+    (s) => [LIMITS.thumbIp[0] + s * (LIMITS.thumbIp[1] - LIMITS.thumbIp[0])],
     { x: t.dot(w), y: t.dot(side) },
     LIMITS.thumbMcp,
   ) as [number, number];
