@@ -48,19 +48,33 @@ export const skinMaterial = new MeshPhysicalMaterial({
   bumpMap: detail,
   bumpScale: 0.6,
   roughnessMap: detail,
-  roughness: 0.62,
-  sheen: 0.3,
-  sheenRoughness: 0.45,
-  sheenColor: new Color(0xff9f80),
-  clearcoat: 0.05,
-  clearcoatRoughness: 0.5,
-  emissive: new Color(0x1a0503),
+  roughness: 0.56,
+  envMapIntensity: 0.35,
+  sheen: 0.25,
+  sheenRoughness: 0.48,
+  sheenColor: new Color(0xffb599),
+  clearcoat: 0.04,
+  clearcoatRoughness: 0.45,
+  emissive: new Color(0x160704),
 });
+export function forearmMaterial() {
+  return new MeshPhysicalMaterial({
+    color: 0xc28162,
+    roughness: 0.56,
+    envMapIntensity: 0.35,
+    sheen: 0.22,
+    sheenRoughness: 0.52,
+    sheenColor: new Color(0xffb599),
+    clearcoat: 0.06,
+    clearcoatRoughness: 0.45,
+    emissive: new Color(0x160704),
+  });
+}
 const nailMaterial = new MeshPhysicalMaterial({
-  color: 0xf1c6b8,
-  roughness: 0.32,
-  clearcoat: 0.6,
-  clearcoatRoughness: 0.25,
+  color: 0xf6d8cc,
+  roughness: 0.24,
+  clearcoat: 0.72,
+  clearcoatRoughness: 0.16,
 });
 const nailGeometry = new SphereGeometry(1, 16, 8, 0, Math.PI * 2, 0, 1.15);
 
@@ -72,10 +86,10 @@ const NAMES = [
   "pinky-finger",
 ];
 const tones = {
-  base: new Color(0xd3906f),
-  palm: new Color(0xe3a88b),
-  tip: new Color(0xd8806c),
-  knuckle: new Color(0xc27a63),
+  base: new Color(0xc28162),
+  palm: new Color(0xd19474),
+  tip: new Color(0xba6f57),
+  knuckle: new Color(0xad6850),
 };
 
 function concavity(mesh: SkinnedMesh) {

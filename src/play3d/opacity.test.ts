@@ -44,6 +44,7 @@ it("writes skin depth at the same pose before it blends the nearest surface", ()
 it("keeps the teacher tint and draws the numbers after the hand", () => {
   const hand = createHand(NO_BADGES);
   const layers = handOpacity();
+  layers.set(75);
   layers.add(hand.group);
   const palm = hand.group.children[0];
   if (!(palm instanceof Mesh) || !(palm.material instanceof Material))
@@ -76,4 +77,14 @@ it("fades one hand without changing the shared opacity", () => {
   expect(skin.material).toBe(original);
   fade(-1);
   expect(skin.material).toMatchObject({ opacity: 0 });
+});
+
+it("starts solid", () => {
+  const skin = new SkinnedMesh();
+  skin.bind(new Skeleton());
+  const original = skin.material;
+  handOpacity().add(skin);
+  expect(skin.material).toBe(original);
+  expect(skin.children).toHaveLength(1);
+  expect(skin.children[0]?.visible).toBe(false);
 });

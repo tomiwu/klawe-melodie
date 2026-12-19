@@ -5,7 +5,8 @@ import { fixtureFrame } from "../camera/fixture";
 import { midiFusion } from "../signal/midi-fusion";
 import { detector } from "../tracking/detection";
 import type { Output } from "../tracking/session";
-import { MAX_ROOT_Z, bind } from "./rig";
+import { MAX_ROOT_Z, arch, bind, forearm } from "./rig";
+import { Mesh, MeshPhysicalMaterial, type Object3D } from "three";
 
 async function load(name: string) {
   const data = new Uint8Array(readFileSync(`public/hands/${name}.glb`));
@@ -95,3 +96,27 @@ it("keeps the root inside the screen for an extreme depth spike", async () => {
   rig.apply(spiked, { visibility: 1 });
   expect(rig.root.position.z).toBeLessThanOrEqual(MAX_ROOT_Z);
 });
+
+it("extends the hand with a shadowed warm skin forearm", async () => {
+  const rig = await load("right");
+  const arm = rig.root.children.find((child) => child === forearmOf(rig.root));
+  expect(arm).toBeDefined();
+  const mesh = forearm();
+  expect(mesh.castShadow).toBe(true);
+  expect(mesh.receiveShadow).toBe(true);
+  expect(mesh.material).toBeInstanceOf(MeshPhysicalMaterial);
+  expect(mesh.material.color.getHexString()).toBe("c28162");
+  expect(mesh.children).toHaveLength(0);
+});
+
+it("arches free fingers more in the middle than at the thumb and pinky", () => {
+  expect(arch(2)).toBeGreaterThan(arch(0));
+  expect(arch(2)).toBeGreaterThan(arch(4));
+  expect(arch(9)).toBe(0);
+});
+
+function forearmOf(root: Object3D) {
+  return root.children.find(
+    (child) => child instanceof Mesh && child.castShadow,
+  );
+}
