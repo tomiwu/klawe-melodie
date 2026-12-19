@@ -13,7 +13,7 @@ import { paintPad } from "./feedback";
 import { HIT_Z } from "./timing";
 
 export const HIT_LINE_DEPTH = 0.1;
-const HIT_LINE_HEIGHT = 0.12;
+const HIT_LINE_HEIGHT = 0.06;
 export const HIT_LINE_LIFT = 0.3;
 export const PAD_MARGIN = 0.06;
 const WHITE_PAD_WIDTH = 0.82;
@@ -22,7 +22,9 @@ const PAD_LIFT = 0.01;
 const FRAME_WIDTH = 0.06;
 
 const DARK_PAD = "#212121";
-const HIT_LINE_COLOUR = "#ffffff";
+const HIT_LINE_COLOUR = "#dce6ff";
+const HIT_LINE_OPACITY = 0.55;
+const PAD_OPACITY = 0.92;
 const IDLE: PadEffect = { glow: false, flash: 0, pulse: 0, wrong: 0 };
 
 export interface PadSpan {
@@ -76,6 +78,12 @@ function planes(row: number, grow: number): (black: boolean) => PlaneGeometry {
   };
 }
 
+function isActive(effect: PadEffect): boolean {
+  return (
+    effect.glow || effect.flash > 0 || effect.pulse > 0 || effect.wrong > 0
+  );
+}
+
 export function createTrack(keyBackZ: number): Track {
   const row = HIT_Z - keyBackZ;
   const frames = {
@@ -86,7 +94,11 @@ export function createTrack(keyBackZ: number): Track {
   const frameGeometry = planes(row, FRAME_WIDTH);
   const hitLine = new Mesh(
     new BoxGeometry(width, HIT_LINE_HEIGHT, HIT_LINE_DEPTH),
-    new MeshBasicMaterial({ color: HIT_LINE_COLOUR }),
+    new MeshBasicMaterial({
+      color: HIT_LINE_COLOUR,
+      transparent: true,
+      opacity: HIT_LINE_OPACITY,
+    }),
   );
   hitLine.position.set(
     centreX,
@@ -100,7 +112,11 @@ export function createTrack(keyBackZ: number): Track {
   const pad = (pitch: number, key: KeyTop): Mesh => {
     const black = isBlackKey(pitch);
     const span = padSpan(row, black);
-    const paint = new MeshBasicMaterial({ color: padColour(pitch) });
+    const paint = new MeshBasicMaterial({
+      color: padColour(pitch),
+      transparent: true,
+      opacity: 0,
+    });
     const mesh = new Mesh(padGeometry(black), paint);
     mesh.rotation.x = -Math.PI / 2;
     mesh.position.set(
@@ -119,11 +135,9 @@ export function createTrack(keyBackZ: number): Track {
   const apply = (effects: PadEffects): void => {
     latest = effects;
     for (const [pitch, part] of parts) {
-      const look = paintPad(
-        pitch,
-        isBlackKey(pitch),
-        effects.get(pitch) ?? IDLE,
-      );
+      const effect = effects.get(pitch) ?? IDLE;
+      const look = paintPad(pitch, isBlackKey(pitch), effect);
+      part.paint.opacity = isActive(effect) ? PAD_OPACITY : 0;
       const { r, g, b } = look.rgb;
       part.paint.color.setRGB(r, g, b, SRGBColorSpace);
       part.frame.visible = look.frame !== null;

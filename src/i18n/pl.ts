@@ -161,6 +161,7 @@ export const pl = {
   home: {
     songs: "Piosenka",
     settings: "Ustawienia",
+    recordTest: "Nagrywanie testu",
     modes: "Tryb",
     modeNames: {
       listen: "Posłuchaj",

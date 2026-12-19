@@ -71,10 +71,10 @@ describe("keys of the play scene", () => {
     const { keys } = createPlayScene();
     const white = keys.get(60)?.material as MeshPhysicalMaterial;
     const black = keys.get(61)?.material as MeshPhysicalMaterial;
-    expect(white.color.getHexString()).toBe("f7f5f0");
-    expect(white.clearcoat).toBe(0.35);
-    expect(black.color.getHexString()).toBe("111216");
-    expect(black.clearcoat).toBe(0.55);
+    expect(white.color.getHexString()).toBe("f7f4ec");
+    expect(white.clearcoat).toBe(0.22);
+    expect(black.color.getHexString()).toBe("121318");
+    expect(black.clearcoat).toBe(0.14);
     expect(black.envMapIntensity).toBeLessThan(white.envMapIntensity);
   });
 
@@ -249,12 +249,12 @@ describe("light", () => {
     const rims = lights.filter((light) => !light.castShadow);
     expect(suns).toHaveLength(1);
     expect(rims).toHaveLength(1);
-    expect(rims[0]?.intensity).toBeCloseTo(0.45);
+    expect(rims[0]?.intensity).toBeCloseTo(0.38);
     expect(suns[0]?.shadow.mapSize.x).toBe(SHADOW_MAP_SIZE);
     expect(SHADOW_MAP_SIZE).toBe(2048);
     expect(suns[0]?.shadow.bias).toBe(-0.0004);
     expect(suns[0]?.shadow.normalBias).toBe(0.02);
-    expect(suns[0]?.shadow.radius).toBe(3.5);
+    expect(suns[0]?.shadow.radius).toBe(4);
   });
 
   it("casts and receives shadows on the keys", () => {
@@ -562,13 +562,13 @@ describe("body", () => {
   });
 
   it("has a crimson felt strip in front of the rail", () => {
-    const [felt] = parts("8b1a24");
+    const [felt] = parts("8f1822");
     expect(felt?.mesh.position.y).toBeGreaterThan(-0.1);
     expect(felt?.mesh.position.z).toBeGreaterThan(KEYBOARD_BACK_Z);
   });
 
   it("has a satin black chassis with metallic trim", () => {
-    expect(parts("1d1f24")).toHaveLength(3);
+    expect(parts("15171d")).toHaveLength(3);
     expect(parts("2c3038")[0]?.material.metalness).toBe(0.45);
   });
 });

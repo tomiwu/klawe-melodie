@@ -2,30 +2,30 @@ import { MeshPhysicalMaterial, MeshStandardMaterial } from "three";
 
 export function ivoryMaterial(): MeshPhysicalMaterial {
   return new MeshPhysicalMaterial({
-    color: "#f7f5f0",
-    roughness: 0.22,
-    clearcoat: 0.35,
-    clearcoatRoughness: 0.18,
-    envMapIntensity: 0.55,
+    color: "#f7f4ec",
+    roughness: 0.28,
+    clearcoat: 0.22,
+    clearcoatRoughness: 0.25,
+    envMapIntensity: 0.3,
   });
 }
 
 export function ebonyMaterial(): MeshPhysicalMaterial {
   return new MeshPhysicalMaterial({
-    color: "#111216",
-    roughness: 0.22,
-    metalness: 0.04,
-    clearcoat: 0.55,
-    clearcoatRoughness: 0.22,
-    envMapIntensity: 0.45,
+    color: "#121318",
+    roughness: 0.42,
+    metalness: 0.02,
+    clearcoat: 0.14,
+    clearcoatRoughness: 0.35,
+    envMapIntensity: 0.14,
   });
 }
 
 export function chassisMaterial(): MeshStandardMaterial {
   return new MeshStandardMaterial({
-    color: "#1d1f24",
-    roughness: 0.38,
-    metalness: 0.08,
+    color: "#15171d",
+    roughness: 0.36,
+    metalness: 0.06,
   });
 }
 
@@ -42,5 +42,5 @@ export function keybedMaterial(): MeshStandardMaterial {
 }
 
 export function feltMaterial(): MeshStandardMaterial {
-  return new MeshStandardMaterial({ color: "#8b1a24", roughness: 0.95 });
+  return new MeshStandardMaterial({ color: "#8f1822", roughness: 0.92 });
 }
