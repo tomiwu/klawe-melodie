@@ -15,6 +15,7 @@ import { lengthen, taper, volume } from "./shape";
 import { knuckles, nails, skinMaterial, tint } from "./skin";
 import type { Hand, Id, Output, Tip } from "../tracking/session";
 import type { Joint, Side } from "../camera/types";
+import { mix, type Contact, type Fusion } from "../signal/midi-fusion";
 
 const fabric = new MeshStandardMaterial({ color: 0x263851, roughness: 0.94 });
 const sleeveGeometry = new CylinderGeometry(0.96, 0.73, 3, 32);
@@ -47,18 +48,31 @@ function orient(joints: Bone[], pivot: Group, model: Object3D) {
   return { bones, left };
 }
 
-function contactOf(tip: Tip, output: Output) {
-  return output.held.find(
+export type RigState = { visibility?: number; fusion?: Fusion };
+
+function contactFor(
+  tip: Tip,
+  output: Output,
+  fusion?: Fusion,
+): Contact | undefined {
+  if (fusion) return fusion.contact(tip);
+  const point = output.held.find(
     (d) => d.chosen?.side === tip.side && d.chosen.finger === tip.finger,
   )?.contact;
+  return point ? { point, weight: 1 } : undefined;
 }
 
-function target(tip: Tip, output: Output) {
-  const contact = contactOf(tip, output);
+function target(tip: Tip, contact?: Contact): Joint {
   const p = tip.measured;
-  return (
-    contact ?? { ...p, y: Math.min(0.85, p.y + 0.5) + (p.z < 0.65 ? 0.25 : 0) }
-  );
+  const free = {
+    ...p,
+    y: Math.min(0.85, p.y + 0.5) + (p.z < 0.65 ? 0.25 : 0),
+  };
+  return contact ? mix(free, contact.point, contact.weight) : free;
+}
+
+function shows(hand: Hand | undefined, visibility: number) {
+  return hand?.tips.length === 5 && hand.state !== "lost" && visibility > 0.01;
 }
 
 type Shift = { depth: number; side: number };
@@ -181,9 +195,21 @@ export function bind(model: Object3D) {
   );
   let last: Output | undefined;
   let pads: ReturnType<typeof result> = [];
+  let fade: (visibility: number) => void = () => undefined;
+  function clear() {
+    last = undefined;
+    pads = [];
+    root.position.set(0, 0, 0);
+    root.quaternion.identity();
+    root.scale.setScalar(1);
+    return [];
+  }
   return {
     root,
     side,
+    onFade(next: (visibility: number) => void) {
+      fade = next;
+    },
     directions: () =>
       Array.from({ length: 15 }, (_, i) => {
         const start = 1 + i + Math.floor(i / 3) * 2;
@@ -194,21 +220,24 @@ export function bind(model: Object3D) {
           .normalize();
         return { x, y, z };
       }),
-    apply: (output: Output | undefined) => {
+    apply: (output: Output | undefined, state: RigState = {}) => {
       const hand = output?.hands.find((h) => h.side === side);
-      root.visible = hand?.tips.length === 5 && hand.state !== "lost";
-      if (!output || !hand || !root.visible) {
-        last = undefined;
-        pads = [];
-        root.position.set(0, 0, 0);
-        root.quaternion.identity();
-        root.scale.setScalar(1);
-        return [];
-      }
-      if (last === output) return pads;
-      const targets = hand.tips.map((t) => target(t, output));
-      const pressed = hand.tips.map((t) => contactOf(t, output) !== undefined);
-      fit(root, chains, hand, targets, pressed);
+      const visibility = state.visibility ?? 1;
+      fade(visibility);
+      root.visible = shows(hand, visibility);
+      if (!output || !hand || !root.visible) return clear();
+      if (last === output && !state.fusion) return pads;
+      const contacts = hand.tips.map((t) =>
+        contactFor(t, output, state.fusion),
+      );
+      const targets = hand.tips.map((t, i) => target(t, contacts[i]));
+      fit(
+        root,
+        chains,
+        hand,
+        targets,
+        contacts.map((c) => c !== undefined),
+      );
       last = output;
       pads = result(side, chains, targets);
       return pads;

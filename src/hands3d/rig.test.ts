@@ -1,0 +1,80 @@
+import { expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { fixtureFrame } from "../camera/fixture";
+import { midiFusion } from "../signal/midi-fusion";
+import { detector } from "../tracking/detection";
+import type { Output } from "../tracking/session";
+import { bind } from "./rig";
+
+async function load(name: string) {
+  const data = new Uint8Array(readFileSync(`public/hands/${name}.glb`));
+  const { scene } = await new GLTFLoader().parseAsync(data.buffer, "");
+  return bind(scene);
+}
+
+function session() {
+  const run = detector({ mirrored: false, offsetMs: 0 });
+  let seq = 0;
+  const camera = run({
+    kind: "camera",
+    seq: ++seq,
+    receivedMs: 0,
+    frame: fixtureFrame(0, 3000),
+    estimatedTime: false,
+  });
+  const play = (pitch: number, velocity: number): Output =>
+    run({
+      kind: "midi",
+      seq: ++seq,
+      receivedMs: seq,
+      event: { t: seq, data: [144, pitch, velocity] },
+    });
+  return { camera, play };
+}
+
+it("reports the fade and hides a nearly invisible hand", async () => {
+  const rig = await load("right");
+  const levels: number[] = [];
+  rig.onFade((v) => levels.push(v));
+  const { camera } = session();
+  rig.apply(camera, { visibility: 0.4 });
+  expect(rig.root.visible).toBe(true);
+  expect(levels).toEqual([0.4]);
+  expect(rig.apply(camera, { visibility: 0 })).toEqual([]);
+  expect(rig.root.visible).toBe(false);
+  rig.apply(camera);
+  expect(levels.at(-1)).toBe(1);
+  expect(rig.root.visible).toBe(true);
+});
+
+it("presses a pad toward the key as the fusion weight grows", async () => {
+  const rig = await load("right");
+  const { camera, play } = session();
+  const down = play(77, 90);
+  const fusion = midiFusion();
+  rig.apply(camera, { fusion: fusion.update(camera, 0) });
+  const free = rig.apply(camera, { fusion: fusion.update(camera, 16) });
+  let pads = free;
+  let at = 16;
+  for (let i = 0; i < 20; i++)
+    pads = rig.apply(down, { fusion: fusion.update(down, (at += 16)) });
+  const legacy = rig.apply(down);
+  expect(pads[0]?.y).toBeCloseTo(legacy[0]?.y ?? NaN, 1);
+  expect(pads[0]?.y).toBeLessThan(free[0]?.y ?? NaN);
+  const half = midiFusion();
+  half.update(down, 0);
+  const early = rig.apply(down, { fusion: half.update(down, 16) });
+  expect(early[0]?.y).toBeGreaterThan(pads[0]?.y ?? NaN);
+});
+
+it("recomputes with fusion even for the same output", async () => {
+  const rig = await load("right");
+  const { play } = session();
+  const down = play(77, 90);
+  const fusion = midiFusion();
+  const first = rig.apply(down, { fusion: fusion.update(down, 0) });
+  const second = rig.apply(down, { fusion: fusion.update(down, 400) });
+  expect(second).not.toBe(first);
+  expect(rig.apply(down)).toBe(rig.apply(down));
+});

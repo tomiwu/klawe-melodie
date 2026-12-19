@@ -207,6 +207,28 @@ it("hides a missing hand on the render clock and restores it without duplicates"
   expect(back.hands.map((h) => h.state)).toEqual(["tracked", "tracked"]);
 });
 
+it("coasts a hand that drops out while the other hand stays visible", () => {
+  const detect = detector({ mirrored: true, offsetMs: 0 });
+  const send = (seq: number, hands: HandFrame["hands"]) =>
+    detect({
+      kind: "camera",
+      seq,
+      receivedMs: seq * 40,
+      frame: { atMs: seq * 40, hands },
+      estimatedTime: false,
+    });
+  const both = fixtureFrame(0, 3000).hands;
+  send(1, both);
+  const [left, right] = both;
+  const drop = send(2, right ? [right] : []);
+  const stale = drop.hands.find((h) => h.side === left?.side);
+  expect(stale?.state).toBe("stale");
+  expect(stale?.tips).toHaveLength(5);
+  expect(drop.hands.find((h) => h.side === right?.side)?.state).toBe("tracked");
+  const late = send(14, right ? [right] : []);
+  expect(late.hands.find((h) => h.side === left?.side)?.state).toBe("lost");
+});
+
 it("removes the slope of the key lines and the tilt of the edges", () => {
   const keyboard: Input = {
     kind: "keyboard",
