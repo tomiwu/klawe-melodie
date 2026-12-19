@@ -1,7 +1,15 @@
-import { Quaternion, Vector3, type Bone, type SkinnedMesh } from "three";
 import {
+  Matrix4,
+  Quaternion,
+  Vector3,
+  type Bone,
+  type SkinnedMesh,
+} from "three";
+import {
+  chordFinger,
   DEFAULT_THUMB,
   finger as fingerPose,
+  opposedThumb,
   outerFinger,
   thumb,
   type ThumbConfig,
@@ -60,22 +68,28 @@ export function fingerChain(
   const pad = padReader(mesh, chain);
   const parent = (chain[0] as Bone).parent as Bone;
   const rest = chain.map((b) => b.position.clone());
+  let posedRest = rest;
   const rotations = chain.map((b) => b.quaternion.clone());
   let config = thumbConfig;
+  let direction: Vector3 | undefined;
+  let base: Joint | undefined;
+  let freedom = 1;
+  let local: Vector3 | undefined;
   const solvers = [
-    (r: Vector3[], g: Vector3, d: Vector3) => thumb(r, g, d, config),
+    (r: Vector3[], g: Vector3, d: Vector3) =>
+      local ? opposedThumb(r, g, d, local, config) : thumb(r, g, d, config),
     outerFinger,
     fingerPose,
     fingerPose,
     outerFinger,
   ];
-  const solve = solvers[finger] as typeof fingerPose;
+  const relaxed = solvers[finger] as typeof fingerPose;
+  let solve = relaxed;
+  const inverse = new Matrix4();
+  const down = new Vector3();
   let aim = new Vector3();
   function fit() {
-    const down = new Vector3(0, -1, 0).transformDirection(
-      parent.matrixWorld.clone().invert(),
-    );
-    const pose = solve(rest, parent.worldToLocal(aim.clone()), down);
+    const pose = solve(posedRest, aim.clone().applyMatrix4(inverse), down);
     chain.forEach((bone, i) => {
       bone.position.copy(pose.positions[i] as Vector3);
       bone.quaternion
@@ -84,7 +98,25 @@ export function fingerChain(
     });
   }
   let best = { aim: new Vector3(), error: Infinity };
-  function start(target: Joint) {
+  let stalled = 0;
+  function anchor(observed: Joint) {
+    const origin = (rest[0] as Vector3)
+      .clone()
+      .applyMatrix4(parent.matrixWorld);
+    const offset = vector(observed).sub(origin).setY(0);
+    const travel = Math.min(0.86, Math.max(0.16, 0.65 + 0.5 * offset.z));
+    offset.clampLength(0, travel);
+    origin.addScaledVector(offset, 0.78 * freedom).applyMatrix4(inverse);
+    const delta = origin.sub(rest[0] as Vector3);
+    return rest.map((p) => p.clone().add(delta));
+  }
+  function start(target: Joint, stretch = false) {
+    solve = stretch && finger > 0 ? chordFinger : relaxed;
+    stalled = 0;
+    inverse.copy(parent.matrixWorld).invert();
+    down.set(0, -1, 0).transformDirection(inverse);
+    local = direction?.clone().transformDirection(inverse);
+    posedRest = base ? anchor(base) : rest;
     aim = vector(target);
     aim.y += 0.3;
     best = { aim: aim.clone(), error: Infinity };
@@ -92,9 +124,10 @@ export function fingerChain(
   }
   function correct(target: Joint) {
     const error = vector(target).sub(pad());
-    if (error.length() < best.error)
-      best = { aim: aim.clone(), error: error.length() };
-    if (error.length() < 0.001) return false;
+    const distance = error.length();
+    stalled = distance < best.error - 1e-5 ? 0 : stalled + 1;
+    if (distance < best.error) best = { aim: aim.clone(), error: distance };
+    if (distance < 0.001 || stalled >= 3) return false;
     aim.addScaledVector(error, 0.6);
     fit();
     return true;
@@ -103,8 +136,16 @@ export function fingerChain(
     aim.copy(best.aim);
     fit();
   }
-  function configure(next: ThumbConfig) {
+  function configure(
+    next: ThumbConfig,
+    axis?: Vector3,
+    origin?: Joint,
+    weight = 0,
+  ) {
     config = next;
+    direction = axis;
+    base = origin;
+    freedom = 1 - weight;
   }
   return { start, correct, settle, pad, configure };
 }

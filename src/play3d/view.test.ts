@@ -38,6 +38,7 @@ function setup() {
   const cancelled: number[] = [];
   const scene: PlayScene = {
     opacity: handOpacity(),
+    setContacts: () => undefined,
     scene: new Scene(),
     camera: new PerspectiveCamera(),
     keys: new Map(),

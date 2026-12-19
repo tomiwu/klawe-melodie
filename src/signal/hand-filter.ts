@@ -83,6 +83,15 @@ function createTrack() {
 
 type Track = ReturnType<typeof createTrack>;
 
+const JOINT_REACH = [8, 4.5, 3, 1.5, 0];
+
+function boundJoint(point: Joint, index: number, joints: Joint[]) {
+  const part = index === 0 ? 0 : 1 + ((index - 1) % 4);
+  const tip = joints[index === 0 ? 12 : index + 4 - part] ?? point;
+  const depth = between(point.z - tip.z, 0, JOINT_REACH[part] as number);
+  return { ...bound(point), z: between(point.z, MIN_Z, MAX_Z + depth) };
+}
+
 function follow(track: Track, hand: Hand, dt: number): Hand {
   const step = Math.max(MIN_STEP, MAX_SPEED * dt);
   const measured = track.tips(
@@ -93,7 +102,7 @@ function follow(track: Track, hand: Hand, dt: number): Hand {
   return {
     ...hand,
     scale: track.scale.next(hand.scale, dt),
-    joints: track.joints(hand.joints.map(bound), dt, step),
+    joints: track.joints(hand.joints.map(boundJoint), dt, step),
     tips: hand.tips.map((tip, i) => ({
       ...tip,
       measured: measured[i] as Joint,

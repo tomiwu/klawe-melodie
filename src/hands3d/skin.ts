@@ -2,6 +2,8 @@ import {
   BufferAttribute,
   Color,
   DataTexture,
+  LinearFilter,
+  LinearMipmapLinearFilter,
   RepeatWrapping,
   Matrix4,
   Mesh,
@@ -12,6 +14,7 @@ import {
   type SkinnedMesh,
 } from "three";
 import { vertex } from "./contact";
+import { pigmentMap } from "./pigment";
 
 function grain(size: number) {
   const data = new Uint8Array(size * size * 4);
@@ -37,49 +40,68 @@ function grain(size: number) {
   const texture = new DataTexture(data, size, size);
   texture.wrapS = RepeatWrapping;
   texture.wrapT = RepeatWrapping;
-  texture.repeat.set(6, 6);
+  texture.repeat.set(3, 3);
+  texture.generateMipmaps = true;
+  texture.magFilter = LinearFilter;
+  texture.minFilter = LinearMipmapLinearFilter;
   texture.needsUpdate = true;
   return texture;
 }
 const detail = grain(128);
 
-export const skinMaterial = new MeshPhysicalMaterial({
+const skinMaterial = new MeshPhysicalMaterial({
   vertexColors: true,
   bumpMap: detail,
-  bumpScale: 0.6,
+  bumpScale: 0.016,
   roughnessMap: detail,
-  roughness: 0.56,
-  envMapIntensity: 0.35,
-  sheen: 0.25,
-  sheenRoughness: 0.48,
-  sheenColor: new Color(0xffb599),
-  clearcoat: 0.04,
-  clearcoatRoughness: 0.45,
-  emissive: new Color(0x160704),
+  roughness: 0.77,
+  envMapIntensity: 0.21,
+  specularIntensity: 0.51,
+  sheen: 0.12,
+  sheenRoughness: 0.72,
+  sheenColor: new Color(0xea8463),
+  emissive: new Color(0x2b100a),
 });
-export function forearmMaterial() {
-  return new MeshPhysicalMaterial({
-    color: 0xc28162,
-    bumpMap: detail,
-    bumpScale: 0.6,
-    roughnessMap: detail,
-    roughness: 0.56,
-    envMapIntensity: 0.35,
-    sheen: 0.25,
-    sheenRoughness: 0.48,
-    sheenColor: new Color(0xffb599),
-    clearcoat: 0.04,
-    clearcoatRoughness: 0.45,
-    emissive: new Color(0x160704),
-  });
-}
+
 const nailMaterial = new MeshPhysicalMaterial({
-  color: 0xf6d8cc,
-  roughness: 0.24,
-  clearcoat: 0.72,
-  clearcoatRoughness: 0.16,
+  vertexColors: true,
+  roughness: 0.39,
+  envMapIntensity: 0.18,
+  clearcoat: 0.19,
+  clearcoatRoughness: 0.34,
 });
-const nailGeometry = new SphereGeometry(1, 16, 8, 0, Math.PI * 2, 0, 1.15);
+
+function nailPlate() {
+  const geometry = new SphereGeometry(
+    1,
+    24,
+    12,
+    0,
+    Math.PI * 2,
+    0,
+    Math.PI / 2,
+  );
+  const position = geometry.getAttribute("position");
+  const colors = new Float32Array(position.count * 3);
+  const edge = new Color(0xe2c4a9);
+  const bed = new Color(0xb6746b);
+  const fold = new Color(0x82483d);
+  for (let i = 0; i < position.count; i++) {
+    const p = new Vector3().fromBufferAttribute(position, i);
+    const tip = Math.max(0, (p.z - 0.79) / 0.21);
+    bed
+      .clone()
+      .lerp(fold, (1 - p.y) ** 2)
+      .lerp(edge, tip)
+      .toArray(colors, i * 3);
+    const round = (v: number) => Math.sign(v) * Math.abs(v) ** 0.73;
+    position.setXYZ(i, round(p.x), p.y, round(p.z));
+  }
+  geometry.setAttribute("color", new BufferAttribute(colors, 3));
+  geometry.computeVertexNormals();
+  return geometry;
+}
+const nailGeometry = nailPlate();
 
 const NAMES = [
   "thumb",
@@ -89,10 +111,10 @@ const NAMES = [
   "pinky-finger",
 ];
 const tones = {
-  base: new Color(0xc28162),
-  palm: new Color(0xd19474),
-  tip: new Color(0xba6f57),
-  knuckle: new Color(0xad6850),
+  base: new Color(0xb98067),
+  palm: new Color(0xb66752),
+  tip: new Color(0xae5044),
+  knuckle: new Color(0x9c4e3d),
 };
 
 function concavity(mesh: SkinnedMesh) {
@@ -133,28 +155,46 @@ function dominant(mesh: SkinnedMesh, i: number) {
 
 function crease(name: string, weight: number) {
   const shared = Math.max(0, Math.min(1, (0.9 - weight) / 0.35));
-  return name.includes("phalanx") ? 1 - 0.28 * shared : 1;
+  return name.includes("phalanx") ? 1 - 0.11 * shared : 1;
+}
+
+function edgeTone(color: Color, normal: Vector3) {
+  const edge = 1 - Math.max(0, normal.y);
+  color.r *= 1 - 0.15 * edge;
+  color.g *= 1 - 0.35 * edge;
+  color.b *= 1 - 0.39 * edge;
 }
 
 export function tint(mesh: SkinnedMesh) {
   const count = mesh.geometry.getAttribute("position").count;
   const depth = concavity(mesh);
-  const scale = Math.max(...depth.map(Math.abs), 1e-6);
+  const scale = Math.max(...depth, 1e-6);
   const points = Array.from({ length: count }, (_, i) => vertex(mesh, i));
+  const material = skinMaterial.clone();
+  material.map = pigmentMap(mesh, points);
+  mesh.material = material;
   const low = Math.min(...points.map((p) => p.y));
   const high = Math.max(...points.map((p) => p.y));
   const colors = new Float32Array(count * 3);
   const color = new Color();
+  const normals = mesh.geometry.getAttribute("normal");
+  const normal = new Vector3();
   for (let i = 0; i < count; i++) {
     const { name, weight } = dominant(mesh, i);
     const height = ((points[i] as Vector3).y - low) / (high - low);
     color.copy(tones.base).lerp(tones.palm, Math.max(0, 0.55 - height));
     if (name.endsWith("distal")) color.lerp(tones.tip, 0.55);
     if (name.endsWith("proximal") && height > 0.5)
-      color.lerp(tones.knuckle, 0.35);
+      color.lerp(tones.knuckle, 0.22);
     color.multiplyScalar(crease(name, weight));
+    edgeTone(
+      color,
+      normal
+        .fromBufferAttribute(normals, i)
+        .transformDirection(mesh.matrixWorld),
+    );
     const occlusion = Math.max(0, (depth[i] as number) / scale);
-    color.multiplyScalar(1 - 0.5 * Math.min(1, occlusion * 3));
+    color.multiplyScalar(1 - 0.26 * Math.min(1, occlusion * 2));
     color.toArray(colors, i * 3);
   }
   mesh.geometry.setAttribute("color", new BufferAttribute(colors, 3));
@@ -173,8 +213,8 @@ export function knuckles(mesh: SkinnedMesh, model: Object3D) {
   for (let i = 0; i < position.count; i++) {
     const p = vertex(mesh, i);
     const lift = joints.reduce((sum, k) => {
-      const d = p.distanceTo(k) / (gap * 0.62);
-      return p.y > k.y && d < 1 ? sum + (1 - d) ** 2 : sum;
+      const d = Math.hypot(p.x - k.x, p.z - k.z) / (gap * 0.55);
+      return p.y > k.y && d < 1 ? sum + (1 - d * d) ** 2 : sum;
     }, 0);
     if (lift === 0) continue;
     const n = new Vector3().fromBufferAttribute(normal, i);
@@ -210,7 +250,9 @@ function nail(mesh: SkinnedMesh, distal: Object3D, tip: Object3D) {
   const center = close
     .reduce((a, p) => a.add(p), new Vector3())
     .divideScalar(close.length);
-  const up = new Vector3(0, 1, 0).projectOnPlane(axis).normalize();
+  const thumb = distal.name.startsWith("thumb");
+  const radial = thumb ? Math.sign(axis.x) * 0.58 : 0;
+  const up = new Vector3(radial, 1, 0).projectOnPlane(axis).normalize();
   const top = Math.max(...close.map((p) => p.clone().sub(center).dot(up)));
   const width = Math.max(
     ...close.map((p) =>
@@ -221,12 +263,13 @@ function nail(mesh: SkinnedMesh, distal: Object3D, tip: Object3D) {
   const shell = new Mesh(nailGeometry, nailMaterial);
   shell.position
     .copy(center)
-    .addScaledVector(up, top * 0.72)
-    .addScaledVector(axis, length * 0.12);
+    .addScaledVector(up, top * 0.65)
+    .addScaledVector(axis, -length * 0.11);
   shell.quaternion.setFromRotationMatrix(
     new Matrix4().makeBasis(side, up, axis),
   );
-  shell.scale.set(width * 0.78, top * 0.35, length * 0.38);
+  shell.scale.set(width * 0.67, top * 0.38, length * (thumb ? 0.35 : 0.48));
+  shell.receiveShadow = true;
   shell.castShadow = false;
   shell.name = "nail";
   distal.attach(shell);

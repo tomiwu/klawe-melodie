@@ -9,13 +9,14 @@ export const LIMITS = {
   mcpFlexion: range(-22, 85),
   abduction: range(-13, 13),
   outerAbduction: range(-17, 17),
-  pip: range(34, 105),
+  chordAbduction: range(-26, 26),
+  pip: range(34, 102),
   dip: range(26, 80),
   thumbMcp: range(2, 68),
   thumbIp: range(8, 64),
   thumbCone: 22 * DEG,
   thumbDownBias: 0.35,
-  dipCoupling: 0.78,
+  dipCoupling: 0.6,
 };
 
 export function clamp(value: number, [lo, hi]: Limit) {
@@ -94,8 +95,9 @@ const fingerOnce =
     const turn = new Quaternion().setFromAxisAngle(down, yaw);
     const u = u0.clone().applyQuaternion(turn);
     const axis = u.clone().cross(down).normalize();
+    const segments = [1, 2, 3].map((i) => segment(rest, i));
     const [a1, a2, a3] = planar(
-      [1, 2, 3].map((i) => link(segment(rest, i), u0, down)),
+      segments.map((v) => ({ length: v.length(), tilt: 0 })),
       (s) => {
         const pip = LIMITS.pip[0] + s * (LIMITS.pip[1] - LIMITS.pip[0]);
         const dip = Math.max(
@@ -107,11 +109,19 @@ const fingerOnce =
       { x: t.dot(u), y: t.dot(down) },
       LIMITS.mcpFlexion,
     ) as [number, number, number];
-    const hinge = (angle: number) =>
-      new Quaternion().setFromAxisAngle(axis, angle).multiply(turn);
-    const r1 = hinge(a1);
-    const r2 = hinge(a1 + a2);
-    const r3 = hinge(a1 + a2 + a3);
+    const hinge = (index: number, angle: number) => {
+      const straight = new Quaternion().setFromUnitVectors(
+        (segments[index] as Vector3).normalize(),
+        u0,
+      );
+      return new Quaternion()
+        .setFromAxisAngle(axis, angle)
+        .multiply(turn)
+        .multiply(straight);
+    };
+    const r1 = hinge(0, a1);
+    const r2 = hinge(1, a1 + a2);
+    const r3 = hinge(2, a1 + a2 + a3);
     return assemble(rest, [new Quaternion(), r1, r2, r3, r3]);
   };
 
@@ -185,6 +195,54 @@ function thumbOnce(
   return assemble(rest, [swing, hinge(a1), r2, r2]);
 }
 
+export function opposedThumb(
+  rest: Vector3[],
+  target: Vector3,
+  down: Vector3,
+  direction: Vector3,
+  config: ThumbConfig,
+) {
+  const reach = target.clone().sub(rest[0] as Vector3);
+  const span = reach.length();
+  const along = reach.normalize();
+  const guide = direction
+    .clone()
+    .negate()
+    .addScaledVector(down, -config.downBias);
+  const pole = flat(guide, along);
+  if (span < 1e-6 || pole.lengthSq() < 0.5)
+    return thumb(rest, target, down, config);
+  const segments = [0, 1, 2].map((i) => segment(rest, i));
+  const angles = planar(
+    segments.map((v) => ({ length: v.length(), tilt: 0 })),
+    (s) => [
+      config.mcpMin + s * (LIMITS.thumbMcp[1] - config.mcpMin),
+      clamp(
+        config.ipMin + s ** 2 * (config.ipMax - config.ipMin) + config.curlBias,
+        [config.ipMin, config.ipMax],
+      ),
+    ],
+    { x: span, y: 0 },
+    [-Math.PI / 2, 0],
+  );
+  let angle = 0;
+  const rotations = segments.map((v, i) => {
+    angle += angles[i] as number;
+    const aim = along
+      .clone()
+      .multiplyScalar(Math.cos(angle))
+      .addScaledVector(pole, -Math.sin(angle));
+    return new Quaternion().setFromUnitVectors(v.normalize(), aim.normalize());
+  });
+  const swing = rotations[0] as Quaternion;
+  const limit = config.coneRad + 44 * DEG + clamp(config.tuck, [-0.1, 0.1]);
+  const correction = new Quaternion()
+    .rotateTowards(swing, limit)
+    .multiply(swing.clone().invert());
+  for (const rotation of rotations) rotation.premultiply(correction);
+  return assemble(rest, [...rotations, rotations[2] as Quaternion]);
+}
+
 type Solver = (rest: Vector3[], goal: Vector3, down: Vector3) => Pose;
 
 function refine(solve: Solver) {
@@ -203,8 +261,9 @@ function refine(solve: Solver) {
   };
 }
 
-export const finger = refine(fingerOnce(LIMITS.abduction));
-export const outerFinger = refine(fingerOnce(LIMITS.outerAbduction));
+export const finger = fingerOnce(LIMITS.abduction);
+export const outerFinger = fingerOnce(LIMITS.outerAbduction);
+export const chordFinger = fingerOnce(LIMITS.chordAbduction);
 export function thumb(
   rest: Vector3[],
   target: Vector3,

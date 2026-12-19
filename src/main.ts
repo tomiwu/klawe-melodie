@@ -298,6 +298,7 @@ async function loadPlayView(
       scene.opacity.set(opacity);
       if (!trackHands() && !replay3d.active()) {
         poses = [];
+        scene.setContacts([], { L: 0, R: 0 }, opacity);
         calm.reset();
         for (const rig of rigs) rig.apply(undefined);
         return;
@@ -334,6 +335,7 @@ async function loadPlayView(
           fusion: smooth.fusion,
         }),
       );
+      scene.setContacts(pads, smooth.visibility, opacity);
       poses = rigs.map(({ side, root, directions }) => {
         const press = output?.held.findLast((d) => d.chosen?.side === side);
         const { x, y, z } = root.position;
@@ -367,7 +369,7 @@ async function loadPlayView(
       new RoomEnvironment(),
       0.04,
     ).texture;
-    scene.scene.environmentIntensity = 0.62;
+    scene.scene.environmentIntensity = 0.28;
     environment.dispose();
     const canvas = renderer.domElement;
     canvas.setAttribute("aria-label", pl.play3d.label);
@@ -382,7 +384,13 @@ async function loadPlayView(
         updateHands(now);
         return sceneAt(now);
       },
-      cue: () => (teacher && !lab && !(observe && trackHands()) ? cue() : null),
+      cue: () =>
+        teacher &&
+        !lab &&
+        !(observe && trackHands()) &&
+        !poses.some((p) => p.visible)
+          ? cue()
+          : null,
       renderer,
       surface: {
         cssSize: () => ({

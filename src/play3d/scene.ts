@@ -41,6 +41,7 @@ import type { HandPose } from "../hand/motion";
 import { NO_BADGES, createBadges, type BadgeSet } from "./badges";
 import { createBarPool, type BarInfo, type BarPoolOptions } from "./bars";
 import { FOV, KEYBOARD_BACK_Z, fitCamera } from "./camera";
+import { contactShadows } from "./contact-shadows";
 import { barFrameOf } from "./frame";
 import type { CanvasSource } from "./canvas-source";
 import { createHand, type HandState } from "./hand";
@@ -64,7 +65,7 @@ const LANE_LENGTH = 70;
 export const SHADOW_MAP_SIZE = 2048;
 
 const LANE_CENTRE_Z = KEYBOARD_BACK_Z - 0.1 - LANE_LENGTH / 2;
-const BEVEL = 0.02;
+const BEVEL = 0.038;
 const STRIP_WIDTH = whiteWidth * 0.7;
 const STRIP_DEPTH = KEY_LENGTH * 0.1;
 const STRIP_Z = KEY_LENGTH - 0.4 - STRIP_DEPTH / 2;
@@ -77,6 +78,7 @@ const BACKGROUND = "#0a0c12";
 
 export interface PlayScene {
   opacity: ReturnType<typeof handOpacity>;
+  setContacts: ReturnType<typeof contactShadows>["update"];
   scene: Scene;
   camera: PerspectiveCamera;
   keys: ReadonlyMap<number, Mesh>;
@@ -301,8 +303,8 @@ function buildLanes(): { group: Group; lanes: Map<number, Mesh> } {
 }
 
 function sunLight(): DirectionalLight {
-  const sun = new DirectionalLight("#fff6ec", 1.35);
-  sun.position.set(centreX - 5, 16, -5);
+  const sun = new DirectionalLight("#fff0df", 2.65);
+  sun.position.set(centreX - 16, 15, -5);
   sun.target.position.set(centreX, 0, 0);
   sun.castShadow = true;
   sun.shadow.mapSize.set(SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
@@ -330,8 +332,8 @@ function buildLights(): Object3D[] {
   const sun = sunLight();
   const rim = rimLight();
   return [
-    new HemisphereLight("#e8efff", "#262836", 0.72),
-    new AmbientLight("#ffffff", 0.12),
+    new HemisphereLight("#e8efff", "#a5735f", 0.58),
+    new AmbientLight("#ffffff", 0.06),
     sun,
     sun.target,
     rim,
@@ -441,6 +443,13 @@ export function createPlayScene(options: PlayOptions = {}): PlayScene {
       roughness: 0.4,
     }),
   };
+  const shadows = contactShadows();
+  for (const material of [
+    ...Object.values(materials),
+    ...shared.strips.values(),
+    shared.dot,
+  ])
+    material.onBeforeCompile = shadows.compile;
   const states = new Map<number, KeyState>();
   const mark = (pitch: number, kind: Mark, on: boolean): void => {
     const key = keyboard.keys.get(pitch);
@@ -478,6 +487,7 @@ export function createPlayScene(options: PlayOptions = {}): PlayScene {
 
   return {
     opacity,
+    setContacts: shadows.update,
     scene,
     camera,
     keys: keyboard.keys,
