@@ -9,6 +9,7 @@ export function createReplay3d(press: Press) {
   const down = new Set<number>();
   let cursor: ReturnType<typeof replay> | undefined;
   let latest: Output | undefined;
+  let clock = 0;
   function mark(entry: Arrival) {
     if (entry.kind !== "midi") return;
     const note = midiToNoteEvent(entry.event.data);
@@ -26,6 +27,7 @@ export function createReplay3d(press: Press) {
     release();
     cursor = undefined;
     latest = undefined;
+    clock = 0;
   }
   function start(session: Session) {
     stop();
@@ -40,6 +42,7 @@ export function createReplay3d(press: Press) {
     );
   }
   function advance(untilMs: number) {
+    clock = untilMs;
     cursor?.advance(untilMs);
     return latest;
   }
@@ -48,6 +51,7 @@ export function createReplay3d(press: Press) {
     advance,
     stop,
     output: () => latest,
+    time: () => (cursor ? clock : (latest?.t ?? 0)),
     active: () => cursor !== undefined,
   };
 }
