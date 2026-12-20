@@ -1,7 +1,7 @@
 import { test, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { SkinnedMesh, Vector3 } from "three";
+import { Mesh, SkinnedMesh, Vector3 } from "three";
 import { fixtureFrame } from "../camera/fixture";
 import { detector } from "../tracking/detection";
 import { bind } from "./rig";
@@ -11,6 +11,24 @@ async function load(name: string) {
   const data = new Uint8Array(readFileSync(`public/hands/${name}.glb`));
   return (await new GLTFLoader().parseAsync(data.buffer, "")).scene;
 }
+
+test("each nail has a separate surface fitted to its fingertip", async () => {
+  const scene = await load("right");
+  bind(scene);
+  const plates = scene
+    .getObjectsByProperty("name", "nail")
+    .filter((node): node is Mesh => node instanceof Mesh);
+  const geometry = plates.map((plate) => {
+    const points = plate.geometry.getAttribute("position");
+    const heights = Array.from({ length: points.count }, (_, i) =>
+      points.getY(i),
+    );
+    expect(Math.max(...heights)).toBeLessThan(1.3);
+    expect(Math.min(...heights)).toBeLessThan(0.9);
+    return plate.geometry;
+  });
+  expect(new Set(geometry).size).toBe(5);
+});
 
 test("the realistic skin keeps every rendered tip on its held contact", async () => {
   for (const name of ["left", "right"]) {

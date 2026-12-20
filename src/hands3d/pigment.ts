@@ -27,12 +27,12 @@ function pigment(data: Uint8ClampedArray, start: number, x: number, z: number) {
   data[start + 3] = 255;
 }
 
-function folds(x: number, z: number, knuckle: boolean) {
+function folds(x: number, z: number, knuckle: boolean, phase: number) {
   const weight = Math.exp(-18 * x * x - 25 * z * z);
-  const arc = z + 0.43 * x * x + 0.012 * Math.sin(26 * x + z * 13);
-  const line = Math.max(0, Math.cos(68 * arc + Math.sin(11 * z))) ** 4;
-  const crease = weight * (knuckle ? 29 * line - 16 : 6 + 78 * line);
-  return [crease, crease + weight * 42, crease + weight * 37];
+  const arc = z + 0.43 * x * x + 0.012 * Math.sin(26 * x + z * 13 + phase);
+  const line = Math.max(0, Math.cos(68 * arc + Math.sin(11 * z) + phase)) ** 4;
+  const crease = weight * (knuckle ? 24 * line - 12 : 4 + 62 * line);
+  return [crease, crease + weight * 34, crease + weight * 30];
 }
 
 function shadeJoint(data: Uint8ClampedArray, joint: Vector3, knuckle: boolean) {
@@ -45,6 +45,7 @@ function shadeJoint(data: Uint8ClampedArray, joint: Vector3, knuckle: boolean) {
         ((x - cx) * SPAN) / SIZE,
         ((y - cy) * SPAN) / SIZE,
         knuckle,
+        joint.x * 5 + joint.z,
       );
       dye.forEach((value, i) => {
         data[start + i] = (data[start + i] as number) - value;

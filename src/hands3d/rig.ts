@@ -257,12 +257,9 @@ function chainMiss(chain: Chain, target: Joint, pressed: boolean) {
   return pressed ? pad.distanceTo(target) : Math.max(0, FREE_FLOOR - pad.y);
 }
 
-function miss(chains: Chain[], targets: Joint[], pressed: boolean[]) {
-  return Math.max(
-    0,
-    ...chains.map((chain, i) =>
-      chainMiss(chain, targets[i] as Joint, pressed[i] === true),
-    ),
+function misses(chains: Chain[], targets: Joint[], pressed: boolean[]) {
+  return chains.map((chain, i) =>
+    chainMiss(chain, targets[i] as Joint, pressed[i] === true),
   );
 }
 
@@ -316,10 +313,12 @@ function place(
     chain.settle();
   });
   root.updateMatrixWorld(true);
-  return miss(chains, targets, pressed);
+  const errors = misses(chains, targets, pressed);
+  const thumbError = (chains[0] as Chain).distalError(hand.joints[3]);
+  return { shift, pose, errors, error: Math.max(...errors), thumbError };
 }
 
-type Attempt = { shift: Shift; pose: Pose; error: number };
+type Attempt = ReturnType<typeof place>;
 
 function correction(
   chains: Chain[],
@@ -361,11 +360,8 @@ function search(
   pressed: boolean[],
   pose: Pose,
 ): Attempt {
-  const evaluate = (shift: Shift) => ({
-    shift,
-    pose,
-    error: place(root, chains, hand, targets, shift, pressed, pose),
-  });
+  const evaluate = (shift: Shift) =>
+    place(root, chains, hand, targets, shift, pressed, pose);
   let best = approach(evaluate, (shift) =>
     correction(chains, targets, pressed, shift),
   );
@@ -375,6 +371,37 @@ function search(
     if (attempt.error < best.error) best = attempt;
   }
   return best;
+}
+
+function improvesReach(trial: Attempt, best: Attempt) {
+  return (
+    trial.error < best.error &&
+    trial.thumbError <= best.thumbError &&
+    trial.errors.every(
+      (error, i) => error <= Math.max(SHIFT_ERROR, best.errors[i] as number),
+    )
+  );
+}
+
+function pivotWrist(
+  initial: Attempt,
+  pressed: boolean[],
+  evaluate: (pose: Pose, shift: Shift) => Attempt,
+) {
+  if (!needsPivot(initial.error, pressed)) return initial;
+  const { pose, shift } = initial;
+  let best = initial;
+  for (const angle of [-2, 2, -5, 5, -8, 8]) {
+    const yaw = pose.residual.yaw + angle * DEG;
+    const turned = { ...pose, residual: { ...pose.residual, yaw } };
+    const trial = evaluate(turned, shift);
+    if (improvesReach(trial, best)) best = trial;
+  }
+  return best;
+}
+
+function needsPivot(error: number, pressed: boolean[]) {
+  return error >= 0.04 && error <= 0.5 && pressed.filter(Boolean).length > 1;
 }
 
 function fit(
@@ -392,7 +419,9 @@ function fit(
     if (!best || attempt.error < best.error) best = attempt;
     if (best.error < SHIFT_ERROR) return;
   }
-  const chosen = best as Attempt;
+  const chosen = pivotWrist(best as Attempt, pressed, (pose, shift) =>
+    place(root, chains, hand, targets, shift, pressed, pose),
+  );
   place(root, chains, hand, targets, chosen.shift, pressed, chosen.pose);
 }
 
@@ -421,6 +450,14 @@ function thumbDirection(hand: Hand) {
   if (!mcp || !tip) return undefined;
   const axis = new Vector3(tip.x - mcp.x, 0, tip.z - mcp.z);
   return axis.length() > 0.25 ? axis.normalize() : undefined;
+}
+
+function inwardBend(hand: Hand) {
+  const ip = hand.joints[3];
+  const tip = hand.joints[4];
+  if (!ip || !tip) return 0;
+  const inward = (tip.x - ip.x) * (hand.side === "R" ? 1 : -1);
+  return clamp(inward / 0.1, [0, 1]);
 }
 
 export function bind(model: Object3D) {
@@ -508,6 +545,7 @@ export function bind(model: Object3D) {
         thumbDirection(hand),
         hand.joints[1],
         contacts[0]?.weight,
+        inwardBend(hand),
       );
       fit(
         root,

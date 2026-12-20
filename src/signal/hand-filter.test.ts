@@ -132,6 +132,47 @@ it("follows a real move over time", () => {
   expect(end.output?.hands[0]?.joints[0]?.x).toBeGreaterThan(7.9);
 });
 
+it.each([-1, 1])("tracks a sweep and reversal at 30 Hz, sign %i", (sign) => {
+  const filter = handFilter();
+  filter.update(output(hand("R")), 0);
+  const steps = [1, 2, 3, 4, 3, 2, 1, 0];
+  for (const [index, step] of steps.entries()) {
+    const x = 5 + sign * step;
+    const frame = output(hand("R", x));
+    const current = filter.update(frame, (index + 1) * 33).output?.hands[0];
+    expect(current?.joints[0]?.x).toBeCloseTo(x, 0);
+    expect(current?.tips[2]?.measured.x).toBeCloseTo(x + 3, 0);
+  }
+});
+
+it("does not carry the palm with fingers that move alone", () => {
+  const filter = handFilter();
+  filter.update(output(hand("R")), 0);
+  const reach = { ...hand("R"), tips: hand("R", 6).tips };
+  const next = filter.update(output(reach), 33).output?.hands[0];
+  expect(next?.joints[0]?.x).toBe(5);
+  expect(next?.tips[0]?.measured.x).toBeLessThan(6.3);
+});
+
+it("keeps the slow path for incomplete landmarks", () => {
+  const filter = handFilter();
+  filter.update(output(hand("R")), 0);
+  const partial = { ...hand("R", 6), joints: [] };
+  const next = filter.update(output(partial), 33).output?.hands[0];
+  expect(next?.tips[0]?.measured.x).toBeLessThan(6.3);
+});
+
+it("filters small alternating motion after a sweep", () => {
+  const filter = handFilter();
+  filter.update(output(hand("L")), 0);
+  const { at } = settle(filter, output(hand("L", 6)), 33, 60);
+  for (let i = 1; i <= 40; i++) {
+    const frame = output(hand("L", 6 + (-1) ** i * 0.08));
+    const current = filter.update(frame, at + i * 33).output?.hands[0];
+    expect(current?.joints[0]?.x).toBeCloseTo(6, 1);
+  }
+});
+
 it("damps small jitter on a still hand", () => {
   const filter = handFilter();
   const { at } = settle(filter, output(hand("R", 5)), 0, 30);

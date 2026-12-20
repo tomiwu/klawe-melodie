@@ -1,5 +1,5 @@
 import type { Joint, Side } from "../camera/types";
-import type { Hand, Output } from "../tracking/session";
+import type { Hand, Output, Tip } from "../tracking/session";
 import { clampDt, oneEuro, oneEuro3 } from "./one-euro";
 
 export const MAX_SPEED = 14;
@@ -14,6 +14,10 @@ export const MIN_Y = -0.2;
 export const MAX_Y = 2.2;
 
 const SIDES: Side[] = ["L", "R"];
+const PALM = [0, 5, 9, 13, 17];
+const QUIET_WIDTH = 0.18;
+const SWEEP_SPEED = 45;
+const OUTLIER_SPEED = 70;
 
 export type Filtered = {
   output: Output | undefined;
@@ -53,10 +57,11 @@ function channel() {
 
 function bank() {
   const channels: ReturnType<typeof channel>[] = [];
-  return (points: readonly Joint[], dt: number, step: number) =>
+  return (points: readonly Joint[], dt: number, step: number, origin: number) =>
     points.map((point, i) => {
       const own = (channels[i] ??= channel());
-      return own(point, dt, step);
+      const local = own({ ...point, x: point.x - origin }, dt, step);
+      return { ...local, x: local.x + origin };
     });
 }
 
@@ -74,6 +79,7 @@ function createTrack() {
     joints: bank(),
     tips: bank(),
     scale: oneEuro(),
+    origin: 0,
     last: undefined as Hand | undefined,
     visibility: 0,
     away: 0,
@@ -92,17 +98,48 @@ function boundJoint(point: Joint, index: number, joints: Joint[]) {
   return { ...bound(point), z: between(point.z, MIN_Z, MAX_Z + depth) };
 }
 
+function complete(hand: Hand) {
+  return hand.tips.length === 5 && hand.joints.length === 21;
+}
+
+function median(values: number[]) {
+  return values.sort((a, b) => a - b)[2] as number;
+}
+
+function sharedTravel(last: Hand, hand: Hand) {
+  const palm = median(
+    PALM.map((i) => (hand.joints[i] as Joint).x - (last.joints[i] as Joint).x),
+  );
+  const tips = median(
+    hand.tips.map(
+      (tip, i) => tip.measured.x - (last.tips[i] as Tip).measured.x,
+    ),
+  );
+  const direction = Math.sign(palm);
+  return direction * Math.max(0, Math.min(Math.abs(palm), direction * tips));
+}
+
+function translation(last: Hand | undefined, hand: Hand, dt: number) {
+  if (!last || !complete(last) || !complete(hand)) return 0;
+  const dx = sharedTravel(last, hand);
+  if (Math.abs(dx) > Math.max(2, OUTLIER_SPEED * dt)) return 0;
+  const travel = Math.max(0, Math.abs(dx) - QUIET_WIDTH);
+  return Math.sign(dx) * Math.min(travel, SWEEP_SPEED * dt);
+}
+
 function follow(track: Track, hand: Hand, dt: number): Hand {
+  track.origin += translation(track.last, hand, dt);
   const step = Math.max(MIN_STEP, MAX_SPEED * dt);
   const measured = track.tips(
     hand.tips.map((tip) => bound(tip.measured)),
     dt,
     step,
+    track.origin,
   );
   return {
     ...hand,
     scale: track.scale.next(hand.scale, dt),
-    joints: track.joints(hand.joints.map(boundJoint), dt, step),
+    joints: track.joints(hand.joints.map(boundJoint), dt, step, track.origin),
     tips: hand.tips.map((tip, i) => ({
       ...tip,
       measured: measured[i] as Joint,

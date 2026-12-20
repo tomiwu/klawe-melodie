@@ -74,6 +74,7 @@ export function fingerChain(
   let direction: Vector3 | undefined;
   let base: Joint | undefined;
   let freedom = 1;
+  let bend = 0;
   let local: Vector3 | undefined;
   const solvers = [
     (r: Vector3[], g: Vector3, d: Vector3) =>
@@ -99,13 +100,21 @@ export function fingerChain(
   }
   let best = { aim: new Vector3(), error: Infinity };
   let stalled = 0;
-  function anchor(observed: Joint) {
+  function anchor(observed: Joint, target: Joint) {
     const origin = (rest[0] as Vector3)
       .clone()
       .applyMatrix4(parent.matrixWorld);
     const offset = vector(observed).sub(origin).setY(0);
-    const travel = Math.min(0.86, Math.max(0.16, 0.65 + 0.5 * offset.z));
+    const compression = Math.max(0, target.z + 2.4 - origin.z);
+    const tucked = bend * Math.min(1, compression, Math.max(0, offset.z));
+    const limit = 0.86 + tucked;
+    const travel = Math.min(
+      limit,
+      Math.max(0.16, 0.65 + (0.5 + 0.2 * tucked) * offset.z),
+    );
     offset.clampLength(0, travel);
+    offset.y = 0.25 * tucked;
+    local?.addScaledVector(down, 0.29 * tucked * freedom);
     origin.addScaledVector(offset, 0.78 * freedom).applyMatrix4(inverse);
     const delta = origin.sub(rest[0] as Vector3);
     return rest.map((p) => p.clone().add(delta));
@@ -116,7 +125,7 @@ export function fingerChain(
     inverse.copy(parent.matrixWorld).invert();
     down.set(0, -1, 0).transformDirection(inverse);
     local = direction?.clone().transformDirection(inverse);
-    posedRest = base ? anchor(base) : rest;
+    posedRest = base ? anchor(base, target) : rest;
     aim = vector(target);
     aim.y += 0.3;
     best = { aim: aim.clone(), error: Infinity };
@@ -141,11 +150,19 @@ export function fingerChain(
     axis?: Vector3,
     origin?: Joint,
     weight = 0,
+    inward = 0,
   ) {
     config = next;
     direction = axis;
     base = origin;
     freedom = 1 - weight;
+    bend = inward;
   }
-  return { start, correct, settle, pad, configure };
+  function distalError(observed: Joint | undefined) {
+    if (!observed) return 0;
+    const distal = chain.at(-2) as Bone;
+    const p = distal.getWorldPosition(new Vector3());
+    return Math.hypot(observed.x - p.x, observed.z - p.z);
+  }
+  return { start, correct, settle, pad, configure, distalError };
 }

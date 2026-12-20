@@ -179,6 +179,55 @@ it("tracks a tucked thumb base without translating the wrist", async () => {
   expect(after[0]?.position).toEqual(before[0]?.position);
 });
 
+it("lets a free thumb fold back while the middle finger holds a key", async () => {
+  const rig = await load("right");
+  const down = session().play(81, 90);
+  const hand = down.hands.find((h) => h.side === "R");
+  const contact = down.held[0]?.contact;
+  if (!hand || !contact) throw new Error("Missing contact");
+  const thumb = [
+    { x: 11.55, y: 0.4, z: 6.3 },
+    { x: 10.85, y: 0.5, z: 5.6 },
+    { x: 10.75, y: 0.5, z: 4.8 },
+    { x: 10.8, y: 0.5, z: 3.9 },
+  ];
+  const joints = hand.joints.map((joint, i) => thumb[i - 1] ?? joint);
+  const tips = hand.tips.map((tip) => ({
+    ...tip,
+    measured: joints[4 * tip.finger] ?? tip.measured,
+  }));
+  const pads = rig.apply({ ...down, hands: [{ ...hand, joints, tips }] });
+  const base = rig.geometrySnapshot().joints[1]?.position;
+  expect(base?.[2]).toBeGreaterThan(5.7);
+  expect(pads[2]?.x).toBeCloseTo(contact.x, 2);
+  expect(pads[2]?.y).toBeCloseTo(contact.y, 2);
+  expect(pads[2]?.z).toBeCloseTo(contact.z, 2);
+});
+
+it("keeps both pads on the keys when the wrist turns for a wide chord", async () => {
+  const rig = await load("right");
+  const { play } = session();
+  play(77, 90);
+  const chord = play(84, 90);
+  const held = chord.held.map((key) => {
+    if (key.pitch !== 84 || !key.contact) return key;
+    const { x, y, z } = key.contact;
+    return { ...key, pitch: 86, contact: { x: x + 1, y, z: z + 1 } };
+  });
+  const pads = rig.apply({ ...chord, held });
+  expect(held).toHaveLength(2);
+  for (const { chosen, contact } of held) {
+    const pad = chosen && pads[chosen.finger - 1];
+    if (!pad || !contact) throw new Error("Missing contact");
+    const error = Math.hypot(
+      pad.x - contact.x,
+      pad.y - contact.y,
+      pad.z - contact.z,
+    );
+    expect(error).toBeLessThan(0.04);
+  }
+});
+
 it("snapshots the geometry as plain copied values", async () => {
   const rig = await load("right");
   const { camera } = session();
