@@ -719,14 +719,29 @@ async function loadPlayView(
       });
       overlays.append(completion);
     }
-    const { createRoomControl, roomMode, roomModes } =
+    const { createRoomControl, MAX_SHOTS, MIN_SHOTS, roomMode, roomModes } =
       await import("./play3d/room-control");
     const { buildFastRoom } = await import("./play3d/room-layer");
+    const { currentShot, worldOutcome } = await import("./play3d/room-outcome");
     const { outpaintBorder } = await import("./camera/room-outpaint");
+    const {
+      checkRoomHealth,
+      requestMultiviewRoom,
+      requestSharpRoom,
+      roomServerUrl,
+    } = await import("./camera/room-world");
+    const roomServer = roomServerUrl(query);
     const roomLabels = {
       off: pl.play3d.room.off,
       fast: pl.play3d.room.fast,
       world: pl.play3d.room.world,
+    };
+    const worldNotes = {
+      idle: pl.play3d.room.worldNote,
+      ready: pl.play3d.room.worldReady,
+      offline: pl.play3d.room.worldOffline,
+      "missing-engine": pl.play3d.room.worldMissingEngine,
+      error: pl.play3d.room.worldError,
     };
     const roomButtons = new Map(
       roomModes.map((mode) => [
@@ -734,8 +749,19 @@ async function loadPlayView(
         makeText("button", `room-${mode}`, roomLabels[mode]),
       ]),
     );
+    const roomShots: { raster: Raster; camera: Camera }[] = [];
+    const addShot = makeText(
+      "button",
+      "room-add-shot",
+      pl.play3d.room.addShot(0),
+    );
+    const fuse = makeText(
+      "button",
+      "room-multiview",
+      pl.play3d.room.buildMultiview,
+    );
     const roomControl = createRoomControl({
-      build: async () => {
+      buildFast: async () => {
         const shot = roomShot;
         const border =
           localCloud && shot?.camera
@@ -743,8 +769,33 @@ async function loadPlayView(
             : undefined;
         return buildFastRoom(roomBackground, border);
       },
+      buildWorld: async () => {
+        const { raster, camera } = currentShot(roomShot);
+        const health = await checkRoomHealth(roomServer);
+        if (!health.ok) return { status: "offline" };
+        const result = await requestSharpRoom(roomServer, raster, {
+          outpaint: health.outpaint && localCloud,
+        });
+        return worldOutcome(result, camera);
+      },
+      buildMultiview: async () => {
+        const camera = roomShots[0]?.camera ?? currentShot(roomShot).camera;
+        const result = await requestMultiviewRoom(
+          roomServer,
+          roomShots.map((shot) => shot.raster),
+        );
+        return worldOutcome(result, camera);
+      },
+      captureShot: () => {
+        roomShots.push(currentShot(roomShot));
+        return true;
+      },
+      clearShots: () => {
+        roomShots.length = 0;
+      },
       apply: scene.setRoomLayer,
-      render: ({ mode, busy }) => {
+      render: ({ mode, busy, status, shots }) => {
+        const world = mode === "world";
         roomBuild.textContent = busy
           ? pl.play3d.room.busy
           : pl.play3d.room.build;
@@ -752,8 +803,18 @@ async function loadPlayView(
         roomBuild.setAttribute("aria-busy", String(busy));
         for (const [name, button] of roomButtons)
           button.setAttribute("aria-pressed", String(name === mode));
-        roomNote.textContent = mode === "world" ? pl.play3d.room.worldNote : "";
+        roomNote.textContent = world ? worldNotes[status] : "";
+        addShot.hidden = fuse.hidden = !world;
+        addShot.textContent = pl.play3d.room.addShot(shots);
+        addShot.toggleAttribute("disabled", busy || shots >= MAX_SHOTS);
+        fuse.toggleAttribute("disabled", busy || shots < MIN_SHOTS);
       },
+    });
+    addShot.addEventListener("click", () => {
+      roomControl.addShot();
+    });
+    fuse.addEventListener("click", () => {
+      void roomControl.runMultiview();
     });
     roomBuild.addEventListener("click", () => {
       void roomControl.run();
@@ -764,7 +825,7 @@ async function loadPlayView(
       });
     rooms.setAttribute("role", "group");
     rooms.setAttribute("aria-label", pl.play3d.room.label);
-    rooms.append(roomBuild, ...roomButtons.values());
+    rooms.append(roomBuild, ...roomButtons.values(), addShot, fuse);
     void roomControl.select(roomMode(query));
     const updateDepth = debug ? depthPanel(container, overlays) : undefined;
     toolbar.append(roomNote, status, hint);

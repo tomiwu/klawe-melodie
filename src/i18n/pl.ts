@@ -309,6 +309,15 @@ export const pl = {
       world: "Model świata 3D",
       worldNote:
         "Model świata 3D połączy się z lokalnym serwerem (:8766) po jego zainstalowaniu.",
+      worldReady: "Pokój 3D wczytany z lokalnego serwera (:8766).",
+      worldOffline:
+        "Lokalny serwer pokoju 3D (:8766) nie odpowiada. Uruchom scripts/local_room3d.py.",
+      worldMissingEngine:
+        "Lokalny serwer (:8766) działa, ale brak zainstalowanego modelu (ml-sharp / DA3).",
+      worldError:
+        "Nie udało się wygenerować pokoju 3D na lokalnym serwerze (:8766).",
+      addShot: (count: number) => `Dodaj ujęcie (${String(count)}/3)`,
+      buildMultiview: "Złóż pokój (DA3)",
     },
     depth: "Mapa głębokości",
     depthModel: "Depth Anything V2 Small",
