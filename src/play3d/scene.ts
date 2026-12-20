@@ -461,7 +461,7 @@ export function createPlayScene(options: PlayOptions = {}): PlayScene {
   function showSurfaces() {
     const overlay = isCloudView(current) && layer.points.visible;
     models.visible = !overlay || current !== "cloud";
-    handModels.visible = !overlay;
+    handModels.visible = models.visible;
     layer.points.material.depthTest = !overlay;
     layer.points.renderOrder = overlay ? 4 : 0;
   }

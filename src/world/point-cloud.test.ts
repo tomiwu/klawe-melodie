@@ -5,8 +5,8 @@ import { cloudLayer } from "../play3d/cloud";
 import type { Output } from "../tracking/session";
 import { alignDepth } from "./alignment";
 import { backProject, nominal, project } from "./camera";
-import { pitchMm, toStage } from "./keys";
-import { palmColor, pointCloud, surfaceCue } from "./point-cloud";
+import { toStage } from "./keys";
+import { palmColor, pointCloud } from "./point-cloud";
 
 const width = 259;
 const height = 147;
@@ -167,7 +167,7 @@ it("keeps the latest hands across small registered adjustments but rejects a pen
   expect(store.read(adjusted, 3200)).toBe(latest);
 });
 
-it("uses bounded height evidence only on registered frames and keeps MIDI intact", () => {
+it("rejects a single foreground pixel and keeps MIDI intact", () => {
   const cloud = pointCloud(camera, scene());
   const p = toStage(backProject(camera, { x: width / 2, y: height / 2 }, 0));
   const output: Output = {
@@ -193,27 +193,9 @@ it("uses bounded height evidence only on registered frames and keeps MIDI intact
   expect(alignDepth(output, undefined)).toBe(output);
   const next = alignDepth(output, cloud);
   expect(alignDepth(output, cloud, frame)).toEqual(output);
-  const matched = {
-    ...frame,
-    hands: frame.hands.map((h) => ({ ...h, side: "R" as const })),
-  };
-  expect(alignDepth(output, cloud, matched)).toEqual(next);
-  const moved = {
-    ...matched,
-    hands: matched.hands.map((h) => ({
-      ...h,
-      image: image.map((p) => ({ ...p, x: 0.65 })),
-    })),
-  };
-  expect(alignDepth(output, cloud, moved)).toEqual(output);
   expect(next?.held).toBe(output.held);
-  const hand = next?.hands[0];
-  expect(hand?.tips[0]?.measured.y).toBeCloseTo((0.35 * 28) / pitchMm, 1);
-  expect(hand?.joints[0]?.z).toBeLessThan(p.z);
-  expect(surfaceCue(0, 140, 10)).toBeCloseTo(0.7 * pitchMm);
-  expect(surfaceCue(10, undefined, 10)).toBe(10);
-  expect(surfaceCue(10, 200, 10)).toBe(10);
-  expect(surfaceCue(10, 3, 10)).toBe(10);
+  expect(cloud?.surfaceAt?.(center)).toBeUndefined();
+  expect(next).toBe(output);
 });
 
 it("keeps a slow result for three seconds after inference for the same camera", async () => {
@@ -233,8 +215,6 @@ it("keeps a slow result for three seconds after inference for the same camera", 
   expect(store.read(camera, 1300)?.heightAt(center)).toBeCloseTo(40, 0);
   expect(store.status(camera, 4300)).toBe("ready");
   expect(store.status(camera, 4301)).toBe("waiting");
-  expect(store.reference(200)).toBeUndefined();
-  expect(store.reference(400)).toEqual(frame);
   expect(store.color("L")).toBe(0xb45d10);
   expect(store.read({ ...camera }, now)).toBeUndefined();
   expect(store.read(camera, 1299)).toBeUndefined();

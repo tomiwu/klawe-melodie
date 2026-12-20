@@ -16,6 +16,7 @@ export interface PointCloud {
   positionsMm: Float32Array;
   rgb: Uint8Array;
   heightAt: (uv: Point) => number | undefined;
+  surfaceAt?: (uv: Point) => number | undefined;
 }
 
 export interface PixelCloud extends PointCloud {
@@ -129,6 +130,30 @@ function inBounds(p: Joint) {
   );
 }
 
+function handSurface(
+  frame: Raster,
+  offsets: Int32Array,
+  positions: Float32Array,
+  mask?: Uint8Array,
+) {
+  return (uv: Point) => {
+    const heights: number[] = [];
+    for (let y = -1; y <= 1; y++)
+      for (let x = -1; x <= 1; x++) {
+        const i = index(frame, {
+          x: uv.x + x / frame.width,
+          y: uv.y + y / frame.height,
+        });
+        if (mask && !mask[i]) continue;
+        const offset = offsets[i] ?? -1;
+        if (offset < 0) continue;
+        const h = Number(positions[offset + 1]);
+        if (h > 13 && h < 240) heights.push(h);
+      }
+    if (heights.length >= 3) return median(heights);
+  };
+}
+
 export function pointCloud(
   camera: Camera,
   frame: DepthFrame,
@@ -159,24 +184,12 @@ export function pointCloud(
     offsets,
     positionsMm: positions.subarray(0, count),
     rgb: colors.subarray(0, count),
+    surfaceAt: handSurface(frame, offsets, positions, mask),
     heightAt(uv) {
       const offset = offsets[index(frame, uv)] ?? -1;
       return offset < 0 ? undefined : positions[offset + 1];
     },
   };
-}
-
-export function surfaceCue(
-  base: number,
-  height: number | undefined,
-  thickness: number,
-) {
-  if (height === undefined || height < thickness || height > 150) return base;
-  const offset = Math.max(
-    -pitchMm,
-    Math.min(2 * pitchMm, height - thickness - base),
-  );
-  return base + 0.35 * offset;
 }
 
 export function palmColor(frame: Raster, image: readonly Point[]) {

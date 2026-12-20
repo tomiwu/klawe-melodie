@@ -15,6 +15,7 @@ import {
   type ThumbConfig,
 } from "./kinematics";
 import type { Joint } from "../camera/types";
+import type { Contact } from "../signal/midi-fusion";
 import type { Proportions } from "./scan";
 import { fingerSeed, type Digit } from "./controller";
 import { pitchMm } from "../world/keys";
@@ -96,6 +97,43 @@ function anatomy(bones: Bone[], chain: Bone[], finger: number) {
   };
 }
 
+function orientChain(rest: Vector3[], points: Vector3[]) {
+  const axis = (list: Vector3[], i: number) =>
+    new Vector3()
+      .subVectors(list[i + 1] as Vector3, list[i] as Vector3)
+      .normalize();
+  return points.map((_, i) => {
+    const link = Math.min(i, points.length - 2);
+    return new Quaternion().setFromUnitVectors(
+      axis(rest, link),
+      axis(points, link),
+    );
+  });
+}
+
+function reachPad(points: Vector3[], delta: Vector3) {
+  const base = (points[0] as Vector3).clone();
+  const lengths = points
+    .slice(1)
+    .map((p, i) => p.distanceTo(points[i] as Vector3));
+  const tip = points[3] as Vector3;
+  const goal = tip.clone().add(delta);
+  const place = (i: number, j: number) => {
+    const neighbor = points[j] as Vector3;
+    (points[i] as Vector3)
+      .sub(neighbor)
+      .setLength(lengths[Math.min(i, j)] as number)
+      .add(neighbor);
+  };
+  for (let step = 0; step < 6; step++) {
+    tip.copy(goal);
+    for (let i = 2; i >= 0; i--) place(i, i + 1);
+    if (step === 5) break;
+    (points[0] as Vector3).copy(base);
+    for (let i = 1; i <= 3; i++) place(i, i - 1);
+  }
+}
+
 export function fingerChain(
   mesh: SkinnedMesh,
   bones: Bone[],
@@ -135,14 +173,43 @@ export function fingerChain(
   const inverse = new Matrix4();
   const down = new Vector3();
   let aim = new Vector3();
-  function fit() {
-    const pose = solve(posedRest, aim.clone().applyMatrix4(inverse), down);
+  function apply(pose: ReturnType<typeof fingerPose>) {
     chain.forEach((bone, i) => {
       bone.position.copy(pose.positions[i] as Vector3);
       bone.quaternion
         .copy(rotations[i] as Quaternion)
         .premultiply(pose.rotations[i] as Quaternion);
     });
+  }
+  function fit() {
+    apply(solve(posedRest, aim.clone().applyMatrix4(inverse), down));
+  }
+  function follow(points: Vector3[]) {
+    const positions = points.map((p) => p.clone().applyMatrix4(inverse));
+    if (finger) {
+      const shift = (positions[0] as Vector3)
+        .clone()
+        .sub(original[1] as Vector3);
+      positions.unshift(
+        (original[0] as Vector3).clone().addScaledVector(shift, 0.35),
+      );
+    }
+    apply({ positions, rotations: orientChain(original, positions) });
+    for (const bone of chain) bone.updateMatrixWorld(true);
+  }
+  function trace(points: Vector3[], contact?: Contact) {
+    inverse.copy(parent.matrixWorld).invert();
+    follow(points);
+    const goal = pad();
+    if (!contact) return goal;
+    goal.lerp(contact.point, contact.weight);
+    for (let step = 0; step < 8; step++) {
+      const error = goal.clone().sub(pad());
+      if (error.length() < 0.001) break;
+      reachPad(points, error);
+      follow(points);
+    }
+    return goal;
   }
   let best = { aim: new Vector3(), error: Infinity };
   let stalled = 0;
@@ -215,5 +282,5 @@ export function fingerChain(
     const p = distal.getWorldPosition(new Vector3());
     return Math.hypot(observed.x - p.x, observed.z - p.z);
   }
-  return { start, correct, settle, pad, configure, distalError, size };
+  return { start, correct, settle, pad, configure, distalError, size, trace };
 }

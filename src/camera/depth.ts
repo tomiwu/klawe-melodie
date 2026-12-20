@@ -5,6 +5,8 @@ import {
   type Raster,
 } from "../world/point-cloud";
 import type { Camera } from "../world/camera";
+import type { Output } from "../tracking/session";
+import { alignDepth, handSizes } from "../world/alignment";
 import { cameraMoved, environmentCloud } from "../world/environment-cloud";
 import { lift } from "../world/lift";
 import { handMask } from "./hand-mask";
@@ -62,6 +64,7 @@ export function videoObservations(
 ) {
   const colors = new Map<Side, number>();
   const environment = environmentCloud();
+  let sizes = handSizes();
   let pending: { camera?: Camera } | undefined;
   let current: Camera | undefined;
   let due = 0;
@@ -72,6 +75,7 @@ export function videoObservations(
   let unaligned: Camera | undefined;
   function reset() {
     environment.reset();
+    sizes = handSizes();
     colors.clear();
     pending = undefined;
     current = undefined;
@@ -161,8 +165,12 @@ export function videoObservations(
     if (!camera) return "unregistered";
     return unaligned === camera ? "calibrating" : "waiting";
   }
-  function reference(now: number) {
-    if (latest && now - latest.frame.atMs > 150) return latest.frame;
+  function align(output: Output | undefined, now: number) {
+    const cloud = read(output?.camera, now);
+    const frame = latest?.frame;
+    const age = now - (frame?.atMs ?? -Infinity);
+    const fresh = age >= 0 && age <= 500;
+    return alignDepth(output, fresh ? cloud : undefined, frame, sizes);
   }
   function depth(now: number) {
     if (raw && now >= raw.atMs && now - raw.atMs <= 1500) return raw;
@@ -172,7 +180,7 @@ export function videoObservations(
     submit,
     read,
     status,
-    reference,
+    align,
     depth,
     color: (side: Side) => colors.get(side),
   };

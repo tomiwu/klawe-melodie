@@ -20,6 +20,7 @@ export type Tip = Id & { measured: Joint; under: number | null };
 export type Hand = {
   side: Side;
   profile?: Proportions;
+  cloudAnchored?: boolean;
   seenMs?: number;
   state: "tracked" | "stale" | "lost";
   scale: number;

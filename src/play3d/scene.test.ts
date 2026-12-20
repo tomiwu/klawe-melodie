@@ -630,7 +630,7 @@ describe("viewpoints", () => {
     expect(play.camera.fov).toBe(FOV);
   });
 
-  it("uses RGB points as the hand surface and keeps model keys in the realistic view", () => {
+  it("overlays RGB points on the hand and keys in the realistic view", () => {
     const play = createPlayScene();
     const sample = {
       positionsMm: new Float32Array([0, 20, 0, 0, 0, 0]),
@@ -647,7 +647,7 @@ describe("viewpoints", () => {
       expect(points.material.opacity).toBeGreaterThanOrEqual(0.95);
       expect(points.material.depthTest).toBe(false);
       expect(points.material.depthWrite).toBe(false);
-      expect(play.handModels.visible).toBe(false);
+      expect(play.handModels.visible).toBe(view === "realistic");
       expect(play.models.visible).toBe(view === "realistic");
     }
     expect(play.skeleton.L.bones.renderOrder).toBeGreaterThan(
@@ -660,7 +660,7 @@ describe("viewpoints", () => {
     update(sample, false);
     expect(play.handModels.visible).toBe(true);
     update(sample, true);
-    expect(play.handModels.visible).toBe(false);
+    expect(play.handModels.visible).toBe(true);
     update(undefined, true);
     expect(play.handModels.visible).toBe(true);
     expect(points.visible).toBe(false);

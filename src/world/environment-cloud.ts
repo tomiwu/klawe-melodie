@@ -114,6 +114,7 @@ function merge(map: Grid, cloud: PixelCloud, mask?: Uint8Array) {
       positionsMm: positions.subarray(0, end),
       rgb: rgb.subarray(0, end),
       heightAt: cloud.heightAt,
+      surfaceAt: cloud.surfaceAt,
     },
   };
 }

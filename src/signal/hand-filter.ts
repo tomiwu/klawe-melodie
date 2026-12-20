@@ -132,10 +132,16 @@ function translation(last: Hand | undefined, hand: Hand, dt: number) {
 }
 
 function follow(track: Track, hand: Hand, dt: number): Hand {
+  if (hand.cloudAnchored !== track.last?.cloudAnchored) {
+    track.joints = bank();
+    track.tips = bank();
+  }
   track.origin += translation(track.last, hand, dt);
   const step = Math.max(MIN_STEP, MAX_SPEED * dt);
   const measured = track.tips(
-    hand.tips.map((tip) => bound(tip.measured)),
+    hand.tips.map((tip) =>
+      hand.cloudAnchored ? tip.measured : bound(tip.measured),
+    ),
     dt,
     step,
     track.origin,
@@ -143,7 +149,12 @@ function follow(track: Track, hand: Hand, dt: number): Hand {
   return {
     ...hand,
     scale: track.scale.next(hand.scale, dt),
-    joints: track.joints(hand.joints.map(boundJoint), dt, step, track.origin),
+    joints: track.joints(
+      hand.cloudAnchored ? hand.joints : hand.joints.map(boundJoint),
+      dt,
+      step,
+      track.origin,
+    ),
     tips: hand.tips.map((tip, i) => ({
       ...tip,
       measured: measured[i] as Joint,

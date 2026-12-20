@@ -1,59 +1,60 @@
-import type { HandFrame, Joint, Point } from "../camera/types";
+import type { HandFrame, Joint } from "../camera/types";
+import { liveSize, proportions } from "../hands3d/scan";
 import type { Hand, Output } from "../tracking/session";
-import { backProject, project, type Camera } from "./camera";
-import { toStage, toWorld } from "./keys";
-import { surfaceCue, type PointCloud } from "./point-cloud";
+import type { Camera } from "./camera";
+import { fitCloud } from "./hand-cloud-fit";
+import { pitchMm } from "./keys";
+import type { PointCloud } from "./point-cloud";
 
-function matches(
-  frame: HandFrame,
-  side: Hand["side"],
-  uv: Point,
-  index: number,
-) {
-  return frame.hands.some((h) => {
-    if (h.side !== side) return false;
-    const p = h.image?.[index];
-    return p && Math.hypot(p.x - uv.x, p.y - uv.y) < 0.009;
-  });
+export function handSizes() {
+  return { L: liveSize(), R: liveSize() };
+}
+
+function raySize(hand: Hand, size: ReturnType<typeof liveSize>) {
+  if (hand.profile) return hand;
+  const profile = size(
+    proportions(hand.joints, pitchMm),
+    hand.seenMs ?? hand,
+    false,
+  );
+  return profile ? { ...hand, profile } : hand;
 }
 
 function align(
   hand: Hand,
   camera: Camera,
-  cloud: PointCloud,
+  size: ReturnType<typeof liveSize>,
+  cloud?: PointCloud,
   reference?: HandFrame,
-) {
-  function adjust(point: Joint, index: number) {
-    const world = toWorld(point);
-    const pixel = project(camera, world);
-    const uv = {
-      x: pixel.x / camera.width,
-      y: pixel.y / camera.height,
-    };
-    if (reference && !matches(reference, hand.side, uv, index)) return point;
-    const thickness = index > 0 && index % 4 === 0 ? 12 : 9;
-    const y = surfaceCue(world.y, cloud.heightAt(uv), thickness);
-    if (y === world.y) return point;
-    const next = backProject(camera, pixel, Math.max(0, y));
-    return Number.isFinite(next.x) ? toStage(next) : point;
-  }
-  const joints = hand.joints.map(adjust);
+): Hand {
+  const joints = fitCloud(hand, camera, cloud, reference);
+  if (!joints || !cloud) return raySize(hand, size);
+  const sample = proportions(joints, pitchMm);
+  if (!sample) return raySize(hand, size);
+  const profile = hand.profile ?? size(sample, cloud, true);
   const tips = hand.tips.map((t) => ({
     ...t,
-    measured: joints[4 * t.finger] ?? adjust(t.measured, 4 * t.finger),
+    measured: joints[4 * t.finger] as Joint,
   }));
-  return { ...hand, joints, tips };
+  return { ...hand, profile, joints, tips, cloudAnchored: true };
 }
 
 export function alignDepth(
   output: Output | undefined,
   cloud: PointCloud | undefined,
   reference?: HandFrame,
+  sizes = handSizes(),
 ) {
   const camera = output?.camera;
-  if (!camera || !cloud || !output.registered) return output;
+  if (!camera || !output.registered) return output;
+  const hands = output.hands.map((hand) =>
+    hand.state === "tracked"
+      ? align(hand, camera, sizes[hand.side], cloud, reference)
+      : hand,
+  );
+  if (hands.every((h, i) => h === output.hands[i])) return output;
   return {
     ...output,
-    hands: output.hands.map((hand) => align(hand, camera, cloud, reference)),
+    hands,
   };
 }

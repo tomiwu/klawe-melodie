@@ -33,7 +33,6 @@ import {
   depthPixels,
   fixtureDepth,
 } from "./play3d/depth-map";
-import { alignDepth } from "./world/alignment";
 import { environmentCloud } from "./world/environment-cloud";
 import { board } from "./world/keys";
 import type { PointCloud } from "./world/point-cloud";
@@ -521,7 +520,9 @@ async function loadPlayView(
       const cloud = observations.read(camera, now);
       const output = replay3d.active()
         ? replay3d.output()
-        : alignDepth(source, cloud, observations.reference(now));
+        : live
+          ? observations.align(source, now)
+          : source;
       const smooth = calm.update(
         output,
         replay3d.active() ? replay3d.time() : now,
