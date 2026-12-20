@@ -12,21 +12,29 @@ import {
 
 const query = (text: string) => new URLSearchParams(text);
 
-it("lists the five step one signals in order with Polish labels", () => {
+it("lists the nine signals in order with Polish labels", () => {
   expect(SIGNAL_KEYS).toEqual([
     "midiPhysics",
     "anatomicalSpan",
     "bonePerspective",
     "scorePrior",
     "depthModel",
+    "handSilhouette",
+    "fingertipShadow",
+    "keyShading",
+    "opticalFlow",
   ]);
-  expect(SIGNALS.map((s) => s.step)).toEqual([1, 1, 1, 1, 1]);
+  expect(SIGNALS.map((s) => s.step)).toEqual([1, 1, 1, 1, 1, 2, 2, 2, 2]);
   expect(SIGNAL_KEYS.map((k) => pl.signals.items[k].label)).toEqual([
     "Fizyka MIDI",
     "Rozstaw dłoni",
     "Perspektywa kości",
     "Podpowiedź z nut",
     "Depth Anything",
+    "Sylwetka dłoni",
+    "Cień opuszka",
+    "Ruch klawisza",
+    "Przepływ optyczny",
   ]);
 });
 
@@ -37,6 +45,10 @@ it("sets the documented defaults", () => {
     bonePerspective: true,
     scorePrior: false,
     depthModel: false,
+    handSilhouette: true,
+    fingertipShadow: true,
+    keyShading: true,
+    opticalFlow: true,
   });
   expect(Object.values(BASELINE_SIGNALS).some(Boolean)).toBe(false);
 });
@@ -84,6 +96,25 @@ it("parses the signals list and lets a flag win over the list", () => {
     midiPhysics: true,
   });
   expect(panel).toBe(true);
+});
+
+it("parses the step two flags and list entries", () => {
+  const { signals } = parseSignals(
+    query(
+      "handSilhouette=0&keyShading=1&signals=-opticalFlow,-fingertipShadow",
+    ),
+  );
+  expect(signals).toMatchObject({
+    handSilhouette: false,
+    keyShading: true,
+    opticalFlow: false,
+    fingertipShadow: false,
+  });
+});
+
+it("gives every signal a Polish detail text", () => {
+  for (const key of SIGNAL_KEYS)
+    expect(pl.signals.items[key].detail.length).toBeGreaterThan(10);
 });
 
 it("opens the panel in debug mode and ignores empty list entries", () => {

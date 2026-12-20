@@ -18,6 +18,7 @@ import {
 } from "./notes/colours";
 import { drawFrame, drawGame, type GameScene } from "./render/blocks";
 import { toHandFrame, type RawResult } from "./camera/landmarks";
+import { visualCues } from "./camera/visual-cues";
 import { parseMessage } from "./midi/parse";
 import type { HandFrame } from "./camera/types";
 import { fixtureFrame } from "./camera/fixture";
@@ -137,6 +138,7 @@ const localCloud =
   ["localhost", "127.0.0.1"].includes(location.hostname);
 const parsedSignals = parseSignals(query);
 const signals = signalController(parsedSignals.signals);
+const cues = visualCues(signals.isOn);
 function makeObservations(
   infer?: Parameters<typeof videoObservations>[0],
   debugFlag?: boolean,
@@ -475,7 +477,10 @@ async function loadPlayView(
     let poses: Pose[] = [];
     const { handPipeline } = await import("./signal/pipeline");
     const { createReplay3d } = await import("./play3d/replay3d");
-    const calm = handPipeline(() => signals.isOn("midiPhysics"));
+    const calm = handPipeline(
+      () => signals.isOn("midiPhysics"),
+      cues.depression,
+    );
     const replay3d = createReplay3d((pitch, on) => {
       scene.mark(pitch, "pressed", on);
     });
@@ -2569,16 +2574,21 @@ async function openSource(
         );
         if (log.active())
           log.session().imageSize = [video.videoWidth, video.videoHeight];
+        const raster = capture(video);
+        const refined = cues.process(
+          raster,
+          frame,
+          detected?.registered ? detected.camera : undefined,
+        );
         publish({
           kind: "camera",
-          frame: { ...frame, atMs: log.time(frame.atMs) },
+          frame: { ...refined, atMs: log.time(frame.atMs) },
           imageSize: [video.videoWidth, video.videoHeight],
           raw,
           inferenceMs: log.time(nowMs),
           estimatedTime: metadata?.captureTime === undefined,
           ...(metadata && { presentedFrames: metadata.presentedFrames }),
         });
-        const raster = capture(video);
         if (raster)
           void observations.submit(
             raster,
@@ -2591,6 +2601,7 @@ async function openSource(
         return frame;
       },
       close: () => {
+        cues.reset();
         observations = makeObservations();
         landmarker.close();
         release();
@@ -2920,6 +2931,7 @@ function buildFingerCheck(container: HTMLElement) {
   let session: AbortController | null = null;
   function reset(keepBaseline = false) {
     latest = null;
+    cues.reset();
     mapping = keyboardMap(null, null);
     panel.reset(keepBaseline);
     check.reset?.();

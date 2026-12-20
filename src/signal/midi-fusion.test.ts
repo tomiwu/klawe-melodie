@@ -223,3 +223,42 @@ it("leaves the height weight out when physics is off", () => {
   fusion.update(frame, 0);
   expect(fusion.update(frame, 16).contact(R2)).not.toHaveProperty("height");
 });
+
+const finger = tip("R", 2, stage(60));
+const down = output([hand("R", [finger])], [matched(60, R2)]);
+const up = output([hand("R", [finger])], []);
+const seen = (value: number) =>
+  midiFusion(
+    () => false,
+    () => value,
+  );
+
+it("shortens the attack when the key shading confirms a press", () => {
+  const plain = midiFusion();
+  const shaded = seen(0.9);
+  plain.update(down, 0);
+  shaded.update(down, 0);
+  const a = plain.update(down, 16).contact(R2)?.weight ?? 0;
+  const b = shaded.update(down, 16).contact(R2)?.weight ?? 0;
+  expect(b).toBeGreaterThan(a);
+});
+
+it("shortens the release when the key shading shows the key is up", () => {
+  const plain = midiFusion();
+  const raised = seen(0);
+  for (const fusion of [plain, raised]) {
+    fusion.update(down, 0);
+    fusion.update(down, 100);
+    fusion.update(down, 200);
+  }
+  const a = plain.update(up, 216).contact(R2)?.weight ?? 0;
+  const b = raised.update(up, 216).contact(R2)?.weight ?? 0;
+  expect(a).toBeGreaterThan(0);
+  expect(b).toBeLessThan(a);
+});
+
+it("never makes a contact from key shading alone", () => {
+  const fusion = seen(1);
+  expect(fusion.update(up, 0).contact(R2)).toBeUndefined();
+  expect(fusion.update(up, 16).contact(R2)).toBeUndefined();
+});

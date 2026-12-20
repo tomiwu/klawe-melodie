@@ -57,3 +57,31 @@ it("keeps the key down without pinning a finger after the camera loses the hand"
   const back = pipeline.update(camera(4, 48, 3000), 48);
   expect(back.fusion.contact(finger)).toBeUndefined();
 });
+
+it("asks the key shading only for held contacts", () => {
+  const seen: number[] = [];
+  const pipeline = handPipeline(
+    () => false,
+    (pitch) => {
+      seen.push(pitch);
+      return undefined;
+    },
+  );
+  pipeline.update(empty, 0);
+  expect(seen).toEqual([]);
+  const point = { x: 4, y: 0, z: 3 };
+  const held = [
+    {
+      onSeq: 1,
+      pitch: 60,
+      frameMs: 0,
+      ranked: [],
+      chosen: { side: "R" as const, finger: 2 as const },
+      reason: "matched",
+      margin: null,
+      contact: point,
+    },
+  ];
+  pipeline.update({ ...empty, held }, 16);
+  expect(seen).toContain(60);
+});

@@ -1,4 +1,4 @@
-import type { Point, TrackedHand } from "../camera/types";
+import type { HandCue, Point, TrackedHand } from "../camera/types";
 import type { Proportions } from "../hands3d/scan";
 import type { Hand, Id } from "../tracking/session";
 import { foreshorten } from "./bone-perspective";
@@ -25,13 +25,28 @@ function floor(camera: Camera, p: Point) {
   return { height: 0, midi: white?.midi ?? null };
 }
 
+const CUE_WEIGHT = 0.3;
+
+function cued(values: number[], cue?: HandCue) {
+  const tips = cue?.tipHeightMm;
+  if (!tips) return values;
+  return values.map((v, i) => {
+    const seen = i > 0 && i % 4 === 0 ? tips[i / 4 - 1] : undefined;
+    if (seen === undefined) return v;
+    return Math.max(0, Math.min(130, v + (seen - v) * CUE_WEIGHT));
+  });
+}
+
 function heights(camera: Camera, h: TrackedHand) {
   const { x } = camera.angles;
   const relative =
     h.world?.map((p) => -1000 * (p.y * Math.cos(x) + p.z * Math.sin(x))) ?? [];
   const tips = relative.filter((_, i) => i > 0 && i % 4 === 0);
   const base = Math.min(...tips);
-  return relative.map((v) => Math.max(0, Math.min(130, v - base)));
+  return cued(
+    relative.map((v) => Math.max(0, Math.min(130, v - base))),
+    h.cue,
+  );
 }
 
 function levels(camera: Camera, h: TrackedHand, bone?: Proportions) {

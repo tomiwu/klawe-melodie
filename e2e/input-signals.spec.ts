@@ -8,6 +8,7 @@ import { installFakeMidi } from "./replay";
 
 const TOOLBAR = '[role="toolbar"][aria-label="Widok kamery 3D"]';
 const SHOT = "/workspace/kp44-input-bench/step1-toggles.png";
+const SHOT2 = "/workspace/kp44-input-bench/step2-toggles.png";
 
 async function open3d(page: Page, flags: string): Promise<void> {
   await installFakeMidi(page);
@@ -47,6 +48,10 @@ test("shows the Polish signal toggles in debug mode and flips each one", async (
     bonePerspective: "true",
     scorePrior: "false",
     depthModel: "true",
+    handSilhouette: "true",
+    fingertipShadow: "true",
+    keyShading: "true",
+    opticalFlow: "true",
   } as const;
   for (const key of SIGNAL_KEYS) {
     const button = signal(page, key);
@@ -112,4 +117,14 @@ test("saves a screenshot of the open panel on request", async ({ page }) => {
   await expect(signal(page, "depthModel")).toBeVisible();
   mkdirSync(dirname(SHOT), { recursive: true });
   await page.screenshot({ path: SHOT });
+});
+
+test("saves a screenshot of the step two toggles on request", async ({
+  page,
+}) => {
+  test.skip(process.env["SAVE_STEP2_SCREENSHOT"] !== "1");
+  await open3d(page, "&debug=1&signals=panel");
+  await expect(signal(page, "opticalFlow")).toBeVisible();
+  mkdirSync(dirname(SHOT2), { recursive: true });
+  await page.screenshot({ path: SHOT2 });
 });

@@ -32,12 +32,30 @@ export function exact(held: readonly Decision[]) {
   return wanted;
 }
 
-function ease(weight: number, goal: number, dt: number, attack: number) {
-  const tau = goal > weight ? attack : RELEASE_SECONDS;
+export type Depression = (pitch: number) => number | undefined;
+
+const PRESSED = 0.5;
+const RAISED = 0.1;
+const FASTER = 0.7;
+
+function attackWith(attack: number, seen: number | undefined) {
+  return seen !== undefined && seen >= PRESSED ? attack * FASTER : attack;
+}
+
+function releaseWith(seen: number | undefined) {
+  return seen !== undefined && seen <= RAISED
+    ? RELEASE_SECONDS * FASTER
+    : RELEASE_SECONDS;
+}
+
+function ease(weight: number, goal: number, dt: number, tau: number) {
   return weight + (goal - weight) * (1 - Math.exp(-dt / tau));
 }
 
-export function midiFusion(physics: () => boolean = () => false) {
+export function midiFusion(
+  physics: () => boolean = () => false,
+  depression: Depression = () => undefined,
+) {
   const envelopes = new Map<string, Envelope>();
   let clock = Number.NaN;
   function release(
@@ -47,7 +65,8 @@ export function midiFusion(physics: () => boolean = () => false) {
   ) {
     for (const [key, envelope] of envelopes) {
       if (wanted.has(key)) continue;
-      const weight = ease(envelope.weight, 0, dt, ATTACK_SECONDS);
+      const tau = releaseWith(depression(envelope.pitch));
+      const weight = ease(envelope.weight, 0, dt, tau);
       if (weight < FLOOR || held.some((d) => d.pitch === envelope.pitch))
         envelopes.delete(key);
       else envelope.weight = weight;
@@ -58,7 +77,8 @@ export function midiFusion(physics: () => boolean = () => false) {
     release(wanted, held, dt);
     for (const [key, target] of wanted) {
       const attack = attackFor(on, target.velocity);
-      const weight = ease(envelopes.get(key)?.weight ?? 0, 1, dt, attack);
+      const tau = attackWith(attack, depression(target.pitch));
+      const weight = ease(envelopes.get(key)?.weight ?? 0, 1, dt, tau);
       envelopes.set(key, { ...target, weight });
     }
   }

@@ -16,11 +16,20 @@ Step 1 has five signals:
 - `scorePrior`, off by default. An upcoming note of the song can add at most 0.05 to the score of the expected finger. The bonus applies only when that finger is already within reach. The margin test uses the scores without the bonus. The bonus can change the order of candidates. It cannot change the result from `ambiguous`, `range`, `busy`, `missing` or `stale` to `matched`. It cannot make a contact point.
 - `depthModel`, on by default when `cloud=local`, `cloud=fixture` or `depth=1`. When it is off, the app sends no depth request, drops the current depth data and hides the depth map and the point cloud. When it is on again, the app continues.
 
+Step 2 has four signals. All are on by default. Each one needs a camera frame with a real hand observation. A cue only refines the height, the speed, the presence or the timing of that observation. A cue never makes a hand, a contact or a score for a learner finger.
+
+- `handSilhouette`. The app keeps a reference frame of the empty keyboard. It updates the reference only from camera frames with no hand, and it needs 3 such frames before it is ready. The silhouette is the set of pixels where the luminance and chroma differ from the reference by more than 48. A 3x3 open and a 3x3 close remove noise. A hand with less than 20 percent of its landmarks inside the silhouette is dropped. The step is skipped when the silhouette covers 60 percent of the frame or more.
+- `fingertipShadow`. For a fingertip over a white key, the app looks at 6 rings of radius 1 to 6 pixels around the fingertip. The ring with the strongest darkening against the reference gives the gap in mm. There must be a darkening of 0.10 or more, and it must be at least 0.04 stronger than the outer ring. If not, there is no estimate. The estimate is at most 45 mm. `lift` moves the fingertip height toward the estimate with a weight of 0.3.
+- `keyShading`. For each key, the app measures the luminance drop against the reference on the far edge and the two side edges of the key. Pixels in the silhouette are skipped. The drop is scaled to a value from 0 to 1. A MIDI contact that already exists gets an attack time that is 0.7 times shorter when the value is 0.5 or more. It gets a release time that is 0.7 times shorter when the value is 0.1 or less. Without a MIDI contact, the value has no effect.
+- `opticalFlow`. A Lucas-Kanade tracker with 2 pyramid levels follows the 21 landmarks between two camera frames. The result is a velocity for each landmark. When a hand that was seen in the previous frame is missing, the tracker moves its last landmarks by the flow for at most 2 frames. It needs flow for 70 percent of the landmarks. A hand that was never seen is never made.
+
+The app resets the reference and the tracker when the camera closes or the calibration resets. When a signal is off, the app skips its work and the cue has no effect.
+
 The detector does not read any signal unless the caller gives it a function for the signals. Without that function, all Step 1 algorithms are off.
 
 ## Query parameters
 
-Use `?midiPhysics=0|1`, `?anatomicalSpan=0|1`, `?bonePerspective=0|1`, `?scorePrior=0|1` and `?depthModel=0|1` for single signals. Use `?signals=` with a list that is separated by commas. An entry `name` or `+name` turns a signal on, `-name` turns it off, and `panel` opens the panel. A single parameter has priority over the list. `?debug=1` opens the panel.
+Use `?midiPhysics=0|1`, `?anatomicalSpan=0|1`, `?bonePerspective=0|1`, `?scorePrior=0|1`, `?depthModel=0|1`, `?handSilhouette=0|1`, `?fingertipShadow=0|1`, `?keyShading=0|1` and `?opticalFlow=0|1` for single signals. Use `?signals=` with a list that is separated by commas. An entry `name` or `+name` turns a signal on, `-name` turns it off, and `panel` opens the panel. A single parameter has priority over the list. `?debug=1` opens the panel.
 
 ## Panel
 

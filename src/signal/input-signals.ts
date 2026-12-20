@@ -15,6 +15,10 @@ export const SIGNALS = [
   { key: "bonePerspective", step: 1, on: () => true },
   { key: "scorePrior", step: 1, on: () => false },
   { key: "depthModel", step: 1, on: depthAvailable },
+  { key: "handSilhouette", step: 2, on: () => true },
+  { key: "fingertipShadow", step: 2, on: () => true },
+  { key: "keyShading", step: 2, on: () => true },
+  { key: "opticalFlow", step: 2, on: () => true },
 ] as const satisfies readonly SignalDefinition[];
 
 export type SignalKey = (typeof SIGNALS)[number]["key"];

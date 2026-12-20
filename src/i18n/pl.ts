@@ -309,6 +309,26 @@ export const pl = {
         label: "Depth Anything",
         detail: "Lokalna mapa głębi i chmura punktów z kamery.",
       },
+      handSilhouette: {
+        label: "Sylwetka dłoni",
+        detail:
+          "Porównuje obraz z pustą klawiaturą i odrzuca dłonie bez pokrycia w obrazie.",
+      },
+      fingertipShadow: {
+        label: "Cień opuszka",
+        detail:
+          "Szacuje wysokość opuszka z cienia na białym klawiszu. Nie tworzy dotyku.",
+      },
+      keyShading: {
+        label: "Ruch klawisza",
+        detail:
+          "Przyciemnienie krawędzi klawisza wzmacnia czas MIDI. Nie zastępuje nuty.",
+      },
+      opticalFlow: {
+        label: "Przepływ optyczny",
+        detail:
+          "Wygładza ruch punktów dłoni i na 2 klatki zastępuje zgubiony punkt.",
+      },
     },
   },
   play3d: {
