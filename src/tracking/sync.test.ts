@@ -44,8 +44,10 @@ it("reports no video for a session without a video start", () => {
     c4TimesMs: [],
     videoFrames: 0,
     secondaryVideoFrames: 0,
-    videoDelayMs: null,
-    secondaryVideoDelayMs: null,
+    videoStartOffsetMs: null,
+    secondaryVideoStartOffsetMs: null,
+    syncErrorMs: null,
+    alignmentMeasured: false,
     cameraFps: null,
     status: "no_video",
   });
@@ -64,7 +66,7 @@ it("counts only C4 note-on events and needs three of them", () => {
   expect(summary.status).toBe("needs_c4");
 });
 
-it("is ready with three strikes and derives delays and frame rate", () => {
+it("records markers with three strikes and derives offsets and frame rate", () => {
   const entries = [
     note(1, 60, "noteOn"),
     note(2, 60, "noteOn"),
@@ -85,10 +87,12 @@ it("is ready with three strikes and derives delays and frame rate", () => {
     c4Strikes: 3,
     videoFrames: 3,
     secondaryVideoFrames: 1,
-    videoDelayMs: 40,
-    secondaryVideoDelayMs: 75,
+    videoStartOffsetMs: 40,
+    secondaryVideoStartOffsetMs: 75,
+    syncErrorMs: null,
+    alignmentMeasured: false,
     cameraFps: 10,
-    status: "ready",
+    status: "markers_recorded",
   });
 });
 

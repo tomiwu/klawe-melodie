@@ -5,10 +5,12 @@ export type SyncSummary = {
   c4TimesMs: number[];
   videoFrames: number;
   secondaryVideoFrames: number;
-  videoDelayMs: number | null;
-  secondaryVideoDelayMs: number | null;
+  videoStartOffsetMs: number | null;
+  secondaryVideoStartOffsetMs: number | null;
+  syncErrorMs: null;
+  alignmentMeasured: false;
   cameraFps: number | null;
-  status: "ready" | "needs_c4" | "no_video";
+  status: "no_video" | "needs_c4" | "markers_recorded";
 };
 
 const C4 = 60;
@@ -36,7 +38,7 @@ function fps(times: number[]) {
 
 function status(session: Session, strikes: number): SyncSummary["status"] {
   if (session.videoStartMs === undefined) return "no_video";
-  return strikes >= REQUIRED_STRIKES ? "ready" : "needs_c4";
+  return strikes >= REQUIRED_STRIKES ? "markers_recorded" : "needs_c4";
 }
 
 export function summarizeSync(session: Session): SyncSummary {
@@ -52,11 +54,13 @@ export function summarizeSync(session: Session): SyncSummary {
     c4TimesMs: c4.map((e) => e.receivedMs),
     videoFrames: frames.length,
     secondaryVideoFrames: secondary.length,
-    videoDelayMs: delay(session.videoStartMs, session.sessionStartMs),
-    secondaryVideoDelayMs: delay(
+    videoStartOffsetMs: delay(session.videoStartMs, session.sessionStartMs),
+    secondaryVideoStartOffsetMs: delay(
       session.secondaryVideoStartMs,
       session.sessionStartMs,
     ),
+    syncErrorMs: null,
+    alignmentMeasured: false,
     cameraFps: fps(frames),
     status: status(session, c4.length),
   };

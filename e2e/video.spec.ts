@@ -242,18 +242,23 @@ test("live sync status and a second camera are saved with the session", async ({
     [...strike(0), ...strike(100), ...strike(200)],
   );
   await expect(status).toContainText("Uderzenia C4: 3/3");
-  await expect(status).toContainText("Synchronizacja gotowa");
-  await expect(status).toContainText("Przesunięcie MIDI-wideo");
+  await expect(status).toContainText(
+    "Znaczniki C4 zapisane – synchronizacja niezweryfikowana",
+  );
+  await expect(status).toContainText("Opóźnienie startu kamery");
+  await expect(status).toContainText(
+    "Błąd synchronizacji: niezmierzony (analiza offline)",
+  );
   await expect
     .poll(() => page.evaluate(() => document.body.dataset["sessionRecording"]))
     .toBe("true");
   await expect(status).toContainText(/Kamera: \d/);
-  await panel.screenshot({ path: `${SHOTS}/recording-panel-sync.png` });
+  await panel.screenshot({ path: `${SHOTS}/recording-panel-sync-unverified.png` });
   await click("Zatrzymaj sesję");
   const buttons = ["Zapisz sesję", "Zapisz wideo", "Zapisz wideo 2"];
   for (const name of buttons)
     await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
-  await panel.screenshot({ path: `${SHOTS}/recording-panel-saved.png` });
+  await panel.screenshot({ path: `${SHOTS}/recording-panel-saved-unverified.png` });
   const save = async (name: string) => {
     const download = page.waitForEvent("download");
     await click(name);
@@ -267,8 +272,10 @@ test("live sync status and a second camera are saved with the session", async ({
   const session = readSession(readFileSync(await json.path(), "utf8"));
   expect(session.syncSummary).toMatchObject({
     c4Strikes: 3,
-    status: "ready",
-    secondaryVideoDelayMs: expect.any(Number),
+    status: "markers_recorded",
+    syncErrorMs: null,
+    alignmentMeasured: false,
+    secondaryVideoStartOffsetMs: expect.any(Number),
   });
   expect(session.syncSummary?.c4TimesMs).toHaveLength(3);
   expect(session.secondaryCameraLabel).toBe("Mock second camera");

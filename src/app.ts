@@ -76,7 +76,7 @@ interface AppDeps {
   bus: NoteBus;
   render: (view: View) => void;
   onMidiIn: (count: number) => void;
-  onRawNote?: (data: Uint8Array, stamp: number) => void;
+  onRawNote?: (data: Uint8Array, stamp: number, rawStamp?: number) => void;
   onSound?: (
     source: "midi" | "synth",
     data: readonly number[],
@@ -156,7 +156,7 @@ export function createApp(deps: AppDeps): App {
   });
   const bindInput = createInputBinder((data, stamp) => {
     const event = midiToNoteEvent(data);
-    deps.onRawNote?.(data, stamp ?? deps.clock.now());
+    deps.onRawNote?.(data, stamp ?? deps.clock.now(), stamp);
     monitor.add("in", deps.clock.now(), data);
     drawMonitor();
     received += 1;
