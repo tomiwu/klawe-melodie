@@ -402,6 +402,11 @@ async function loadPlayView(
           ? cue()
           : null,
       renderer,
+      controls: {
+        update: () => {
+          orbit.update();
+        },
+      },
       surface: {
         cssSize: () => ({
           width: container.clientWidth,
@@ -424,6 +429,45 @@ async function loadPlayView(
     });
     for (const pitch of liveTargets) scene.mark(pitch, "target", true);
     const pointer = createPointerKeys({ pick: view.pick, input });
+    const { createOrbit } = await import("./play3d/orbit");
+    const { VIEWPOINTS } = await import("./play3d/camera");
+    const buttons = new Map<string, HTMLElement>();
+    const showPressed = (active: string): void => {
+      for (const [name, button] of buttons)
+        button.setAttribute("aria-pressed", String(name === active));
+    };
+    const orbit = createOrbit({
+      camera: scene.camera,
+      element: canvas,
+      scene,
+      onFree: () => {
+        showPressed("free");
+      },
+      onDrag: pointer.releaseAll,
+    });
+    const toolbar = document.createElement("div");
+    toolbar.className = "viewpoints";
+    toolbar.setAttribute("role", "toolbar");
+    toolbar.setAttribute("aria-label", pl.play3d.viewpointsLabel);
+    for (const name of VIEWPOINTS) {
+      const button = makeText(
+        "button",
+        `viewpoint-${name}`,
+        pl.play3d.viewpoints[name],
+      );
+      button.addEventListener("click", () => {
+        orbit.applyPreset(
+          name,
+          canvas.clientWidth / Math.max(canvas.clientHeight, 1),
+        );
+        showPressed(name);
+      });
+      buttons.set(name, button);
+      toolbar.append(button);
+    }
+    toolbar.append(makeText("p", "orbit-hint", pl.play3d.orbitHint));
+    showPressed("top");
+    container.append(toolbar);
     const locate = (event: PointerEvent): { x: number; y: number } =>
       toNdc(
         { x: event.clientX, y: event.clientY },

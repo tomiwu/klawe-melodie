@@ -5,9 +5,20 @@ import {
   FOV,
   KEYBOARD_BACK_Z,
   KEYBOARD_FRONT_Z,
+  VIEWPOINTS,
   VISIBLE_LANE_LENGTH,
   fitCamera,
+  fitViewpoint,
+  type CameraPose,
 } from "./camera";
+
+function elevationOf(pose: CameraPose): number {
+  const run = Math.hypot(
+    pose.position.x - pose.target.x,
+    pose.position.z - pose.target.z,
+  );
+  return (Math.atan2(pose.position.y - pose.target.y, run) * 180) / Math.PI;
+}
 
 function cameraFor(aspect: number): PerspectiveCamera {
   const fit = fitCamera(aspect);
@@ -83,5 +94,71 @@ describe("camera distance", () => {
 
   it("survives an aspect ratio of zero", () => {
     expect(Number.isFinite(fitCamera(0).distance)).toBe(true);
+  });
+});
+
+describe("viewpoints", () => {
+  const ASPECTS = [LANDSCAPE, PORTRAIT, 1, 4] as const;
+
+  it("lists four viewpoints with top first", () => {
+    expect(VIEWPOINTS).toEqual(["top", "player", "side", "front"]);
+  });
+
+  it.each(ASPECTS)("keeps the top view equal to the fitted camera, %s", (a) => {
+    const pose = fitViewpoint("top", a);
+    expect(pose).toEqual({ ...fitCamera(a), fov: FOV });
+  });
+
+  it.each(ASPECTS)("frames every corner of each preset, %s", (aspect) => {
+    for (const viewpoint of ["player", "side", "front"] as const) {
+      const pose = fitViewpoint(viewpoint, aspect);
+      const camera = new PerspectiveCamera(pose.fov, aspect, 1, 600);
+      camera.position.set(pose.position.x, pose.position.y, pose.position.z);
+      camera.lookAt(pose.target.x, pose.target.y, pose.target.z);
+      camera.updateMatrixWorld(true);
+      for (const x of [-14, 22])
+        for (const z of [KEYBOARD_BACK_Z - 3, KEYBOARD_FRONT_Z]) {
+          const p = new Vector3(x, 0, z).project(camera);
+          expect(Math.abs(p.x)).toBeLessThanOrEqual(1);
+          expect(Math.abs(p.y)).toBeLessThanOrEqual(1);
+        }
+    }
+  });
+
+  it("looks from the player side, down at about 30 degrees", () => {
+    const pose = fitViewpoint("player", LANDSCAPE);
+    expect(pose.position.z).toBeGreaterThan(pose.target.z);
+    expect(pose.position.x).toBeCloseTo(pose.target.x, 5);
+    expect(elevationOf(pose)).toBeGreaterThan(28);
+    expect(elevationOf(pose)).toBeLessThan(32);
+    expect(pose.fov).toBeGreaterThanOrEqual(36);
+    expect(pose.fov).toBeLessThanOrEqual(40);
+  });
+
+  it("looks from the treble side, outside the right cheek", () => {
+    const pose = fitViewpoint("side", LANDSCAPE);
+    expect(pose.position.x).toBeGreaterThan(22.5);
+    expect(pose.position.z).toBeGreaterThan(pose.target.z);
+    expect(elevationOf(pose)).toBeGreaterThan(16);
+    expect(elevationOf(pose)).toBeLessThan(20);
+    expect(pose.fov).toBe(35);
+  });
+
+  it("looks from behind the keyboard toward the player", () => {
+    const pose = fitViewpoint("front", LANDSCAPE);
+    expect(pose.position.z).toBeLessThan(pose.target.z);
+    expect(pose.position.x).toBeCloseTo(pose.target.x, 5);
+    expect(elevationOf(pose)).toBeGreaterThan(24);
+    expect(elevationOf(pose)).toBeLessThan(28);
+    expect(pose.fov).toBe(36);
+  });
+
+  it("moves back in portrait and survives a zero aspect", () => {
+    for (const viewpoint of ["player", "side", "front"] as const) {
+      expect(fitViewpoint(viewpoint, PORTRAIT).distance).toBeGreaterThan(
+        fitViewpoint(viewpoint, LANDSCAPE).distance,
+      );
+      expect(Number.isFinite(fitViewpoint(viewpoint, 0).distance)).toBe(true);
+    }
   });
 });

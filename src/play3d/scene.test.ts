@@ -18,7 +18,7 @@ import { colourOf } from "../notes/colours";
 import { keyX } from "../hand/layout";
 import { board, keyAt, pitchMm, toStage } from "../world/keys";
 import { stageX } from "./keyboard";
-import { KEYBOARD_BACK_Z } from "./camera";
+import { FOV, KEYBOARD_BACK_Z, fitViewpoint } from "./camera";
 import { HIT_Z, UNITS_PER_SECOND } from "./timing";
 import { padColour } from "./track";
 import {
@@ -570,5 +570,66 @@ describe("body", () => {
   it("has a satin black chassis with metallic trim", () => {
     expect(parts("15171d")).toHaveLength(3);
     expect(parts("2c3038")[0]?.material.metalness).toBe(0.45);
+  });
+});
+
+describe("viewpoints", () => {
+  const roomOf = (play: ReturnType<typeof createPlayScene>) =>
+    play.scene.children[0];
+
+  it("starts on the top view with the room hidden", () => {
+    const play = createPlayScene();
+    expect(play.viewpoint()).toBe("top");
+    expect(roomOf(play)?.visible).toBe(false);
+    expect(play.camera.fov).toBe(FOV);
+  });
+
+  it("applies each preset on fit and shows the room", () => {
+    const play = createPlayScene();
+    for (const viewpoint of ["player", "side", "front"] as const) {
+      play.setViewpoint(viewpoint);
+      play.fit(16 / 9);
+      const pose = fitViewpoint(viewpoint, 16 / 9);
+      expect(play.viewpoint()).toBe(viewpoint);
+      expect(play.camera.fov).toBe(pose.fov);
+      expect(play.camera.aspect).toBeCloseTo(16 / 9, 5);
+      expect(play.camera.position.x).toBeCloseTo(pose.position.x, 5);
+      expect(play.camera.position.y).toBeCloseTo(pose.position.y, 5);
+      expect(play.target()).toEqual(pose.target);
+      expect(roomOf(play)?.visible).toBe(true);
+    }
+  });
+
+  it("returns to the exact top view", () => {
+    const play = createPlayScene();
+    play.fit(16 / 9);
+    const before = play.camera.position.clone();
+    play.setViewpoint("front");
+    play.fit(16 / 9);
+    play.setViewpoint("top");
+    play.fit(16 / 9);
+    expect(play.camera.position.distanceTo(before)).toBeCloseTo(0, 5);
+    expect(roomOf(play)?.visible).toBe(false);
+  });
+
+  it("keeps the camera in free mode and still follows the aspect", () => {
+    const play = createPlayScene();
+    play.setViewpoint("player");
+    play.fit(2);
+    play.setFreeCamera();
+    play.camera.position.set(3, 9, 12);
+    play.fit(1.2);
+    expect(play.viewpoint()).toBe("free");
+    expect(play.camera.aspect).toBe(1.2);
+    expect(play.camera.position.toArray()).toEqual([3, 9, 12]);
+    expect(roomOf(play)?.visible).toBe(true);
+  });
+
+  it("keeps picking the same key in a preset", () => {
+    const play = createPlayScene();
+    play.setViewpoint("player");
+    play.fit(16 / 9);
+    const ndc = new Vector3(stageX(64), 0, 2).project(play.camera);
+    expect(play.pick(ndc.x, ndc.y)).toBe(64);
   });
 });

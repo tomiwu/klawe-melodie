@@ -40,7 +40,8 @@ import type { HandCue } from "../hand/guide";
 import type { HandPose } from "../hand/motion";
 import { NO_BADGES, createBadges, type BadgeSet } from "./badges";
 import { createBarPool, type BarInfo, type BarPoolOptions } from "./bars";
-import { FOV, KEYBOARD_BACK_Z, fitCamera } from "./camera";
+import { FOV, KEYBOARD_BACK_Z, fitViewpoint, type Viewpoint } from "./camera";
+import { buildRoom } from "./room";
 import { contactShadows } from "./contact-shadows";
 import { barFrameOf } from "./frame";
 import type { CanvasSource } from "./canvas-source";
@@ -91,6 +92,10 @@ export interface PlayScene {
   hand: () => HandState;
   pads: () => PadState[];
   fit: (aspect: number) => void;
+  viewpoint: () => Viewpoint | "free";
+  setViewpoint: (next: Viewpoint) => void;
+  setFreeCamera: () => void;
+  target: () => { x: number; y: number; z: number };
   pick: (x: number, y: number) => number | null;
 }
 
@@ -407,7 +412,9 @@ export function createPlayScene(options: PlayOptions = {}): PlayScene {
   const hand = createHand(badges);
   const opacity = handOpacity();
   opacity.add(hand.group);
+  const room = buildRoom();
   scene.add(
+    room,
     keyboard.group,
     buildBody(),
     lanes.group,
@@ -418,16 +425,32 @@ export function createPlayScene(options: PlayOptions = {}): PlayScene {
   );
   const camera = new PerspectiveCamera(FOV, 1, 1, 600);
   const raycaster = new Raycaster();
+  let current: Viewpoint | "free" = "top";
+  let lookAt = { x: centreX, y: 0, z: 0 };
 
   const fit = (aspect: number): void => {
-    const { target, position } = fitCamera(aspect);
     camera.aspect = aspect;
-    camera.position.set(position.x, position.y, position.z);
-    camera.lookAt(target.x, target.y, target.z);
+    if (current !== "free") {
+      const pose = fitViewpoint(current, aspect);
+      lookAt = { ...pose.target };
+      camera.fov = pose.fov;
+      camera.position.set(pose.position.x, pose.position.y, pose.position.z);
+      camera.lookAt(lookAt.x, lookAt.y, lookAt.z);
+    }
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld(true);
   };
   fit(1);
+
+  const setViewpoint = (next: Viewpoint): void => {
+    current = next;
+    room.visible = next !== "top";
+    fit(camera.aspect);
+  };
+  const setFreeCamera = (): void => {
+    current = "free";
+    room.visible = true;
+  };
 
   const target = new MeshBasicMaterial({ color: "#ffcb19", toneMapped: false });
   const materials = {
@@ -500,6 +523,10 @@ export function createPlayScene(options: PlayOptions = {}): PlayScene {
     hand: hand.state,
     pads: shared.track.states,
     fit,
+    viewpoint: () => current,
+    setViewpoint,
+    setFreeCamera,
+    target: () => ({ ...lookAt }),
     pick,
   };
 }

@@ -25,6 +25,7 @@ interface PlayViewDeps {
   clock: { now: () => number };
   requestFrame: (callback: () => void) => number;
   cancelFrame: (id: number) => void;
+  controls?: { update: () => void };
 }
 
 export interface PlayView {
@@ -59,6 +60,7 @@ export function createPlayView(deps: PlayViewDeps): PlayView {
       moveHand(frame.nowMs);
       deps.scene.update(game, frame.nowMs);
       deps.scene.fit(frame.size.width / Math.max(frame.size.height, 1));
+      deps.controls?.update();
       deps.renderer.render(deps.scene.scene, deps.scene.camera);
     },
   });

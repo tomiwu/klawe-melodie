@@ -253,12 +253,16 @@ test("live sync status and a second camera are saved with the session", async ({
     .poll(() => page.evaluate(() => document.body.dataset["sessionRecording"]))
     .toBe("true");
   await expect(status).toContainText(/Kamera: \d/);
-  await panel.screenshot({ path: `${SHOTS}/recording-panel-sync-unverified.png` });
+  await panel.screenshot({
+    path: `${SHOTS}/recording-panel-sync-unverified.png`,
+  });
   await click("Zatrzymaj sesję");
   const buttons = ["Zapisz sesję", "Zapisz wideo", "Zapisz wideo 2"];
   for (const name of buttons)
     await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
-  await panel.screenshot({ path: `${SHOTS}/recording-panel-saved-unverified.png` });
+  await panel.screenshot({
+    path: `${SHOTS}/recording-panel-saved-unverified.png`,
+  });
   const save = async (name: string) => {
     const download = page.waitForEvent("download");
     await click(name);
