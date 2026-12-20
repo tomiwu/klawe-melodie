@@ -167,3 +167,59 @@ it("releases when the output goes away and on reset", () => {
   fusion.reset();
   expect(fusion.update(undefined, at + 32).contact(R2)).toBeUndefined();
 });
+
+function strikeOutput(velocity: number) {
+  const near = tip("R", 2, stage(60));
+  return output([hand("R", [near])], [{ ...matched(60, R2), velocity }]);
+}
+
+function weightAfter(velocity: number, physics: boolean) {
+  const fusion = midiFusion(() => physics);
+  const frame = strikeOutput(velocity);
+  fusion.update(frame, 0);
+  return fusion.update(frame, 16).contact(R2)?.weight ?? Number.NaN;
+}
+
+it("attacks faster for hard strikes only when physics is on", () => {
+  const fixed = weightAfter(64, false);
+  expect(weightAfter(127, false)).toBe(fixed);
+  expect(weightAfter(127, true)).toBeGreaterThan(fixed);
+  expect(weightAfter(1, true)).toBeLessThan(fixed);
+  expect(weightAfter(127, true)).toBeGreaterThan(weightAfter(40, true));
+});
+
+it("keeps the fixed attack for a decision without velocity", () => {
+  const frame = output(
+    [hand("R", [tip("R", 2, stage(60))])],
+    [matched(60, R2)],
+  );
+  const weight = (physics: boolean) => {
+    const fusion = midiFusion(() => physics);
+    fusion.update(frame, 0);
+    return fusion.update(frame, 16).contact(R2)?.weight;
+  };
+  expect(weight(true)).toBe(weight(false));
+});
+
+it("pulls the contact height hard on note on and releases it smoothly", () => {
+  const fusion = midiFusion(() => true);
+  const frame = strikeOutput(100);
+  fusion.update(frame, 0);
+  const pressed = fusion.update(frame, 16).contact(R2);
+  expect(pressed?.height).toBe(1);
+  expect(pressed?.point.y).toBe(keyContact(60, stage(60)).y);
+  const idle = output([hand("R", [tip("R", 2, stage(60))])], []);
+  const heights = [32, 48, 64, 80, 96].map(
+    (ms) => fusion.update(idle, ms).contact(R2)?.height ?? 0,
+  );
+  expect(heights[0]).toBeLessThanOrEqual(1);
+  expect(heights.at(-1)).toBeLessThan(heights[0] ?? 0);
+  expect(heights.at(-1)).toBeGreaterThan(0);
+});
+
+it("leaves the height weight out when physics is off", () => {
+  const fusion = midiFusion();
+  const frame = strikeOutput(100);
+  fusion.update(frame, 0);
+  expect(fusion.update(frame, 16).contact(R2)).not.toHaveProperty("height");
+});

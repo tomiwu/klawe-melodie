@@ -28,6 +28,7 @@ export type Hand = {
 };
 type Choice = Id & { distanceW: number; score: number };
 export type Decision = {
+  velocity?: number;
   onSeq: number;
   pitch: number;
   frameMs: number | null;

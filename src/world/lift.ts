@@ -1,5 +1,7 @@
 import type { Point, TrackedHand } from "../camera/types";
+import type { Proportions } from "../hands3d/scan";
 import type { Hand, Id } from "../tracking/session";
+import { foreshorten } from "./bone-perspective";
 import { backProject, type Camera } from "./camera";
 import { board, keyContact, pitchMm, toStage } from "./keys";
 import { pixel } from "./registration";
@@ -32,13 +34,22 @@ function heights(camera: Camera, h: TrackedHand) {
   return relative.map((v) => Math.max(0, Math.min(130, v - base)));
 }
 
+function levels(camera: Camera, h: TrackedHand, bone?: Proportions) {
+  const base = heights(camera, h);
+  if (!bone) return base;
+  const plane = (h.image ?? []).map((p, i) =>
+    backProject(camera, pixel(camera, p), base[i] ?? 0),
+  );
+  return foreshorten(plane, base, bone);
+}
+
 function sideOf(joints: Point[], fallback: Hand["side"]) {
   const span = (joints[17]?.x ?? 0) - (joints[5]?.x ?? 0);
   return Math.abs(span) < 0.35 ? fallback : span > 0 ? "R" : "L";
 }
 
-export function lift(camera: Camera, h: TrackedHand): Hand {
-  const height = heights(camera, h);
+export function lift(camera: Camera, h: TrackedHand, bone?: Proportions): Hand {
+  const height = levels(camera, h, bone);
   const at = (p: Point, i: number) => {
     const uv = pixel(camera, p);
     const base = floor(camera, uv);

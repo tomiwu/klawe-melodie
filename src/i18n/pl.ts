@@ -156,6 +156,7 @@ export const pl = {
       ambiguous: "niejednoznaczne",
       range: "poza zasięgiem",
       busy: "zajęte palce",
+      anatomy: "niemożliwy rozstaw palców",
     },
   },
   appTitle: "Klawe Melodie",
@@ -278,6 +279,36 @@ export const pl = {
       noCamera: "Nie znaleziono kamery. Gramy bez sprawdzania palców.",
       denied: "Brak zgody na kamerę. Gramy bez sprawdzania palców.",
       model: "Nie udało się wczytać sprawdzania palców. Gramy bez niego.",
+    },
+  },
+  signals: {
+    panel: "Sygnały",
+    label: "Sygnały wejściowe",
+    items: {
+      midiPhysics: {
+        label: "Fizyka MIDI",
+        detail:
+          "Siła uderzenia z MIDI przyspiesza kontakt palca i opuszcza palec na klawisz.",
+      },
+      anatomicalSpan: {
+        label: "Rozstaw dłoni",
+        detail:
+          "Odrzuca akordy, których nie da się zagrać dłonią o zmierzonych proporcjach.",
+      },
+      bonePerspective: {
+        label: "Perspektywa kości",
+        detail:
+          "Odtwarza wysokość palców ze skrócenia perspektywicznego zmierzonych kości.",
+      },
+      scorePrior: {
+        label: "Podpowiedź z nut",
+        detail:
+          "Nuty tylko rozstrzygają remisy. Nigdy nie potwierdzają dotyku palca.",
+      },
+      depthModel: {
+        label: "Depth Anything",
+        detail: "Lokalna mapa głębi i chmura punktów z kamery.",
+      },
     },
   },
   play3d: {

@@ -66,6 +66,7 @@ export function videoObservations(
     | { cloud: PointCloud; frame: HandFrame; camera: Camera; readyAtMs: number }
     | undefined;
   let unavailable = false;
+  let active = true;
   let unaligned: Camera | undefined;
   function calibrate(
     raster: Raster,
@@ -87,7 +88,7 @@ export function videoObservations(
       const color = palmColor(raster, hand.image ?? []);
       if (color !== undefined) colors.set(hand.side, color);
     }
-    if (!infer || busy || frame.atMs < due) return;
+    if (!infer || !active || busy || frame.atMs < due) return;
     if (!camera && !debug) return;
     busy = true;
     due = frame.atMs + 180;
@@ -105,8 +106,14 @@ export function videoObservations(
       busy = false;
     }
   }
+  function setActive(on: boolean) {
+    active = on;
+    if (on) return;
+    raw = undefined;
+    latest = undefined;
+  }
   function read(camera: Camera | undefined, now: number) {
-    if (!latest || camera !== latest.camera) return;
+    if (!active || !latest || camera !== latest.camera) return;
     const age = now - latest.readyAtMs;
     if (age >= 0 && age <= 3000) return latest.cloud;
   }
@@ -124,6 +131,7 @@ export function videoObservations(
   }
   return {
     submit,
+    setActive,
     read,
     status,
     reference,

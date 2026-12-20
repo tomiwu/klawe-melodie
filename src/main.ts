@@ -36,6 +36,7 @@ import {
 import { alignDepth } from "./world/alignment";
 import { board } from "./world/keys";
 import type { PointCloud } from "./world/point-cloud";
+import { expectedFrom, type ScorePrior } from "./tracking/score-prior";
 import type { AlignedHand } from "./play3d/skeleton";
 import {
   alignment,
@@ -88,6 +89,12 @@ import {
 } from "./camera/finger-check";
 import { sourceOf } from "./play3d/canvas-source";
 import { VIEWPOINTS, isCloudView } from "./play3d/camera";
+import {
+  SIGNAL_KEYS,
+  parseSignals,
+  signalController,
+  type SignalKey,
+} from "./signal/input-signals";
 import { createPointerKeys, toNdc } from "./play3d/pointer";
 import type { PlayScene } from "./play3d/scene";
 import { createStage, type StageView } from "./play3d/stage";
@@ -128,7 +135,20 @@ const synthetic = demoCloud || query.get("hands") === "fixture";
 const localCloud =
   cloudMode === "local" &&
   ["localhost", "127.0.0.1"].includes(location.hostname);
-let observations = videoObservations();
+const parsedSignals = parseSignals(query);
+const signals = signalController(parsedSignals.signals);
+function makeObservations(
+  infer?: Parameters<typeof videoObservations>[0],
+  debugFlag?: boolean,
+) {
+  const next = videoObservations(infer, debugFlag);
+  next.setActive(signals.isOn("depthModel"));
+  return next;
+}
+let observations = makeObservations();
+signals.subscribe((state) => {
+  observations.setActive(state.depthModel);
+});
 const offline = query.get("offline") === "1";
 const trackKey = "klawe-melodie.track";
 let cameraFound = false;
@@ -276,6 +296,48 @@ function exposeForTests(
   }
 }
 
+function signalPanel(
+  toolbar: HTMLElement,
+  overlays: HTMLElement,
+  open: boolean,
+) {
+  const ui = pl.signals;
+  const toggle = makeText("button", "signals-toggle", ui.panel);
+  const group = document.createElement("div");
+  group.className = "signals";
+  group.setAttribute("role", "group");
+  group.setAttribute("aria-label", ui.label);
+  const buttons = new Map<SignalKey, HTMLElement>();
+  for (const key of SIGNAL_KEYS) {
+    const item = ui.items[key];
+    const button = makeText("button", `signal-${key}`, item.label);
+    button.dataset["signal"] = key;
+    button.title = item.detail;
+    button.addEventListener("click", () => {
+      signals.toggle(key);
+    });
+    buttons.set(key, button);
+    group.append(button);
+  }
+  function show(on: boolean) {
+    toggle.setAttribute("aria-pressed", String(on));
+    toggle.setAttribute("aria-expanded", String(on));
+    group.hidden = !on;
+  }
+  function sync() {
+    for (const [key, button] of buttons)
+      button.setAttribute("aria-pressed", String(signals.isOn(key)));
+  }
+  toggle.addEventListener("click", () => {
+    show(group.hidden !== false);
+  });
+  signals.subscribe(sync);
+  sync();
+  show(open);
+  overlays.append(toggle);
+  toolbar.append(group);
+}
+
 function depthPanel(container: HTMLElement, toolbar: HTMLElement) {
   const ui = pl.play3d;
   const button = makeText("button", "depth", ui.depth);
@@ -324,8 +386,9 @@ function depthPanel(container: HTMLElement, toolbar: HTMLElement) {
     show(!panel.isConnected);
   });
   show(depthVisible);
-  return (live: DepthMap | undefined) => {
-    if (!panel.isConnected || !context) return;
+  return (live: DepthMap | undefined, enabled: boolean) => {
+    panel.hidden = !enabled;
+    if (!enabled || !panel.isConnected || !context) return;
     const map = synthetic ? example : live;
     if (previous === map) return;
     previous = map;
@@ -412,7 +475,7 @@ async function loadPlayView(
     let poses: Pose[] = [];
     const { handPipeline } = await import("./signal/pipeline");
     const { createReplay3d } = await import("./play3d/replay3d");
-    const calm = handPipeline();
+    const calm = handPipeline(() => signals.isOn("midiPhysics"));
     const replay3d = createReplay3d((pitch, on) => {
       scene.mark(pitch, "pressed", on);
     });
@@ -449,9 +512,10 @@ async function loadPlayView(
     });
     function updateCloud(cloud: PointCloud | undefined) {
       const realistic = scene.viewpoint() === "realistic";
+      const shown = cloudVisible && signals.isOn("depthModel");
       const visible = rigs.filter((rig) => rig.root.visible);
       const hands =
-        realistic || (cloudVisible && (synthetic || complete))
+        realistic || (shown && (synthetic || complete))
           ? visible.map((rig) => ({
               side: rig.side,
               joints: rig.landmarks(),
@@ -459,13 +523,13 @@ async function loadPlayView(
           : [];
       scene.skeleton.update(realistic ? hands : []);
       const pressed =
-        cloudVisible && (synthetic || complete)
+        shown && (synthetic || complete)
           ? [...scene.keys]
               .filter(([, mesh]) => mesh.rotation.x > 0)
               .map(([pitch]) => pitch)
           : [];
       const keys = () => board(new Map(pressed.map((pitch) => [pitch, 1])));
-      if (synthetic && cloudVisible) {
+      if (synthetic && shown) {
         const moved = hands.some((hand, i) =>
           hand.joints.some((point, j) => {
             const last = sampled[i]?.joints[j];
@@ -487,17 +551,20 @@ async function loadPlayView(
         }
         cloud = fixture;
       }
-      layer.update(cloud, cloudVisible);
+      layer.update(shown ? cloud : undefined, shown);
       generated.update(
-        cloudVisible && complete ? cloud : undefined,
+        shown && complete ? cloud : undefined,
         hands,
-        cloudVisible && complete ? keys() : [],
+        shown && complete ? keys() : [],
       );
     }
     function updateHands(now: number) {
       scene.opacity.set(opacity);
+      const upcoming = cue();
+      scorePrior = upcoming ? [expectedFrom(upcoming)] : undefined;
       const live = !replay3d.active() && !playbackOutput && lab !== "review";
-      updateDepth?.(live ? observations.depth(now) : undefined);
+      const depthOn = signals.isOn("depthModel");
+      updateDepth?.(live ? observations.depth(now) : undefined, depthOn);
       if (!trackHands() && !replay3d.active()) {
         poses = [];
         scene.setContacts([], { L: 0, R: 0 }, opacity);
@@ -711,6 +778,7 @@ async function loadPlayView(
       overlays.append(completion);
     }
     const updateDepth = debug ? depthPanel(container, overlays) : undefined;
+    signalPanel(toolbar, overlays, parsedSignals.panel);
     toolbar.append(status, hint);
     showCloud(cloudVisible);
     showPressed(scene.viewpoint());
@@ -1219,7 +1287,12 @@ const log = recorder(
 );
 
 let observe: ((e: Entry) => void) | undefined;
-let detect = detector(alignment(log.session()));
+const detectorSignals = () => ({
+  signals: signals.state,
+  prior: () => scorePrior,
+});
+let scorePrior: ScorePrior | undefined;
+let detect = detector({ ...alignment(log.session()), ...detectorSignals() });
 let detected: Output | undefined;
 let playbackOutput: Output | undefined;
 let controls = defaults;
@@ -1242,7 +1315,11 @@ function resetDetection() {
   detected = undefined;
   frames.clear();
   present();
-  detect = detector({ ...alignment(log.session()), tagOffset });
+  detect = detector({
+    ...alignment(log.session()),
+    tagOffset,
+    ...detectorSignals(),
+  });
 }
 function publish(sample: Sample) {
   const entry = log.add(sample);
@@ -2140,7 +2217,7 @@ function sessionControls(
     )
       setLab("review");
     close.hidden = lab !== "review";
-    const run = detector(alignment(session));
+    const run = detector({ ...alignment(session), ...detectorSignals() });
     const down = new Set<number>();
     if (!override) configure(session.controls ?? defaults);
     let source: Entry["kind"] = "camera";
@@ -2462,10 +2539,7 @@ async function openSource(
     if (callbacks) video.requestVideoFrameCallback(timestamp);
     const landmarker = await createLandmarker();
     const capture = videoRaster();
-    observations = videoObservations(
-      localCloud ? inferDepth : undefined,
-      debug,
-    );
+    observations = makeObservations(localCloud ? inferDepth : undefined, debug);
     let sampleStart = 0;
     return {
       schedule: callbacks
@@ -2517,7 +2591,7 @@ async function openSource(
         return frame;
       },
       close: () => {
-        observations = videoObservations();
+        observations = makeObservations();
         landmarker.close();
         release();
       },

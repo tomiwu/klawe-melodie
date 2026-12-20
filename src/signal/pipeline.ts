@@ -4,9 +4,9 @@ import { midiFusion, type Fusion } from "./midi-fusion";
 
 export type Calm = Filtered & { fusion: Fusion };
 
-export function handPipeline() {
+export function handPipeline(physics: () => boolean = () => false) {
   const filter = handFilter();
-  const fusion = midiFusion();
+  const fusion = midiFusion(physics);
   return {
     update(output: Output | undefined, nowMs: number): Calm {
       const filtered = filter.update(output, nowMs);

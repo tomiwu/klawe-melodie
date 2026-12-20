@@ -1,0 +1,114 @@
+import { expect, it, vi } from "vitest";
+import { pl } from "../i18n/pl";
+import {
+  BASELINE_SIGNALS,
+  SIGNALS,
+  SIGNAL_KEYS,
+  defaultSignals,
+  parseSignals,
+  signalContext,
+  signalController,
+} from "./input-signals";
+
+const query = (text: string) => new URLSearchParams(text);
+
+it("lists the five step one signals in order with Polish labels", () => {
+  expect(SIGNAL_KEYS).toEqual([
+    "midiPhysics",
+    "anatomicalSpan",
+    "bonePerspective",
+    "scorePrior",
+    "depthModel",
+  ]);
+  expect(SIGNALS.map((s) => s.step)).toEqual([1, 1, 1, 1, 1]);
+  expect(SIGNAL_KEYS.map((k) => pl.signals.items[k].label)).toEqual([
+    "Fizyka MIDI",
+    "Rozstaw dłoni",
+    "Perspektywa kości",
+    "Podpowiedź z nut",
+    "Depth Anything",
+  ]);
+});
+
+it("sets the documented defaults", () => {
+  expect(defaultSignals({ cloud: null, depth: false })).toEqual({
+    midiPhysics: true,
+    anatomicalSpan: true,
+    bonePerspective: true,
+    scorePrior: false,
+    depthModel: false,
+  });
+  expect(Object.values(BASELINE_SIGNALS).some(Boolean)).toBe(false);
+});
+
+it.each([
+  [{ cloud: "local", depth: false }, true],
+  [{ cloud: "fixture", depth: false }, true],
+  [{ cloud: null, depth: true }, true],
+  [{ cloud: "other", depth: false }, false],
+  [{ cloud: null, depth: false }, false],
+])("turns the depth model on by default for %j: %s", (context, on) => {
+  expect(defaultSignals(context).depthModel).toBe(on);
+});
+
+it("reads the context from the query", () => {
+  expect(signalContext(query("cloud=local&depth=1"))).toEqual({
+    cloud: "local",
+    depth: true,
+  });
+  expect(signalContext(query(""))).toEqual({ cloud: null, depth: false });
+});
+
+it("parses individual flags", () => {
+  const { signals, panel } = parseSignals(
+    query("midiPhysics=0&scorePrior=1&depthModel=1&anatomicalSpan=x"),
+  );
+  expect(signals).toMatchObject({
+    midiPhysics: false,
+    scorePrior: true,
+    depthModel: true,
+    anatomicalSpan: true,
+    bonePerspective: true,
+  });
+  expect(panel).toBe(false);
+});
+
+it("parses the signals list and lets a flag win over the list", () => {
+  const { signals, panel } = parseSignals(
+    query("signals=panel,-bonePerspective,+scorePrior,depthModel&scorePrior=0"),
+  );
+  expect(signals).toMatchObject({
+    bonePerspective: false,
+    scorePrior: false,
+    depthModel: true,
+    midiPhysics: true,
+  });
+  expect(panel).toBe(true);
+});
+
+it("opens the panel in debug mode and ignores empty list entries", () => {
+  expect(parseSignals(query("debug=1&signals=,,")).panel).toBe(true);
+  expect(parseSignals(query("")).panel).toBe(false);
+});
+
+it("toggles live and tells each listener about real changes only", () => {
+  const controller = signalController(
+    defaultSignals({ cloud: null, depth: false }),
+  );
+  const listener = vi.fn();
+  const stop = controller.subscribe(listener);
+  controller.set("midiPhysics", true);
+  expect(listener).not.toHaveBeenCalled();
+  controller.toggle("midiPhysics");
+  expect(controller.isOn("midiPhysics")).toBe(false);
+  expect(listener).toHaveBeenCalledTimes(1);
+  expect(listener).toHaveBeenLastCalledWith(
+    expect.objectContaining({ midiPhysics: false, anatomicalSpan: true }),
+  );
+  controller.toggle("depthModel");
+  expect(controller.state().depthModel).toBe(true);
+  stop();
+  controller.toggle("depthModel");
+  expect(listener).toHaveBeenCalledTimes(2);
+  expect(controller.isOn("depthModel")).toBe(false);
+});
