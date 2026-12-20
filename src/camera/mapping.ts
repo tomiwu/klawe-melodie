@@ -1,5 +1,5 @@
 import { isBlackKey } from "../notes/colours";
-import type { Detection } from "./detect";
+import { imagePoint, type Detection } from "./detect";
 import { align, fit, project, unproject, type Homography } from "./homography";
 import type { Point } from "./types";
 
@@ -56,13 +56,6 @@ function positions(d: Detection) {
   });
 }
 
-function imagePoint(d: Detection, p: Point, reflected: boolean) {
-  return {
-    x: reflected ? 1 - p.x / d.width : p.x / d.width,
-    y: p.y / d.height,
-  };
-}
-
 function correspondences(d: Detection, reflected: boolean) {
   if (d.corners.length !== 4) return [];
   const [a, b, c, e] = d.corners as [Point, Point, Point, Point];
@@ -81,13 +74,17 @@ function correspondences(d: Detection, reflected: boolean) {
     : [pair(a, 0, 3), pair(b, 15, 3), pair(c, 15, -3), pair(e, 0, -3)];
 }
 
-function detected(d: Detection, reflected: boolean) {
-  const h = fit(correspondences(d, reflected));
-  if (!h) return null;
-  const mid =
-    d.keys.length < 2 ? 7.5 : project(h, { x: 0.5, y: d.mid / d.height }).x;
-  const sign = reflected ? -1 : 1;
+function centerMap(d: Detection, h: Homography, reflected: boolean) {
+  const center = imagePoint(d, { x: d.width / 2, y: d.mid }, reflected);
+  const mid = d.keys.length < 2 ? 7.5 : project(h, center).x;
+  const sign = reflected && !d.vertical ? -1 : 1;
   return align(h, mid - sign * 7.5, sign);
+}
+
+function detected(d: Detection | null, reflected: boolean) {
+  if (!d?.found) return manual;
+  const h = fit(correspondences(d, reflected));
+  return h ? centerMap(d, h, reflected) : manual;
 }
 
 function anchor(h: Homography, cal: Calibration) {
@@ -98,14 +95,30 @@ function anchor(h: Homography, cal: Calibration) {
   return align(h, low - step * (keyCentre(cal.low.pitch) - 35), step);
 }
 
+function sideView({ low, high }: Calibration): Homography | undefined {
+  const dx = high.point.x - low.point.x;
+  const dy = high.point.y - low.point.y;
+  if (Math.abs(dy) <= Math.abs(dx)) return;
+  const length = Math.hypot(dx, dy);
+  const x = dx / length,
+    y = dy / length;
+  const depth = y * low.point.x - x * low.point.y;
+  return [
+    [x, y, 0],
+    [15 * y, -15 * x, 1 - 15 * depth],
+    [0, 0, 1],
+  ];
+}
+
 export function keyboardTransform(
   cal: Calibration | null,
   d: Detection | null,
   reflected = false,
 ) {
   if (cal?.transform) return cal.transform;
-  const h = (d?.found && detected(d, reflected)) || manual;
-  return cal ? anchor(h, cal) : h;
+  const h = detected(d, reflected);
+  if (!cal) return h;
+  return anchor(h === manual ? (sideView(cal) ?? h) : h, cal);
 }
 
 export function keyPoint(calibration: Calibration, pitch: number): Point {

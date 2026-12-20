@@ -14,6 +14,7 @@ interface Patch {
   x: number;
   y: number;
   width: number;
+  height: number;
   hue: number;
 }
 
@@ -92,7 +93,7 @@ function flood(
 
 function compact(width: number, height: number, count: number) {
   return (
-    width >= height * 0.5 &&
+    width >= height * 0.25 &&
     width <= height * 4 &&
     count >= width * height * 0.45
   );
@@ -124,9 +125,18 @@ function measure(
   }
   const width = right - left + 1,
     height = bottom - top + 1;
-  if (width > grid.width * 0.08 || !compact(width, height, pixels.length))
+  if (
+    Math.max(width, height) > grid.width * 0.08 ||
+    !compact(width, height, pixels.length)
+  )
     return;
-  return { x: left + width / 2, y: top + height / 2, width, hue: hue(r, g, b) };
+  return {
+    x: left + width / 2,
+    y: top + height / 2,
+    width,
+    height,
+    hue: hue(r, g, b),
+  };
 }
 
 function patches(image: Image, grid: ReturnType<typeof sample>) {
@@ -147,14 +157,36 @@ function patches(image: Image, grid: ReturnType<typeof sample>) {
 }
 
 function neighbours(a: Patch, b: Patch) {
-  const distance = Math.abs(a.x - b.x);
-  const size = (a.width + b.width) / 2;
+  const dx = a.x - b.x,
+    dy = a.y - b.y;
+  const distance = Math.hypot(dx, dy);
+  const span = (p: Patch) => Math.hypot(dx * p.width, dy * p.height) / distance;
+  const size = (span(a) + span(b)) / 2;
   return (
     distance > size * 0.8 &&
     distance < size * 1.85 &&
-    Math.abs(a.y - b.y) < size * 0.35 &&
-    Math.abs(a.width - b.width) < size * 0.6
+    Math.abs(span(a) - span(b)) < size * 0.6
   );
+}
+
+function onLine(a: Patch, b: Patch, p: Patch) {
+  const dx = b.x - a.x,
+    dy = b.y - a.y;
+  const cross = dx * (p.y - a.y) - dy * (p.x - a.x);
+  return Math.abs(cross) < 0.5 * Math.hypot(dx * p.height, dy * p.width);
+}
+
+function strongestRow<T extends Patch>(points: T[]) {
+  let best: T[] = [];
+  const stride = Math.ceil(points.length / 16);
+  const ends = points.filter((_, i) => i % stride === 0);
+  for (const [i, a] of ends.entries()) {
+    for (const b of ends.slice(i + 1)) {
+      const line = points.filter((p) => onLine(a, b, p));
+      if (line.length > best.length) best = line;
+    }
+  }
+  return best;
 }
 
 function matched(patches: Patch[], shift: number) {
@@ -180,7 +212,7 @@ export function detectStickers(image: Image): Sticker[] {
   const normal = matched(candidates, 0);
   const backlit = matched(candidates, 16);
   const { row } = normal.score >= backlit.score ? normal : backlit;
-  return row
+  return strongestRow(row)
     .map((p) => ({
       x: 1 - (p.x * grid.step) / image.width,
       y: (p.y * grid.step) / image.height,

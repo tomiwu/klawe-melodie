@@ -24,9 +24,13 @@ function floor(camera: Camera, p: Point) {
 }
 
 function heights(camera: Camera, h: TrackedHand) {
-  const { x } = camera.angles;
+  const { x, z } = camera.angles;
   const relative =
-    h.world?.map((p) => -1000 * (p.y * Math.cos(x) + p.z * Math.sin(x))) ?? [];
+    h.world?.map((p) => {
+      const across = camera.mirrored ? p.x : -p.x;
+      const up = across * Math.sin(z) - p.y * Math.cos(z);
+      return 1000 * (up * Math.cos(x) - p.z * Math.sin(x));
+    }) ?? [];
   const tips = relative.filter((_, i) => i > 0 && i % 4 === 0);
   const base = Math.min(...tips);
   return relative.map((v) => Math.max(0, Math.min(130, v - base)));

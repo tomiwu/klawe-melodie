@@ -1,5 +1,5 @@
 import type { Tag } from "../camera/aruco";
-import type { Detection } from "../camera/detect";
+import { imagePoint, type Detection } from "../camera/detect";
 import type { Calibration } from "../camera/mapping";
 import type { Point } from "../camera/types";
 import { backProject, project, type Camera } from "./camera";
@@ -10,6 +10,7 @@ import { alignment, bounded, locate, type Offset } from "./tags";
 
 const keys = board();
 const names = ["", "C#", "", "D#", "", "", "F#", "", "G#", "", "A#"];
+const reversed = ["", "D#", "", "C#", "", "", "A#", "", "G#", "", "F#"];
 
 export function pixel(camera: Camera, p: Point) {
   return { x: p.x * camera.width, y: p.y * camera.height };
@@ -24,14 +25,32 @@ function match(
 ) {
   const { low, high } = calibration;
   const x = reflected ? 1 - point.x : point.x;
-  const ratio = (x - low.point.x) / (high.point.x - low.point.x);
-  const expected = keyAt(60).x + ratio * 14 * pitchMm;
+  const dx = (high.point.x - low.point.x) * camera.width;
+  const dy = (high.point.y - low.point.y) * camera.height;
+  const along =
+    (x - low.point.x) * camera.width * dx +
+    (point.y - low.point.y) * camera.height * dy;
+  const ratio = along / (dx * dx + dy * dy);
+  const start = keyAt(low.pitch).x;
+  const expected = start + ratio * (keyAt(high.pitch).x - start);
   const key = keys.find(
     (k) => k.midi % 12 === pitchClass && Math.abs(k.x - expected) < 3 * pitchMm,
   );
   if (!key) return [];
   const world = { x: key.x, y: key.black ? 11 : 0, z: key.black ? -95.8 : -24 };
   return [{ world, pixel: pixel(camera, { x, y: point.y }) }];
+}
+
+function blackNotes(
+  d: Detection,
+  { low, high }: Calibration,
+  reflected: boolean,
+) {
+  const axis = d.vertical ? "y" : "x";
+  const start = imagePoint(d, { x: d.keys[0]?.x ?? 0, y: d.mid }, reflected);
+  const end = imagePoint(d, { x: d.keys.at(-1)?.x ?? 0, y: d.mid }, reflected);
+  const span = high.point[axis] - low.point[axis];
+  return (end[axis] - start[axis]) * span < 0 ? reversed : names;
 }
 
 function landmarks(
@@ -43,12 +62,13 @@ function landmarks(
   const stickers = (d.stickers ?? []).flatMap((s) =>
     match(camera, cal, s, s.pitchClass, reflected),
   );
+  const notes = blackNotes(d, cal, reflected);
   const black = d.keys.flatMap((k) =>
     match(
       camera,
       cal,
-      { x: k.x / d.width, y: d.mid / d.height },
-      names.indexOf(k.note),
+      imagePoint(d, { x: k.x, y: d.mid }),
+      notes.indexOf(k.note),
       reflected,
     ),
   );
@@ -73,6 +93,23 @@ function anchorPairs(camera: Camera, cal: Calibration) {
     world: { x: keyAt(pitch).x, y: -6, z: -54 },
     pixel: pixel(camera, point),
   }));
+}
+
+function stickerRow(stickers: Pair[], { low, high }: Calibration) {
+  const left = keyAt(low.pitch).x,
+    right = keyAt(high.pitch).x;
+  const unique = stickers.filter(
+    (p) =>
+      !stickers.some((other) => other !== p && other.world.x === p.world.x),
+  );
+  const inside = unique.filter(
+    ({ world }) => world.x >= left && world.x <= right,
+  );
+  const row = inside.length >= 8 ? inside : stickers;
+  const stride = Math.ceil(row.length / 8);
+  return row
+    .toSorted((a, b) => a.world.x - b.world.x)
+    .filter((_, i) => i % stride === 0);
 }
 
 export function registration(initial: Camera, offset?: Offset) {
@@ -115,15 +152,15 @@ export function registration(initial: Camera, offset?: Offset) {
       align(stickers);
       return;
     }
-    const stride = black.length ? 1 : Math.ceil(stickers.length / 8);
-    const features = [...stickers.filter((_, i) => i % stride === 0), ...black];
-    const measured = fitPose(camera, features);
-    let next = measured;
-    if (measured === camera && !locked)
+    let features = [...stickers, ...black];
+    let next = fitPose(camera, features);
+    if (next === camera && !locked) {
+      if (stickers.length >= 4) features = stickerRow(stickers, cal);
       next = fitPose(camera, [...features, ...anchorPairs(camera, cal)]);
-    if (measured === camera && locked && stickers.length >= 4)
+    }
+    if (next === camera && locked && stickers.length >= 4)
       next = fitRigid(camera, stickers, true) ?? camera;
-    if (next === camera || next.center.z >= -136.8) return;
+    if (next === camera) return;
     update(next, features, "stickers");
   }
   function tagTap(midi: number, p: Point) {

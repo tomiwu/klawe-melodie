@@ -77,7 +77,7 @@ import type { createWorldView } from "./world/view";
 import type { Offset } from "./world/tags";
 import { guide, protocols, targetKeys, type Task } from "./tracking/protocol";
 import { keyboardMap, type Pose } from "./hands3d/retarget";
-import type { Detection } from "./camera/detect";
+import { hasKeyboard, imagePoint, type Detection } from "./camera/detect";
 import { driftMonitor, moved } from "./camera/drift";
 import {
   createFingerCheck,
@@ -2618,7 +2618,7 @@ function buildCameraPanel(
     }),
   });
   function guidance() {
-    if (detected?.poseSource === "aruco") return "good";
+    if (detected?.registered || hasKeyboard(last)) return "good";
     return last?.guidance ?? "missing";
   }
   function controls(on: boolean) {
@@ -2629,7 +2629,7 @@ function buildCameraPanel(
   }
   function finish(use: boolean) {
     accepted = use;
-    baseline = last?.found || last?.tags?.length ? last : null;
+    baseline = hasKeyboard(last) || last?.tags?.length ? last : null;
     due = 0;
     controls(false);
     resetHands();
@@ -2675,10 +2675,13 @@ function buildCameraPanel(
   function warning() {
     if (detected?.poseSource === "aruco") return "";
     if (!ready) return prompt;
+    if (detected?.registered) return "";
     if (far) return pl.camera.adjust;
     if (!last) return "";
-    if (last.guidance !== "good") return pl.camera.guidance[last.guidance];
-    return baseline && moved(baseline, last) ? pl.camera.adjust : "";
+    if (!hasKeyboard(last)) return pl.camera.guidance[last.guidance];
+    return baseline?.found && last.found && moved(baseline, last)
+      ? pl.camera.adjust
+      : "";
   }
   function scan() {
     if (
@@ -2775,8 +2778,10 @@ function buildCameraPanel(
       context.clearRect(0, 0, CAMERA_WIDTH, CAMERA_HEIGHT);
       if (setup && last?.found) {
         context.beginPath();
-        for (const p of last.corners)
-          context.lineTo(p.x, (p.y * CAMERA_HEIGHT) / last.height);
+        for (const p of last.corners) {
+          const uv = imagePoint(last, p);
+          context.lineTo(uv.x * CAMERA_WIDTH, uv.y * CAMERA_HEIGHT);
+        }
         context.closePath();
         context.strokeStyle = "#36ff77";
         context.lineWidth = 2;

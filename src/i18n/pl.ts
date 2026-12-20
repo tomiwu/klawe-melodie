@@ -255,7 +255,7 @@ export const pl = {
     next: "Dalej",
     guidance: {
       missing:
-        "Nie widzę klawiatury. Ustaw kamerę tak, żeby było widać klawisze.",
+        "Nie rozpoznaję klawiatury. Pokaż klawisze, naklejki lub znaczniki ArUco.",
       raise: "Podnieś kamerę wyżej",
       lower: "Obniż kamerę",
       left: "Przesuń kamerę w lewo",
@@ -292,12 +292,12 @@ export const pl = {
         "Aby użyć lokalnego serwera głębi, otwórz aplikację na localhost lub 127.0.0.1.",
       camera: "Chmura punktów wymaga aktywnej kamery i śledzenia dłoni.",
       unregistered:
-        "Chmura punktów wymaga rejestracji klawiatury — ustaw kamerę na klawisze.",
+        "Chmura punktów wymaga rejestracji klawiatury. Pokaż znaczniki ArUco lub skalibruj klawisze.",
       unavailable:
         "Brak połączenia z lokalnym serwerem głębi (127.0.0.1:8765).",
       waiting: "Czekam na dane głębi z lokalnego serwera…",
       calibrating:
-        "Nie udało się wyrównać mapy głębi do klawiatury — popraw kadr kamery.",
+        "Dopasowuję mapę głębi do klawiatury. Na chwilę odsłoń klawisze.",
       fixture: "Przygotowuję przykładową chmurę punktów…",
     },
     depth: "Mapa głębokości",

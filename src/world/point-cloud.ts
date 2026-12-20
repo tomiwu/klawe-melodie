@@ -44,36 +44,62 @@ function pixel(camera: Camera, frame: Raster, i: number) {
 }
 
 function samples(camera: Camera, frame: DepthFrame) {
+  const seen = new Set<number>();
   return anchors.flatMap((p) => {
     const { x, y, depth } = project(camera, p);
+    if (!(depth > 0)) return [];
     const at = index(frame, { x: x / camera.width, y: y / camera.height });
-    const value = frame.inverse[at];
-    if (!(depth > 0) || !Number.isFinite(value)) return [];
+    if (at < 0 || seen.has(at)) return [];
+    seen.add(at);
+    const value = Number(frame.inverse[at]);
+    if (!Number.isFinite(value)) return [];
     const sample = backProject(camera, pixel(camera, frame, at), p.y);
-    return [{ q: 1 / project(camera, sample).depth, value: value as number }];
+    const q = 1 / project(camera, sample).depth;
+    return q > 0 ? [{ q, value, height: p.y }] : [];
   });
 }
 
-function robustGain(pairs: ReturnType<typeof samples>) {
+type Samples = ReturnType<typeof samples>;
+
+function robustGain(pairs: Samples, spread: number) {
   const slopes: number[] = [];
   for (const a of pairs) {
     for (const b of pairs) {
-      if (b.q - a.q > 0.01 * a.q)
+      if (b.q - a.q > spread * a.q)
         slopes.push((b.value - a.value) / (b.q - a.q));
     }
   }
-  return slopes.length < 10 ? NaN : median(slopes);
+  return slopes.length < Math.min(10, pairs.length) ? NaN : median(slopes);
+}
+
+function shallowGain(pairs: Samples, distance: number) {
+  const white = pairs.filter((p) => p.height === 0);
+  const slope = robustGain(white, 0.001);
+  const measured = slope > 0 ? slope : robustGain(pairs, 0.003);
+  const level = Math.abs(median(pairs.map((p) => p.value)));
+  const scale = level * distance;
+  if (measured >= scale / 4 && measured <= scale * 4) return measured;
+  return scale;
+}
+
+function estimateGain(pairs: Samples) {
+  const depths = pairs.map((p) => 1 / p.q);
+  const distance = median(depths);
+  const spread = Math.max(...depths) - Math.min(...depths);
+  if (spread < 0.04 * distance) return shallowGain(pairs, distance);
+  return robustGain(pairs, 0.01);
 }
 
 function calibrate(camera: Camera, frame: DepthFrame) {
   const pairs = samples(camera, frame);
-  const gain = robustGain(pairs);
+  if (pairs.length < 5) return;
+  const gain = estimateGain(pairs);
   if (!(gain > 0)) return;
   const bias = median(pairs.map((p) => p.value - gain * p.q));
   const error = median(
     pairs.map((p) => Math.abs(gain / (p.value - bias) - 1 / p.q)),
   );
-  if (!(error < pitchMm)) return;
+  if (!(error < 2.5 * pitchMm)) return;
   return (value: number) => gain / (value - bias);
 }
 
@@ -90,8 +116,10 @@ function projection(camera: Camera, frame: DepthFrame) {
 function inBounds(p: Joint) {
   return (
     Math.abs(p.x) < 21 * pitchMm &&
-    Math.abs(p.z) < 12 * pitchMm &&
-    Math.abs(p.y) < 8 * pitchMm
+    p.z > -12 * pitchMm &&
+    p.z <= 420 &&
+    p.y > -8 * pitchMm &&
+    p.y <= 320
   );
 }
 

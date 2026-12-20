@@ -68,7 +68,11 @@ function calibration(registered: () => Camera | null) {
       low = { pitch, point };
       return true;
     }
-    if (pitch === 84 && low && Math.abs(point.x - low.point.x) > 0.2) {
+    if (
+      pitch === 84 &&
+      low &&
+      Math.hypot(point.x - low.point.x, point.y - low.point.y) > 0.05
+    ) {
       value = { low, high: { pitch, point } };
       pending = true;
       drift = false;
