@@ -18,6 +18,12 @@ export interface PointCloud {
   heightAt: (uv: Point) => number | undefined;
 }
 
+export interface PixelCloud extends PointCloud {
+  width: number;
+  height: number;
+  offsets: Int32Array;
+}
+
 function index(frame: Raster, uv: Point) {
   const x = Math.floor(uv.x * frame.width);
   const y = Math.floor(uv.y * frame.height);
@@ -43,13 +49,13 @@ function pixel(camera: Camera, frame: Raster, i: number) {
   };
 }
 
-function samples(camera: Camera, frame: DepthFrame) {
+function samples(camera: Camera, frame: DepthFrame, mask?: Uint8Array) {
   const seen = new Set<number>();
   return anchors.flatMap((p) => {
     const { x, y, depth } = project(camera, p);
     if (!(depth > 0)) return [];
     const at = index(frame, { x: x / camera.width, y: y / camera.height });
-    if (at < 0 || seen.has(at)) return [];
+    if (at < 0 || seen.has(at) || mask?.[at]) return [];
     seen.add(at);
     const value = Number(frame.inverse[at]);
     if (!Number.isFinite(value)) return [];
@@ -90,8 +96,8 @@ function estimateGain(pairs: Samples) {
   return robustGain(pairs, 0.01);
 }
 
-function calibrate(camera: Camera, frame: DepthFrame) {
-  const pairs = samples(camera, frame);
+function calibrate(camera: Camera, frame: DepthFrame, mask?: Uint8Array) {
+  const pairs = samples(camera, frame, mask);
   if (pairs.length < 5) return;
   const gain = estimateGain(pairs);
   if (!(gain > 0)) return;
@@ -115,43 +121,47 @@ function projection(camera: Camera, frame: DepthFrame) {
 
 function inBounds(p: Joint) {
   return (
-    Math.abs(p.x) < 21 * pitchMm &&
-    p.z > -12 * pitchMm &&
-    p.z <= 420 &&
-    p.y > -8 * pitchMm &&
-    p.y <= 320
+    Math.abs(p.x) <= 1200 &&
+    p.z >= -1200 &&
+    p.z <= 900 &&
+    p.y >= -350 &&
+    p.y <= 900
   );
 }
 
 export function pointCloud(
   camera: Camera,
   frame: DepthFrame,
-): PointCloud | undefined {
+  mask?: Uint8Array,
+): PixelCloud | undefined {
   const size = frame.width * frame.height;
   if (frame.inverse.length !== size || frame.rgba.length !== 4 * size) return;
-  const depthOf = calibrate(camera, frame);
+  const depthOf = calibrate(camera, frame, mask);
   if (!depthOf) return;
   const point = projection(camera, frame);
   const positions = new Float32Array(size * 3);
   const colors = new Uint8Array(size * 3);
-  const heights = new Float32Array(size).fill(NaN);
+  const offsets = new Int32Array(size).fill(-1);
   let count = 0;
   frame.inverse.forEach((value, i) => {
     const depth = depthOf(value);
     if (!(depth > 0)) return;
     const p = point(i, depth);
     if (!inBounds(p)) return;
-    heights[i] = p.y;
+    offsets[i] = count;
     positions.set([p.x, p.y, p.z], count);
     colors.set(frame.rgba.subarray(i * 4, i * 4 + 3), count);
     count += 3;
   });
   return {
+    width: frame.width,
+    height: frame.height,
+    offsets,
     positionsMm: positions.subarray(0, count),
     rgb: colors.subarray(0, count),
     heightAt(uv) {
-      const height = heights[index(frame, uv)];
-      return Number.isFinite(height) ? height : undefined;
+      const offset = offsets[index(frame, uv)] ?? -1;
+      return offset < 0 ? undefined : positions[offset + 1];
     },
   };
 }

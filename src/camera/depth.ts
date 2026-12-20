@@ -5,7 +5,9 @@ import {
   type Raster,
 } from "../world/point-cloud";
 import type { Camera } from "../world/camera";
+import { cameraMoved, environmentCloud } from "../world/environment-cloud";
 import { lift } from "../world/lift";
+import { handMask } from "./hand-mask";
 import type { HandFrame, Side } from "./types";
 
 export const depthWidth = 259;
@@ -59,56 +61,99 @@ export function videoObservations(
   nowMs = () => performance.now(),
 ) {
   const colors = new Map<Side, number>();
-  let busy = false;
+  const environment = environmentCloud();
+  let pending: { camera?: Camera } | undefined;
+  let current: Camera | undefined;
   let due = 0;
   let raw: (DepthMap & { atMs: number }) | undefined;
   let latest:
-    | { cloud: PointCloud; frame: HandFrame; camera: Camera; readyAtMs: number }
-    | undefined;
+    { cloud: PointCloud; frame: HandFrame; readyAtMs: number } | undefined;
   let unavailable = false;
   let unaligned: Camera | undefined;
+  function reset() {
+    environment.reset();
+    colors.clear();
+    pending = undefined;
+    current = undefined;
+    latest = undefined;
+    raw = undefined;
+    unaligned = undefined;
+    unavailable = false;
+    due = 0;
+  }
+  function miss() {
+    environment.miss();
+    latest = undefined;
+  }
   function calibrate(
     raster: Raster,
     inverse: Float32Array,
     frame: HandFrame,
     camera: Camera,
   ) {
-    const cloud = pointCloud(camera, { ...raster, inverse });
-    if (!cloud?.positionsMm.length) {
+    const mask = handMask(raster, frame.hands);
+    const pixels = pointCloud(camera, { ...raster, inverse }, mask);
+    if (!pixels?.positionsMm.length) {
       unaligned = camera;
+      miss();
       return;
     }
+    const cloud = environment.update(camera, pixels, mask);
     unaligned = undefined;
-    latest = { cloud, frame, camera, readyAtMs: nowMs() };
+    latest = { cloud, frame, readyAtMs: nowMs() };
+  }
+  function receive(
+    raster: Raster,
+    inverse: Float32Array,
+    frame: HandFrame,
+    camera?: Camera,
+  ) {
+    const { width, height } = raster;
+    unavailable = inverse.length !== width * height;
+    if (unavailable) {
+      miss();
+      return;
+    }
+    if (debug) raw = { inverse, width, height, atMs: nowMs() };
+    if (camera) calibrate(raster, inverse, frame, camera);
+  }
+  async function request(raster: Raster, frame: HandFrame, camera?: Camera) {
+    if (!infer || pending || frame.atMs < due) return;
+    const token = (pending = { camera });
+    due = frame.atMs + 180;
+    try {
+      const inverse = await infer(raster);
+      if (token === pending) receive(raster, inverse, frame, camera);
+    } catch {
+      if (token !== pending) return;
+      miss();
+      unavailable = true;
+      due = frame.atMs + 3000;
+    } finally {
+      if (token === pending) pending = undefined;
+    }
+  }
+  function register(camera: Camera | undefined, raster: Raster) {
+    if (camera && environment.changed(camera, raster)) reset();
+    if (camera && pending?.camera && cameraMoved(pending.camera, camera))
+      reset();
+    current = camera;
   }
   async function submit(raster: Raster, source: HandFrame, camera?: Camera) {
+    register(camera, raster);
     const frame = registeredFrame(source, camera);
     for (const hand of frame.hands) {
       const color = palmColor(raster, hand.image ?? []);
       if (color !== undefined) colors.set(hand.side, color);
     }
-    if (!infer || busy || frame.atMs < due) return;
-    if (!camera && !debug) return;
-    busy = true;
-    due = frame.atMs + 180;
-    try {
-      const inverse = await infer(raster);
-      const { width, height } = raster;
-      unavailable = inverse.length !== width * height;
-      if (unavailable) return;
-      if (debug) raw = { inverse, width, height, atMs: nowMs() };
-      if (camera) calibrate(raster, inverse, frame, camera);
-    } catch {
-      unavailable = true;
-      due = frame.atMs + 3000;
-    } finally {
-      busy = false;
-    }
+    if (camera || debug) await request(raster, frame, camera);
   }
   function read(camera: Camera | undefined, now: number) {
-    if (!latest || camera !== latest.camera) return;
+    if (!camera || camera !== current) return;
+    if (!latest) return environment.background();
     const age = now - latest.readyAtMs;
-    if (age >= 0 && age <= 3000) return latest.cloud;
+    if (age < 0) return;
+    return age <= 3000 ? latest.cloud : environment.background();
   }
   function status(camera: Camera | undefined, now: number) {
     if (read(camera, now)) return "ready";
@@ -123,6 +168,7 @@ export function videoObservations(
     if (raw && now >= raw.atMs && now - raw.atMs <= 1500) return raw;
   }
   return {
+    reset,
     submit,
     read,
     status,

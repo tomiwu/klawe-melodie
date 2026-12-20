@@ -95,6 +95,78 @@ it("rejects malformed, flat or inverted depth and unreliable colors", () => {
   expect(palmColor(raster, image)).toBe(0xb45d10);
 });
 
+it("includes the nearby room but clips distant points and uses only clear key anchors", () => {
+  const raster = scene();
+  const corner = { x: 0.5 / width, y: 0.5 / height };
+  const p = backProject(camera, { x: 0.5, y: 0.5 }, 0);
+  expect(p.x).toBeLessThan(-500);
+  expect(pointCloud(camera, raster)?.heightAt(corner)).toBeCloseTo(0, 0);
+  raster.inverse[0] = -0.69;
+  expect(pointCloud(camera, raster)?.heightAt(corner)).toBeUndefined();
+  const covered = new Uint8Array(width * height).fill(1);
+  expect(pointCloud(camera, raster, covered)).toBeUndefined();
+});
+
+it("shows only the environment if a live depth request fails or expires", async () => {
+  const raster = scene();
+  const infer = vi.fn().mockResolvedValue(raster.inverse);
+  const store = videoObservations(infer, false, () => 1000);
+  for (const atMs of [100, 300, 500])
+    await store.submit(raster, { atMs, hands: [] }, camera);
+  raster.rgba[4 * middle] = 222;
+  await store.submit(raster, { ...frame, atMs: 700 }, camera);
+  const cloud = store.read(camera, 1000);
+  expect(cloud?.rgb.includes(222)).toBe(true);
+  expect(cloud?.rgb.includes(180)).toBe(true);
+  expect(store.read(camera, 4001)?.rgb.includes(222)).toBe(false);
+  infer.mockRejectedValueOnce(Error());
+  await store.submit(raster, { ...frame, atMs: 900 }, camera);
+  const saved = store.read(camera, 1100);
+  expect(saved?.rgb.includes(180)).toBe(true);
+  expect(saved?.rgb.includes(222)).toBe(false);
+  expect(saved?.heightAt(center)).toBeUndefined();
+  const next = { ...camera, center: { ...camera.center, z: -470 } };
+  infer.mockResolvedValueOnce(new Float32Array(width * height));
+  await store.submit(raster, { ...frame, atMs: 1100 }, next);
+  expect(store.read(next, 1200)).toBeUndefined();
+  expect(store.read(camera, 1200)).toBeUndefined();
+});
+
+it("discards an in-flight result on reset and permits immediate capture", async () => {
+  const raster = scene();
+  const infer = vi.fn().mockResolvedValue(raster.inverse);
+  const store = videoObservations(infer, true, () => 100);
+  const pending = store.submit(raster, frame, camera);
+  store.reset();
+  await pending;
+  expect(store.read(camera, 100)).toBeUndefined();
+  expect(store.depth(100)).toBeUndefined();
+  expect(store.color("L")).toBeUndefined();
+  await store.submit(raster, frame, camera);
+  expect(store.read(camera, 100)?.heightAt(center)).toBeCloseTo(40, 0);
+  store.reset();
+  expect(store.read(camera, 100)).toBeUndefined();
+});
+
+it("keeps the latest hands across small registered adjustments but rejects a pending frame after a move", async () => {
+  const raster = scene();
+  const infer = vi.fn().mockResolvedValue(raster.inverse);
+  const store = videoObservations(infer, false, () => 3200);
+  const pending = store.submit(raster, frame, camera);
+  const next = { ...camera, center: { ...camera.center, x: 17 } };
+  infer.mockRejectedValueOnce(Error());
+  await store.submit(raster, frame, next);
+  await pending;
+  expect(store.read(next, 100)).toBeUndefined();
+  expect(store.status(next, 100)).toBe("unavailable");
+  await store.submit(raster, { ...frame, atMs: 3200 }, next);
+  const latest = store.read(next, 3200);
+  expect(latest).toBeDefined();
+  const adjusted = { ...next, center: { ...next.center, x: 18 } };
+  await store.submit(raster, { ...frame, atMs: 3210 }, adjusted);
+  expect(store.read(adjusted, 3200)).toBe(latest);
+});
+
 it("uses bounded height evidence only on registered frames and keeps MIDI intact", () => {
   const cloud = pointCloud(camera, scene());
   const p = toStage(backProject(camera, { x: width / 2, y: height / 2 }, 0));

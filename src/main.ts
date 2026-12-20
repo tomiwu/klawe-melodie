@@ -34,6 +34,7 @@ import {
   fixtureDepth,
 } from "./play3d/depth-map";
 import { alignDepth } from "./world/alignment";
+import { environmentCloud } from "./world/environment-cloud";
 import { board } from "./world/keys";
 import type { PointCloud } from "./world/point-cloud";
 import type { AlignedHand } from "./play3d/skeleton";
@@ -400,6 +401,7 @@ async function loadPlayView(
     const layer = scene.cloud;
     const generated = completionLayer(debug);
     scene.scene.add(generated.points);
+    const fixtureEnvironment = environmentCloud();
     let fixture: PointCloud | undefined;
     let sampled: AlignedHand[] = [];
     let sampledKeys = "";
@@ -478,9 +480,11 @@ async function loadPlayView(
           hands.length !== sampled.length ||
           pressed.join() !== sampledKeys
         ) {
+          if (pressed.join() !== sampledKeys) fixtureEnvironment.reset();
           fixture = cloudFixture(
             visible.map((rig) => rig.root),
             keys(),
+            fixtureEnvironment,
           );
           sampled = hands;
           sampledKeys = pressed.join();
@@ -1239,6 +1243,7 @@ function display(output: Output, kind: Entry["kind"]) {
   present();
 }
 function resetDetection() {
+  observations.reset();
   detected = undefined;
   frames.clear();
   present();
@@ -1247,6 +1252,8 @@ function resetDetection() {
 function publish(sample: Sample) {
   const entry = log.add(sample);
   if (isInput(entry)) {
+    if (entry.kind === "reset" || entry.kind === "resetOffset")
+      observations.reset();
     detected = detect(entry);
     if (detected.tagOffset !== tagOffset) {
       tagOffset = detected.tagOffset;
