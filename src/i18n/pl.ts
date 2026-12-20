@@ -282,6 +282,15 @@ export const pl = {
   play3d: {
     teacher: "Pokaż dłonie nauczyciela",
     label: "Klawiatura 3D z torami",
+    viewpointsLabel: "Widok kamery 3D",
+    viewpoints: {
+      top: "Z góry",
+      player: "Od gracza",
+      side: "Z boku",
+      front: "Z przodu",
+    },
+    orbitHint:
+      "Przeciągnij, aby obrócić widok. Użyj kółka, aby zmienić powiększenie.",
   },
   noSongs: {
     message:
