@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import { openSettings } from "./settings";
 import { readSession } from "../src/tracking/session";
@@ -179,3 +179,115 @@ for (const mode of ["Nagraj sesję", "Test na żywo"]) {
       .toBeGreaterThan(0);
   });
 }
+
+const SHOTS = "/workspace/kp35/screenshots";
+const SECOND_CAMERA = "mock-second-camera";
+
+test("live sync status and a second camera are saved with the session", async ({
+  page,
+}) => {
+  mkdirSync(SHOTS, { recursive: true });
+  await installFakeMidi(page);
+  await page.addInitScript((id: string) => {
+    const media = navigator.mediaDevices;
+    const list = media.enumerateDevices.bind(media);
+    const open = media.getUserMedia.bind(media);
+    media.enumerateDevices = async () => [
+      ...(await list()),
+      {
+        deviceId: id,
+        groupId: "mock",
+        kind: "videoinput",
+        label: "Mock second camera",
+        toJSON: () => ({}),
+      },
+    ];
+    media.getUserMedia = (constraints) => {
+      const video = constraints?.video;
+      const exact =
+        typeof video === "object" && typeof video.deviceId === "object"
+          ? (video.deviceId as ConstrainDOMStringParameters).exact
+          : undefined;
+      if (exact !== id) return open(constraints);
+      const canvas = document.createElement("canvas");
+      canvas.width = 320;
+      canvas.height = 240;
+      const context = canvas.getContext("2d");
+      let tick = 0;
+      setInterval(() => {
+        context?.clearRect(0, 0, 320, 240);
+        context?.fillRect((tick++ * 7) % 300, 100, 20, 20);
+      }, 33);
+      return Promise.resolve(canvas.captureStream(30));
+    };
+  }, SECOND_CAMERA);
+  await page.goto("./?debug=1");
+  const click = (name: string) =>
+    page.getByRole("button", { name, exact: true }).click();
+  const status = page.locator('output[data-id="sync-status"]');
+  const panel = page.locator("section", { has: status });
+  const second = page.getByRole("combobox", { name: "Druga kamera" });
+  await expect(second.locator("option").first()).toHaveText("Brak");
+  await expect(second).toHaveValue("");
+  await second.selectOption(SECOND_CAMERA);
+  await click("Nagraj sesję");
+  await expect(page.locator("#monitor")).toContainText("Nagrywam wideo");
+  await expect(status).toContainText("Uderzenia C4: 0/3");
+  const strike = (t: number) => [
+    { t, data: [144, 60, 93] },
+    { t: t + 20, data: [128, 60, 0] },
+  ];
+  await page.evaluate(
+    (events) => window.__midiReplay({ name: "three C4 strikes", events }),
+    [...strike(0), ...strike(100), ...strike(200)],
+  );
+  await expect(status).toContainText("Uderzenia C4: 3/3");
+  await expect(status).toContainText("Synchronizacja gotowa");
+  await expect(status).toContainText("Przesunięcie MIDI-wideo");
+  await expect
+    .poll(() => page.evaluate(() => document.body.dataset["sessionRecording"]))
+    .toBe("true");
+  await expect(status).toContainText(/Kamera: \d/);
+  await panel.screenshot({ path: `${SHOTS}/recording-panel-sync.png` });
+  await click("Zatrzymaj sesję");
+  const buttons = ["Zapisz sesję", "Zapisz wideo", "Zapisz wideo 2"];
+  for (const name of buttons)
+    await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
+  await panel.screenshot({ path: `${SHOTS}/recording-panel-saved.png` });
+  const save = async (name: string) => {
+    const download = page.waitForEvent("download");
+    await click(name);
+    return download;
+  };
+  const json = await save("Zapisz sesję");
+  const movie = await save("Zapisz wideo 2");
+  expect(movie.suggestedFilename()).toBe(
+    json.suggestedFilename().replace(".json", "-cam2.webm"),
+  );
+  const session = readSession(readFileSync(await json.path(), "utf8"));
+  expect(session.syncSummary).toMatchObject({
+    c4Strikes: 3,
+    status: "ready",
+    secondaryVideoDelayMs: expect.any(Number),
+  });
+  expect(session.syncSummary?.c4TimesMs).toHaveLength(3);
+  expect(session.secondaryCameraLabel).toBe("Mock second camera");
+  expect(session.secondaryVideoMimeType).toBe("video/webm;codecs=vp8");
+  expect(session.secondaryVideoStartMs).toBeGreaterThanOrEqual(
+    session.sessionStartMs ?? Infinity,
+  );
+  expect(session.secondaryVideoFirstDataMs).toBeGreaterThanOrEqual(
+    session.secondaryVideoStartMs ?? Infinity,
+  );
+  expect(session.secondaryVideoStopMs).toBeGreaterThan(
+    session.secondaryVideoStartMs ?? Infinity,
+  );
+  expect(
+    session.entries.find((e) => e.kind === "secondaryVideoFrame"),
+  ).toMatchObject({
+    t: expect.any(Number),
+    mediaTime: expect.any(Number),
+    presentationMs: expect.any(Number),
+    presentedFrames: expect.any(Number),
+  });
+});

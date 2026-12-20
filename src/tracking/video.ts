@@ -17,6 +17,10 @@ export function videoName(base: string, mime: string) {
   return `${base}.${mime.startsWith("video/mp4") ? "mp4" : "webm"}`;
 }
 
+export function secondaryVideoName(base: string, mime: string) {
+  return `${base}-cam2.${mime.startsWith("video/mp4") ? "mp4" : "webm"}`;
+}
+
 export function videoSeconds(
   {
     sessionStartMs,
