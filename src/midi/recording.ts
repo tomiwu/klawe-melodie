@@ -3,6 +3,7 @@ import { noteOff, noteOn, DEFAULT_VELOCITY } from "./output";
 export interface RecordedEvent {
   t: number;
   data: number[];
+  timeStamp?: number;
 }
 
 export interface Recording {

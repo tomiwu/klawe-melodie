@@ -113,8 +113,10 @@ export const pl = {
       fps: (value: number | null) =>
         `Kamera: ${value === null ? "brak" : value.toFixed(1)} kl./s`,
       offset: (value: number | null) =>
-        `Przesunięcie MIDI-wideo: ${value === null ? "brak" : `${value.toFixed(0)} ms`}`,
-      ready: "Synchronizacja gotowa",
+        `Opóźnienie startu kamery: ${value === null ? "brak" : `${value.toFixed(0)} ms`}`,
+      error: "Błąd synchronizacji: niezmierzony (analiza offline)",
+      markersRecorded:
+        "Znaczniki C4 zapisane – synchronizacja niezweryfikowana",
       needsC4: "Zagraj C4 trzy razy",
       noVideo: "Brak wideo",
     },

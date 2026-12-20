@@ -2806,14 +2806,15 @@ function start(
     onMidiIn: (count) => {
       root.dataset["midiIn"] = String(count);
     },
-    onRawNote: (bytes, stamp) => {
+    onRawNote: (bytes, stamp, rawStamp) => {
+      const stamped = rawStamp === undefined ? {} : { timeStamp: rawStamp };
       if (lab === "review") return;
       const message = parseMessage(bytes);
       if (message.kind === "other") {
         if (log.active())
           log.add({
             kind: "midiRaw",
-            event: { t: log.time(stamp), data: [...bytes] },
+            event: { t: log.time(stamp), data: [...bytes], ...stamped },
           });
         return;
       }
@@ -2821,7 +2822,7 @@ function start(
       publish({
         kind: "midi",
         message,
-        event: { t: log.time(stamp), data: [...bytes] },
+        event: { t: log.time(stamp), data: [...bytes], ...stamped },
       });
     },
     onSound: (source, data, stamp) => {
