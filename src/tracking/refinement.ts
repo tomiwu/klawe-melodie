@@ -6,7 +6,7 @@ import {
   type Homography,
   type Pair,
 } from "../camera/homography";
-import type { Point, Side } from "../camera/types";
+import type { Point } from "../camera/types";
 import { keyX } from "../hand/layout";
 import { distance, surface } from "./plane";
 import type { Decision, Id } from "./session";
@@ -16,7 +16,6 @@ const proposed = {
   maxPitchError: 0.7,
   maxSurfaceError: 0.4,
   maxStep: 0.06,
-  minSpan: 2,
 };
 
 export type Refinement = Id & {
@@ -61,58 +60,17 @@ function observation(h: Homography, point: Point, pitch: number) {
   };
 }
 
-function companion(
-  h: Homography,
-  tips: readonly Point[],
-  side: Side,
-  { chosen, pitch }: Decision,
-) {
-  if (chosen?.side !== side) return null;
-  const point = tips[chosen.finger - 1];
-  return point && observation(h, point, pitch);
-}
-
-function span(
-  h: Homography,
-  tips: readonly Point[],
-  side: Side,
-  { point, x }: Pair,
-  held: Decision[],
-) {
-  let widest = proposed.minSpan;
-  let ratio: number | null = null;
-  for (const d of held) {
-    const match = companion(h, tips, side, d);
-    if (!match || Math.abs(match.x - x) < widest) continue;
-    const measured = project(h, point).x - project(h, match.point).x;
-    widest = Math.abs(match.x - x);
-    ratio = (x - match.x) / measured;
-  }
-  return ratio;
-}
-
-function updateScale(scale: number, ratio: number | null) {
-  if (ratio === null) return scale;
-  const target = 4 * Math.max(0.85, Math.min(1.15, ratio));
-  return scale + 0.15 * (target - scale);
-}
-
 export function refinement(initial: Homography) {
   let transform = initial;
   let controls = prior(initial);
   let samples: Pair[] = [];
-  const sizes = { L: 4, R: 4 };
   let count = 0;
   function rebase(h: Homography) {
     controls = prior(h);
     const next = samples.length ? fit([...controls, ...samples]) : null;
     transform = next ? bounded(transform, next, controls, proposed.maxStep) : h;
   }
-  function add(
-    d: Decision,
-    tips: readonly Point[],
-    held: Decision[],
-  ): Refinement | undefined {
+  function add(d: Decision, tips: readonly Point[]): Refinement | undefined {
     const id = d.chosen;
     if (!id) return;
     const point = tips[id.finger - 1];
@@ -120,7 +78,6 @@ export function refinement(initial: Homography) {
     const sample = observation(transform, point, d.pitch);
     if (!sample) return;
     const before = project(transform, point);
-    const ratio = span(transform, tips, id.side, sample, held);
     const window = [...samples, sample].slice(-proposed.window);
     const next = fit([...controls, ...window]);
     if (!next) return;
@@ -131,7 +88,6 @@ export function refinement(initial: Homography) {
       [...controls, sample],
       proposed.maxStep,
     );
-    sizes[id.side] = updateScale(sizes[id.side], ratio);
     const after = project(transform, point);
     return {
       ...id,
@@ -145,7 +101,7 @@ export function refinement(initial: Homography) {
       after: after.x,
       depthBefore: before.z,
       depthAfter: after.z,
-      scale: sizes[id.side],
+      scale: 4,
       count: ++count,
       transform,
     };
@@ -154,6 +110,5 @@ export function refinement(initial: Homography) {
     add,
     rebase,
     transform: () => transform,
-    scale: (side: Side) => sizes[side],
   };
 }

@@ -13,8 +13,12 @@ import {
   padSnapshot,
   thumbConfig,
 } from "./rig";
-import { Mesh, MeshPhysicalMaterial, SkinnedMesh } from "three";
+import { Mesh, MeshPhysicalMaterial, SkinnedMesh, Vector3 } from "three";
 import { vertex } from "./contact";
+import { pitchMm } from "../world/keys";
+import { handScan } from "./scan";
+import { cloudFixture } from "../play3d/cloud-fixture";
+import { teacherCommand } from "../play3d/hand";
 
 async function load(name: string) {
   const data = new Uint8Array(readFileSync(`public/hands/${name}.glb`));
@@ -55,6 +59,89 @@ it("reports the fade and hides a nearly invisible hand", async () => {
   rig.apply(camera);
   expect(levels.at(-1)).toBe(1);
   expect(rig.root.visible).toBe(true);
+});
+
+it("rejects low confidence, partial and folded scans and locks the initial median", () => {
+  const scan = handScan();
+  const h = fixtureFrame(0, 3000).hands[0];
+  if (!h?.world) throw Error();
+  const world = h.world.map((p) => ({ ...p, z: 0 }));
+  scan.add("L", { ...h, score: 0.2 }, 0);
+  scan.add("L", { ...h, world: undefined }, 0);
+  scan.add("L", { ...h, world: world.map((p) => ({ ...p, x: 0 })) }, 0);
+  scan.add(
+    "L",
+    { ...h, world: world.map((p, i) => (i === 9 ? { ...p, y: 0 } : p)) },
+    0,
+  );
+  scan.add(
+    "L",
+    { ...h, world: world.map((p, i) => (i === 8 ? { ...p, y: 0.08 } : p)) },
+    0,
+  );
+  for (let i = 0; i < 10; i++) scan.add("R", { ...h, world }, i * 160);
+  scan.add("R", h, 2200);
+  scan.add("L", h, 2300);
+  scan.lock();
+  expect(scan.profile("L")).toBeUndefined();
+  expect(scan.profile("R")?.lengthMm).toBeCloseTo(83);
+  expect(scan.profile("R")?.widthMm).toBeCloseTo(Math.hypot(57, 27));
+  expect(scan.profile("R")?.fingersMm[2]).toBeCloseTo(69);
+});
+
+it.each(["left", "right"])(
+  "keeps all seven %s scan lengths across motion and contact",
+  async (name) => {
+    const rig = await load(name);
+    const { camera, play } = session();
+    const profile = {
+      widthMm: 54.2,
+      lengthMm: 83,
+      fingersMm: [77.8, 79.1, 83.8, 77, 62.4],
+    } as const;
+    for (const frame of [camera, play(81, 90)]) {
+      rig.apply({
+        ...frame,
+        hands: frame.hands.map((h) => ({ ...h, profile })),
+      });
+      const { joints } = rig.geometrySnapshot();
+      const at = (n: number) =>
+        new Vector3().fromArray(joints[n]?.position ?? []);
+      const mm = (a: number, b: number) => at(a).distanceTo(at(b)) * pitchMm;
+      expect(mm(6, 21)).toBeCloseTo(profile.widthMm);
+      expect(mm(0, 11)).toBeCloseTo(profile.lengthMm);
+      profile.fingersMm.forEach((length, i) => {
+        const j = i * 5 + 1;
+        expect(mm(j, j + 1) + mm(j + 1, j + 2) + mm(j + 2, j + 3)).toBeCloseTo(
+          length,
+        );
+      });
+    }
+    rig.apply(camera);
+    expect(rig.geometrySnapshot().pads).toHaveLength(5);
+  },
+);
+
+it("drives the same skin from the teacher and the camera and projects the posed mesh", async () => {
+  const rig = await load("right");
+  const { output, fusion } = teacherCommand(
+    {
+      visible: true,
+      hand: "R",
+      finger: 3,
+      x: 2.5,
+      mirrored: false,
+      down: [0, 0, 1, 0, 0],
+    },
+    67,
+  );
+  const pads = rig.apply(output, { fusion });
+  expect(pads[2]?.x).toBeCloseTo(4.5, 2);
+  expect(pads[2]?.y).toBeCloseTo(0, 2);
+  expect(rig.apply(session().camera)[2]?.x).toBeGreaterThan(10);
+  const cloud = cloudFixture([rig.root]);
+  expect(cloud?.positionsMm.length).toBeGreaterThan(24000);
+  expect(cloud?.rgb.includes(238)).toBe(true);
 });
 
 it("presses a pad toward the key as the fusion weight grows", async () => {
@@ -226,6 +313,22 @@ it("keeps both pads on the keys when the wrist turns for a wide chord", async ()
     );
     expect(error).toBeLessThan(0.04);
   }
+});
+
+it("reports a reach limit instead of stretching the bones for a wider chord", async () => {
+  const rig = await load("right");
+  const { play } = session();
+  rig.apply(play(77, 90));
+  const scale = rig.root.scale.clone();
+  const chord = play(84, 90);
+  const held = chord.held.map((key) => {
+    if (key.pitch !== 84 || !key.contact) return key;
+    const { x, y, z } = key.contact;
+    return { ...key, pitch: 87, contact: { x: x + 1.55, y, z: z + 1 } };
+  });
+  const pads = rig.apply({ ...chord, held });
+  expect(pads.some((p) => p.unreachable)).toBe(true);
+  expect(rig.root.scale).toEqual(scale);
 });
 
 it("snapshots the geometry as plain copied values", async () => {

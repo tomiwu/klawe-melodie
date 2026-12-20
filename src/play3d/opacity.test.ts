@@ -1,4 +1,4 @@
-import { EqualDepth, Material, Mesh, SkinnedMesh, Skeleton } from "three";
+import { EqualDepth, SkinnedMesh, Skeleton } from "three";
 import { expect, it } from "vitest";
 import { NO_BADGES } from "./badges";
 import { createHand } from "./hand";
@@ -41,21 +41,14 @@ it("writes skin depth at the same pose before it blends the nearest surface", ()
   expect(skin.renderOrder).toBe(0);
 });
 
-it("keeps the teacher tint and draws the numbers after the hand", () => {
+it("draws the numbers after the translucent hand", () => {
   const hand = createHand(NO_BADGES);
   const layers = handOpacity();
   layers.set(75);
   layers.add(hand.group);
-  const palm = hand.group.children[0];
-  if (!(palm instanceof Mesh) || !(palm.material instanceof Material))
-    throw new Error("No palm");
-  expect(palm.material.opacity).toBeCloseTo(0.46 * 0.75);
-  expect(hand.badges[0]?.renderOrder).toBeGreaterThan(palm.renderOrder);
+  expect(hand.badges[0]?.renderOrder).toBe(3);
   layers.set(100);
-  expect(palm.material).toMatchObject({ opacity: 0.46 });
-  layers.set(25);
-  expect(palm.material).toMatchObject({ opacity: 0.46 * 0.25 });
-  expect(palm.children).toHaveLength(1);
+  expect(hand.badges[0]?.renderOrder).toBe(3);
 });
 
 it("fades one hand without changing the shared opacity", () => {

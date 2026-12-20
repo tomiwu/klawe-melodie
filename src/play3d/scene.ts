@@ -40,7 +40,15 @@ import type { HandCue } from "../hand/guide";
 import type { HandPose } from "../hand/motion";
 import { NO_BADGES, createBadges, type BadgeSet } from "./badges";
 import { createBarPool, type BarInfo, type BarPoolOptions } from "./bars";
-import { FOV, KEYBOARD_BACK_Z, fitViewpoint, type Viewpoint } from "./camera";
+import {
+  FOV,
+  FRONT_HIT_Y,
+  FRONT_TIME_SCALE,
+  KEYBOARD_BACK_Z,
+  fitViewpoint,
+  type Viewpoint,
+} from "./camera";
+import { HIT_Z } from "./timing";
 import { buildRoom } from "./room";
 import { contactShadows } from "./contact-shadows";
 import { barFrameOf } from "./frame";
@@ -413,13 +421,14 @@ export function createPlayScene(options: PlayOptions = {}): PlayScene {
   const opacity = handOpacity();
   opacity.add(hand.group);
   const room = buildRoom();
+  const notes = new Group();
+  notes.add(shared.track.hitLine, pool.group);
   scene.add(
     room,
     keyboard.group,
     buildBody(),
     lanes.group,
-    shared.track.hitLine,
-    pool.group,
+    notes,
     hand.group,
     ...buildLights(),
   );
@@ -442,14 +451,28 @@ export function createPlayScene(options: PlayOptions = {}): PlayScene {
   };
   fit(1);
 
+  function standTrack(upright: boolean) {
+    lanes.group.visible = !upright;
+    notes.rotation.x = upright ? Math.PI / 2 : 0;
+    notes.scale.set(1, upright ? -1 : 1, upright ? FRONT_TIME_SCALE : 1);
+    notes.position.set(
+      0,
+      upright ? FRONT_HIT_Y + HIT_Z * FRONT_TIME_SCALE : 0,
+      upright ? KEYBOARD_BACK_Z - 0.1 : 0,
+    );
+    for (const slot of pool.group.children) slot.scale.x = upright ? -1 : 1;
+  }
+
   const setViewpoint = (next: Viewpoint): void => {
     current = next;
     room.visible = next !== "top";
+    standTrack(next === "front");
     fit(camera.aspect);
   };
   const setFreeCamera = (): void => {
     current = "free";
     room.visible = true;
+    standTrack(false);
   };
 
   const target = new MeshBasicMaterial({ color: "#ffcb19", toneMapped: false });

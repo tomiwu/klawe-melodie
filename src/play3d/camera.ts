@@ -5,6 +5,8 @@ export const ELEVATION_DEG = 78;
 export const KEYBOARD_FRONT_Z = 6.2;
 export const KEYBOARD_BACK_Z = -3.4;
 export const VISIBLE_LANE_LENGTH = 12;
+export const FRONT_HIT_Y = 10;
+export const FRONT_TIME_SCALE = 0.6;
 
 const HALF_WIDTH = width / 2 + 1;
 const BOTTOM_MARGIN = 0.96;
@@ -94,8 +96,8 @@ const PRESETS: Record<Exclude<Viewpoint, "top">, Preset> = {
     elevation: 26,
     azimuth: 180,
     x: KEYBOARD_X,
-    y: HAND_Y,
-    z: [KEYBOARD_BACK_Z - 5, KEYBOARD_FRONT_Z + 1],
+    y: [-3, FRONT_HIT_Y + (VISIBLE_LANE_LENGTH + 2) * FRONT_TIME_SCALE],
+    z: [KEYBOARD_BACK_Z - 2, KEYBOARD_FRONT_Z + 1],
   },
 };
 

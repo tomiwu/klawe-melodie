@@ -82,6 +82,16 @@ describe("judgeNote", () => {
     expect(judgeNote(frame, calibration, 67, null)).toEqual({ kind: "skip" });
   });
 
+  it("does not choose between two fingers at the key", () => {
+    const right = handWith("R", 3, at67);
+    const left = handWith("L", 4, { ...at67, x: at67.x + 0.001 });
+    for (const frame of [frameOf(0, right, left), frameOf(0, left, right)]) {
+      expect(judgeNote(frame, calibration, 67, expected)).toEqual({
+        kind: "skip",
+      });
+    }
+  });
+
   it("does not judge when there is no frame or no sure hand", () => {
     expect(judgeNote(null, calibration, 67, expected)).toEqual({
       kind: "skip",

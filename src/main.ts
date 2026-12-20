@@ -21,6 +21,9 @@ import { toHandFrame, type RawResult } from "./camera/landmarks";
 import { parseMessage } from "./midi/parse";
 import type { HandFrame } from "./camera/types";
 import { fixtureFrame } from "./camera/fixture";
+import { inferDepth, videoObservations, videoRaster } from "./camera/depth";
+import { alignDepth } from "./world/alignment";
+import type { PointCloud } from "./world/point-cloud";
 import {
   alignment,
   recorder,
@@ -104,6 +107,12 @@ const TICK_MS = 50;
 let mapping = keyboardMap(null, null);
 const synthetic =
   new URLSearchParams(location.search).get("hands") === "fixture";
+const cloudMode = new URLSearchParams(location.search).get("cloud");
+const demoCloud = synthetic && cloudMode === "fixture";
+const localCloud =
+  cloudMode === "local" &&
+  ["localhost", "127.0.0.1"].includes(location.hostname);
+let observations = videoObservations();
 const offline = new URLSearchParams(location.search).get("offline") === "1";
 const trackKey = "klawe-melodie.track";
 let cameraFound = false;
@@ -272,8 +281,23 @@ async function loadPlayView(
       makeCanvas: () => sourceOf(document.createElement("canvas")),
     });
     exposeForTests(scene);
-    let rigs: Awaited<ReturnType<typeof import("./hands3d/rig").loadPair>> = [];
-    let requested = false;
+    const { loadPair } = await import("./hands3d/rig");
+    const { setVideoSkinTint } = await import("./hands3d/skin");
+    const rigs = await loadPair().catch((error: unknown) => {
+      console.error("Hand models unavailable", error);
+      return [];
+    });
+    for (const rig of rigs) {
+      rig.root.visible = false;
+      rig.onFade(scene.opacity.add(rig.root));
+      scene.scene.add(rig.root);
+    }
+    const { cloudLayer } = await import("./play3d/cloud");
+    const { cloudFixture } = await import("./play3d/cloud-fixture");
+    const layer = cloudLayer();
+    scene.scene.add(layer.points);
+    let fixture: PointCloud | undefined;
+    let cloudVisible = demoCloud || localCloud;
     let poses: Pose[] = [];
     const { handPipeline } = await import("./signal/pipeline");
     const { createReplay3d } = await import("./play3d/replay3d");
@@ -281,8 +305,12 @@ async function loadPlayView(
     const replay3d = createReplay3d((pitch, on) => {
       scene.mark(pitch, "pressed", on);
     });
-    const { GHOST_Z } = await import("./play3d/hand");
+    const { GUIDE_Z, teacherCommand } = await import("./play3d/hand");
     Object.assign(window, {
+      __cloudPoints: () =>
+        layer.points.visible
+          ? layer.points.geometry.getAttribute("position").count
+          : 0,
       __replay3d: replay3d,
       __skinOpacity: () =>
         rigs.map(({ root }) => {
@@ -299,7 +327,7 @@ async function loadPlayView(
           side: guide.hand ?? "R",
           state: "ghost",
           finger: guide.finger,
-          position: { x: guide.x, y: 0, z: GHOST_Z },
+          position: { x: guide.x, y: 0, z: GUIDE_Z },
         };
         return guide.visible && !container.hidden ? [...poses, ghost] : poses;
       },
@@ -310,31 +338,20 @@ async function loadPlayView(
         poses = [];
         scene.setContacts([], { L: 0, R: 0 }, opacity);
         calm.reset();
-        for (const rig of rigs) rig.apply(undefined);
+        layer.update(undefined, false);
         return;
-      }
-      if (!requested) {
-        requested = true;
-        void import("./hands3d/rig")
-          .then((m) => m.loadPair())
-          .then((pair) => {
-            rigs = pair;
-            for (const rig of rigs) {
-              rig.root.visible = false;
-              rig.onFade(scene.opacity.add(rig.root));
-              scene.scene.add(rig.root);
-            }
-          })
-          .catch((error: unknown) => {
-            console.error("Hand models unavailable", error);
-          });
       }
       const source =
         lab === "review"
           ? playbackOutput
           : (playbackOutput ??
             atRender(displayed, log.time(now) - displayOffset));
-      const output = replay3d.active() ? replay3d.output() : source;
+      const live = !replay3d.active() && !playbackOutput && lab !== "review";
+      const camera = live ? source?.camera : undefined;
+      const cloud = observations.read(camera, now);
+      const output = replay3d.active()
+        ? replay3d.output()
+        : alignDepth(source, cloud, observations.reference(now));
       const smooth = calm.update(
         output,
         replay3d.active() ? replay3d.time() : now,
@@ -346,6 +363,19 @@ async function loadPlayView(
         }),
       );
       scene.setContacts(pads, smooth.visibility, opacity);
+      for (const rig of rigs)
+        setVideoSkinTint(
+          rig.root,
+          live ? observations.color(rig.side) : undefined,
+        );
+      if (
+        demoCloud &&
+        !fixture &&
+        rigs.length === 2 &&
+        rigs.every((rig) => rig.root.visible)
+      )
+        fixture = cloudFixture(rigs.map((rig) => rig.root));
+      layer.update(fixture ?? cloud, cloudVisible);
       poses = rigs.map(({ side, root, directions }) => {
         const press = output?.held.findLast((d) => d.chosen?.side === side);
         const { x, y, z } = root.position;
@@ -373,6 +403,19 @@ async function loadPlayView(
           pads,
           poses: log.active() ? poses.map((p) => ({ ...p })) : [],
         });
+    }
+    function showTeacher() {
+      const guide = scene.hand();
+      const next = cue();
+      if (!guide.visible || !next) {
+        if (poses.length === 0) for (const rig of rigs) rig.apply(undefined);
+        return;
+      }
+      const { output, fusion } = teacherCommand(guide, next.pitch);
+      for (const rig of rigs) {
+        setVideoSkinTint(rig.root, undefined);
+        rig.apply(output, { fusion, visibility: 0.78 });
+      }
     }
     const environment = new three.PMREMGenerator(renderer);
     scene.scene.environment = environment.fromScene(
@@ -404,6 +447,7 @@ async function loadPlayView(
       renderer,
       controls: {
         update: () => {
+          showTeacher();
           orbit.update();
         },
       },
@@ -463,6 +507,15 @@ async function loadPlayView(
         showPressed(name);
       });
       buttons.set(name, button);
+      toolbar.append(button);
+    }
+    if (localCloud || demoCloud) {
+      const button = makeText("button", "cloud", pl.play3d.cloud);
+      button.setAttribute("aria-pressed", String(cloudVisible));
+      button.addEventListener("click", () => {
+        cloudVisible = !cloudVisible;
+        button.setAttribute("aria-pressed", String(cloudVisible));
+      });
       toolbar.append(button);
     }
     toolbar.append(makeText("p", "orbit-hint", pl.play3d.orbitHint));
@@ -2209,6 +2262,8 @@ async function openSource(
     const callbacks = typeof video.requestVideoFrameCallback === "function";
     if (callbacks) video.requestVideoFrameCallback(timestamp);
     const landmarker = await createLandmarker();
+    const capture = videoRaster();
+    observations = videoObservations(localCloud ? inferDepth : undefined);
     let sampleStart = 0;
     return {
       schedule: callbacks
@@ -2247,12 +2302,20 @@ async function openSource(
           estimatedTime: metadata?.captureTime === undefined,
           ...(metadata && { presentedFrames: metadata.presentedFrames }),
         });
+        const raster = capture(video);
+        if (raster)
+          void observations.submit(
+            raster,
+            frame,
+            detected?.registered ? detected.camera : undefined,
+          );
         video.dataset["frameMs"] = String(
           Math.round(performance.now() - nowMs),
         );
         return frame;
       },
       close: () => {
+        observations = videoObservations();
         landmarker.close();
         release();
       },
@@ -2497,7 +2560,9 @@ function buildCameraPanel(
       container.hidden = !view.visible;
       if (active) scan();
       message.textContent = setup ? pl.camera.guidance[guidance()] : warning();
-      feedback.textContent = view.feedback?.text ?? "";
+      const scanning = !synthetic && !setup && detected?.scanning;
+      feedback.textContent =
+        view.feedback?.text ?? (scanning ? pl.camera.scan : "");
       if (view.feedback) feedback.dataset["kind"] = view.feedback.kind;
       else delete feedback.dataset["kind"];
       if (context === null) return;

@@ -1,4 +1,4 @@
-export const TARGET_INTERVAL_MS = 100;
+export const TARGET_INTERVAL_MS = 40;
 export const MAX_INTERVAL_MS = 500;
 const MAX_LOAD = 0.5;
 const SMOOTHING = 0.3;

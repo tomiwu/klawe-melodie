@@ -15,6 +15,9 @@ import {
   type ThumbConfig,
 } from "./kinematics";
 import type { Joint } from "../camera/types";
+import type { Proportions } from "./scan";
+import { fingerSeed, type Digit } from "./controller";
+import { pitchMm } from "../world/keys";
 
 const vector = (p: Joint) => new Vector3(p.x, p.y, p.z);
 
@@ -58,6 +61,41 @@ function padReader(mesh: SkinnedMesh, chain: Bone[]) {
   return () => vertex(mesh, index);
 }
 
+function anatomy(bones: Bone[], chain: Bone[], finger: number) {
+  const at = (index: number) =>
+    (bones[index] as Bone).getWorldPosition(new Vector3());
+  const span = at(21).distanceTo(at(6));
+  const length = at(11).distanceTo(at(0));
+  const palm = at(11);
+  const points = chain.map((b) => b.getWorldPosition(new Vector3()));
+  const start = finger ? 1 : 0;
+  const base = points[start] as Vector3;
+  const total = points
+    .slice(start + 1)
+    .reduce((sum, p, i) => sum + p.distanceTo(points[i + start] as Vector3), 0);
+  const local = ((chain[0] as Bone).parent as Bone).matrixWorld
+    .clone()
+    .invert();
+  return (profile: Proportions, scale: number) => {
+    const unit = pitchMm * scale;
+    const widthRatio = profile.widthMm / (span * unit);
+    const palmRatio = profile.lengthMm / (length * unit);
+    const ratio = (profile.fingersMm[finger] as number) / (total * unit);
+    const anchor = palm
+      .clone()
+      .multiplyScalar(palmRatio - widthRatio)
+      .addScaledVector(base, widthRatio);
+    return points.map((p, i) =>
+      p
+        .clone()
+        .sub(base)
+        .multiplyScalar(i < start ? palmRatio : ratio)
+        .add(anchor)
+        .applyMatrix4(local),
+    );
+  };
+}
+
 export function fingerChain(
   mesh: SkinnedMesh,
   bones: Bone[],
@@ -67,7 +105,15 @@ export function fingerChain(
   const chain = bones.slice(Math.max(1, finger * 5), 5 + finger * 5);
   const pad = padReader(mesh, chain);
   const parent = (chain[0] as Bone).parent as Bone;
-  const rest = chain.map((b) => b.position.clone());
+  const original = chain.map((b) => b.position.clone());
+  const resize = anatomy(bones, chain, finger);
+  let rest = original;
+  let profile: Proportions | undefined;
+  function size(next: Proportions | undefined, scale: number) {
+    if (profile === next) return;
+    profile = next;
+    rest = next ? resize(next, scale) : original;
+  }
   let posedRest = rest;
   const rotations = chain.map((b) => b.quaternion.clone());
   let config = thumbConfig;
@@ -119,7 +165,7 @@ export function fingerChain(
     const delta = origin.sub(rest[0] as Vector3);
     return rest.map((p) => p.clone().add(delta));
   }
-  function start(target: Joint, stretch = false) {
+  function start(target: Joint, stretch = false, digit?: Digit) {
     solve = stretch && finger > 0 ? chordFinger : relaxed;
     stalled = 0;
     inverse.copy(parent.matrixWorld).invert();
@@ -128,6 +174,11 @@ export function fingerChain(
     posedRest = base ? anchor(base, target) : rest;
     aim = vector(target);
     aim.y += 0.3;
+    if (digit)
+      aim.lerp(
+        fingerSeed(digit, posedRest, down).applyMatrix4(parent.matrixWorld),
+        0.35,
+      );
     best = { aim: aim.clone(), error: Infinity };
     fit();
   }
@@ -164,5 +215,5 @@ export function fingerChain(
     const p = distal.getWorldPosition(new Vector3());
     return Math.hypot(observed.x - p.x, observed.z - p.z);
   }
-  return { start, correct, settle, pad, configure, distalError };
+  return { start, correct, settle, pad, configure, distalError, size };
 }

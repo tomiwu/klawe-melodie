@@ -1,4 +1,5 @@
 import {
+  Box3,
   DirectionalLight,
   Mesh,
   MeshBasicMaterial,
@@ -8,6 +9,7 @@ import {
   Sprite,
   Vector3,
 } from "three";
+import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { createFakeSource } from "../../test/support/fake-canvas";
 import { songById } from "../../test/support/songs";
 import { createHandGuide } from "../hand/guide";
@@ -474,6 +476,49 @@ describe("feedback in the play scene", () => {
     }
     expect(levels.size).toBeGreaterThan(1);
   });
+
+  it.each([16 / 9, 9 / 16, 1, 4])(
+    "keeps front bars behind and above the keys at aspect %f",
+    (aspect) => {
+      const play = createPlayScene();
+      const game = frame({
+        notes: [60, 61].map((pitch) => ({
+          pitch,
+          startSec: 0,
+          durationSec: 4,
+        })),
+        pads: { pulse: [64], cues: [], flashOnStart: false },
+      });
+      play.update(game, 100);
+      const bars = play.bars();
+      expect(bars.length).toBeGreaterThan(0);
+      play.setViewpoint("front");
+      play.fit(aspect);
+      play.mark(64, "pressed", true);
+      play.update(game, 100);
+      expect(play.keys.get(64)?.rotation.x).toBeGreaterThan(0);
+      expect(play.lanes.get(64)?.parent?.visible).toBe(false);
+      const top = screenOf(play, 4, BLACK_RISE, 3).y;
+      const bounds: Box3[] = [];
+      play.scene.updateMatrixWorld(true);
+      play.scene.traverseVisible((node) => {
+        if (node instanceof Mesh && node.geometry instanceof RoundedBoxGeometry)
+          bounds.push(new Box3().setFromObject(node));
+      });
+      expect(bounds).toHaveLength(2);
+      for (const [i, box] of bounds.entries()) {
+        expect(box.max.z).toBeLessThan(KEYBOARD_BACK_Z);
+        expect(play.bars()[i]?.frontZ).toBeCloseTo(box.max.z);
+        const bottom = box.min.clone().project(play.camera).y;
+        expect(bottom).toBeGreaterThan(top);
+        expect(bottom).toBeLessThan(1);
+      }
+      expect(play.pads().find((p) => p.pitch === 64)?.pulse).toBeGreaterThan(0);
+      play.setFreeCamera();
+      expect(play.bars()).toEqual(bars);
+      expect(play.lanes.get(64)?.parent?.visible).toBe(true);
+    },
+  );
 
   it("flashes a correct key and shows a wrong key in red", () => {
     const play = createPlayScene();

@@ -7,6 +7,7 @@ export const MIN_STEP = 0.35;
 export const RISE_SECONDS = 0.06;
 export const COAST_MS = 400;
 export const FADE_MS = 350;
+export const HAND_LAG_MS = 40;
 
 export const MIN_Z = -0.5;
 export const MAX_Z = 3.4;
@@ -47,7 +48,10 @@ export function bound(point: Joint): Joint {
 }
 
 function channel() {
-  const filter = oneEuro3();
+  const filter = oneEuro3({
+    minCutoff: 1000 / (2 * Math.PI * HAND_LAG_MS),
+    beta: 0.08,
+  });
   let last: Joint | undefined;
   return (point: Joint, dt: number, step: number) => {
     last = filter.next(last ? limit(last, point, step) : point, dt);

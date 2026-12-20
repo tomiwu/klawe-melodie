@@ -341,6 +341,15 @@ describe("palm", () => {
     expect(Math.abs(euler.x)).toBeLessThan(1e-9);
   });
 
+  test("uses the height of the middle knuckle for bounded wrist pitch", () => {
+    const tilt = (height: number) =>
+      new Euler().setFromQuaternion(
+        palm(joints({ 0: [2, 1, 5], 9: [2, height, 3] })),
+      ).x;
+    expect(tilt(1.2)).toBeCloseTo(Math.atan(0.1) / 2);
+    expect(tilt(-1)).toBeCloseTo(-0.14);
+  });
+
   test("keeps a flat hand level", () => {
     const flat = joints({
       0: [2, 0, 5],

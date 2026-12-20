@@ -249,6 +249,7 @@ export const pl = {
     adjust:
       "Sprawdź ustawienie kamery. Ustaw klawiaturę tak jak podczas kalibracji.",
     track: "Śledź dłonie w 3D",
+    scan: "Pokaż obie otwarte dłonie nad klawiszami przez 2–3 sekundy.",
     setup: "Ustaw kamerę",
     skip: "Pomiń",
     next: "Dalej",
@@ -280,6 +281,7 @@ export const pl = {
     },
   },
   play3d: {
+    cloud: "Chmura punktów",
     teacher: "Pokaż dłonie nauczyciela",
     label: "Klawiatura 3D z torami",
     viewpointsLabel: "Widok kamery 3D",

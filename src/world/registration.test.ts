@@ -6,6 +6,7 @@ import { tagCorners } from "./tags";
 import { lift } from "./lift";
 import { detectKeyboard } from "../camera/detect";
 import { detector } from "../tracking/detection";
+import { fixtureFrame } from "../camera/fixture";
 import type { Input } from "../tracking/session";
 
 function setup(x = 10) {
@@ -34,6 +35,32 @@ function setup(x = 10) {
   };
   return { camera, point, cal, d };
 }
+
+it("starts a fresh scan on reset and keeps one profile after the first 2.2 seconds", () => {
+  const run = detector({ mirrored: false, offsetMs: 0 });
+  const frame = fixtureFrame(0, 3000);
+  const hands = frame.hands.map((h) => ({
+    ...h,
+    world: h.world?.map((p) => ({ ...p, z: 0 })),
+  }));
+  let seq = 0;
+  function observe(atMs: number) {
+    return run({
+      kind: "camera",
+      seq: ++seq,
+      receivedMs: atMs,
+      estimatedTime: false,
+      frame: { hands, atMs },
+    });
+  }
+  for (let t = 0; t < 2200; t += 100) expect(observe(t).scanning).toBe(true);
+  const locked = observe(2200);
+  expect(locked.scanning).toBe(false);
+  expect(locked.hands[0]?.profile?.lengthMm).toBeCloseTo(83);
+  expect(observe(2400).hands[0]?.profile).toBe(locked.hands[0]?.profile);
+  run({ kind: "reset", seq: ++seq, receivedMs: 2500, t: 2500 });
+  expect(observe(2600).hands[0]?.profile).toBeUndefined();
+});
 
 it("lifts a black tip above the white plane", () => {
   const { camera, point } = setup();
@@ -134,6 +161,24 @@ it("uses three matched taps with tags and ignores blocked sticker scans", () => 
     send({ kind: "keyboard", t: seq, result: setup(23).d, blocked });
   expect(scan(true).camera?.center.x).toBeCloseTo(10);
   expect(scan(false).camera?.center.x).toBeCloseTo(10);
+  const play = send({ kind: "midi", event: { t: seq, data: [144, 66, 90] } });
+  const moved = tags.map((tag) => ({
+    ...tag,
+    corners: tag.corners.map((p) => ({ ...p, x: p.x + 0.01 })),
+  }));
+  const during = send({
+    kind: "keyboard",
+    t: seq,
+    result: { ...d, tags: moved },
+  });
+  expect(during.camera).toBe(play.camera);
+  send({ kind: "reset", t: seq });
+  const after = send({
+    kind: "keyboard",
+    t: seq,
+    result: { ...d, tags: moved },
+  });
+  expect(after.camera?.center.x).not.toBeCloseTo(10);
 });
 
 it("locks a rigid offset once and returns to stickers on tag loss", () => {

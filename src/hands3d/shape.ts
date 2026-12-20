@@ -1,25 +1,8 @@
 import { Vector3, type Object3D, type SkinnedMesh } from "three";
 import { vertex } from "./contact";
+import { weldSkin } from "./wrist";
 
-const WRIST_PLANE = new Vector3(0, 0.35, 1);
-const WRIST_SCALE = new Vector3(1.02, 1.01, 1);
-const FOREARM_SCALE = new Vector3(1.29, 1.22, 1);
-
-export function extendWrist(mesh: SkinnedMesh) {
-  const position = mesh.geometry.getAttribute("position");
-  const inverse = mesh.matrixWorld.clone().invert();
-  for (let i = 0; i < position.count; i++) {
-    const p = vertex(mesh, i);
-    const depth = p.dot(WRIST_PLANE);
-    if (depth < 0.15) continue;
-    const end = depth > 0.42;
-    p.multiply(end ? FOREARM_SCALE : WRIST_SCALE);
-    p.z += end ? 2.2 : 0.22;
-    p.applyMatrix4(inverse);
-    position.setXYZ(i, p.x, p.y, p.z);
-  }
-  position.needsUpdate = true;
-}
+export { extendWrist } from "./wrist";
 
 const SLIM: Record<string, [number, number]> = {
   "thumb-phalanx-proximal": [1, 1.04],
@@ -193,6 +176,7 @@ export function volume(mesh: SkinnedMesh, model: Object3D) {
     model.getObjectByName(name)?.getWorldPosition(new Vector3()),
   );
   if (points.some((p) => !p)) return;
+  weldSkin(mesh);
   const { width, lift } = lifter(points as Vector3[]);
   const position = mesh.geometry.getAttribute("position");
   const normal = mesh.geometry.getAttribute("normal");

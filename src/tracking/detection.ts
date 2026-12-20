@@ -1,5 +1,6 @@
 import type { Detection } from "../camera/detect";
 import { createFrameBuffer } from "../camera/frame-buffer";
+import { handScan } from "../hands3d/scan";
 import {
   keyboardTransform,
   type Anchor,
@@ -215,6 +216,8 @@ function projectedAnchors(camera: Camera): Calibration {
 }
 
 function tracking({ mirrored, offsetMs, imageSize, tagOffset }: Settings) {
+  const anatomy = handScan();
+  let playing = false;
   let pose = registration(
     nominal(imageSize?.[0], imageSize?.[1], mirrored),
     tagOffset,
@@ -246,7 +249,6 @@ function tracking({ mirrored, offsetMs, imageSize, tagOffset }: Settings) {
     const unique = new Map<Side, Hand>();
     for (const h of visible(frame).toSorted((a, b) => a.score - b.score)) {
       const hand = pose.locked() ? lift(pose.camera(), h) : measure(h, map);
-      hand.scale = model.scale(hand.side);
       sources?.set(hand.side, h);
       unique.set(hand.side, hand);
     }
@@ -272,15 +274,17 @@ function tracking({ mirrored, offsetMs, imageSize, tagOffset }: Settings) {
     if (!frame || !visible(frame).length) return { decision: base };
     if (Math.abs(frame.atMs - t) > proposed.gapMs)
       return { decision: { ...base, reason: "stale" } };
-    const anchor = cal.tap(pitch, frame, keyboard, reflected);
+    const anchor = playing
+      ? undefined
+      : cal.tap(pitch, frame, keyboard, reflected);
     if (anchor && pose.source() !== "aruco") {
-      held.clear();
       if (cal.drift()) {
         const { width, height } = pose.camera();
         pose = registration(nominal(width, height, mirrored), pose.offset());
       }
       model = refinement(initial());
       register();
+      releaseMoved(hands(latest), 0);
       if (outside(pitch)) return { decision: { ...base, reason: "outOfView" } };
     }
     const sources = new Map<Side, TrackedHand>();
@@ -294,12 +298,12 @@ function tracking({ mirrored, offsetMs, imageSize, tagOffset }: Settings) {
     const source = sources.get(decision.chosen.side);
     if (pose.locked()) {
       const point = source?.tips[decision.chosen.finger - 1];
-      if (point) pose.refine(pitch, point);
+      if (point && !playing) pose.refine(pitch, point);
       return { decision };
     }
     return {
       decision,
-      refinement: source && model.add(decision, source.tips, down),
+      refinement: source && model.add(decision, source.tips),
     };
   }
   function midi(e: Extract<Arrival, { kind: "midi" }>) {
@@ -308,6 +312,10 @@ function tracking({ mirrored, offsetMs, imageSize, tagOffset }: Settings) {
     const old = held.get(note.note);
     held.delete(note.note);
     if (note.type === "noteOff") return { changes: old ? [old] : [] };
+    if (note.note !== cal.next()) {
+      anatomy.lock();
+      playing = pose.locked();
+    }
     const { decision, refinement } = press(note.note, e.seq, e.event.t);
     held.set(note.note, decision);
     return { changes: [decision], ...(refinement ? { refinement } : {}) };
@@ -333,6 +341,7 @@ function tracking({ mirrored, offsetMs, imageSize, tagOffset }: Settings) {
     resize(e.imageSize);
     tags = e.result.tags ?? [];
     tagSize = e.tagSize ?? 25;
+    if (playing) return;
     const flip = mirrored !== (e.mirrored ?? mirrored);
     pose.observe(tags, tagSize, flip);
     blocked = e.blocked ?? false;
@@ -342,8 +351,22 @@ function tracking({ mirrored, offsetMs, imageSize, tagOffset }: Settings) {
     register();
     if (keyboard.found && !pose.locked()) model.rebase(initial());
   }
+  function observed(cameraFrame: boolean) {
+    const sources = new Map<Side, TrackedHand>();
+    const current = hands(latest, sources);
+    if (cameraFrame)
+      for (const [side, hand] of sources) anatomy.add(side, hand, latest.atMs);
+    for (const hand of current) {
+      const profile = anatomy.profile(hand.side);
+      if (profile) hand.profile = profile;
+    }
+    return current;
+  }
   return (e: Arrival): Output => {
-    if (e.kind === "resetOffset") pose.resetOffset();
+    if (e.kind === "resetOffset") {
+      playing = false;
+      pose.resetOffset();
+    }
     if (e.kind === "keyboard") scan(e);
     if (e.kind === "camera") {
       resize(e.imageSize);
@@ -352,7 +375,7 @@ function tracking({ mirrored, offsetMs, imageSize, tagOffset }: Settings) {
       buffer.push(latest);
     }
     const result = e.kind === "midi" ? midi(e) : { changes: [] as Decision[] };
-    const current = hands(latest);
+    const current = observed(e.kind === "camera");
     if (e.kind === "camera")
       result.changes = releaseMoved(current, latest.atMs - previous.atMs);
     for (const [pitch, d] of held) {
@@ -364,6 +387,7 @@ function tracking({ mirrored, offsetMs, imageSize, tagOffset }: Settings) {
     const anchors = cal.value();
     return {
       t: e.receivedMs,
+      scanning: anatomy.scanning(),
       camera: pose.camera(),
       tags,
       ...(tagSize && { tagSize }),

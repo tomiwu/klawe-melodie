@@ -1,0 +1,81 @@
+import {
+  palmColor,
+  pointCloud,
+  type PointCloud,
+  type Raster,
+} from "../world/point-cloud";
+import type { Camera } from "../world/camera";
+import { lift } from "../world/lift";
+import type { HandFrame, Side } from "./types";
+
+export function videoRaster() {
+  const canvas = document.createElement("canvas");
+  const width = (canvas.width = 259);
+  const height = (canvas.height = 147);
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  ctx?.setTransform(-1, 0, 0, 1, width, 0);
+  return (video: HTMLVideoElement) => {
+    if (!ctx || video.readyState < 2) return;
+    ctx.drawImage(video, 0, 0, width, height);
+    return { width, height, rgba: ctx.getImageData(0, 0, width, height).data };
+  };
+}
+
+export async function inferDepth(frame: Raster) {
+  const result = await fetch("http://127.0.0.1:8765/depth", {
+    method: "POST",
+    redirect: "error",
+    credentials: "omit",
+    referrerPolicy: "no-referrer",
+    headers: { "Content-Type": "application/octet-stream" },
+    body: new Uint8Array(frame.rgba),
+    signal: AbortSignal.timeout(2500),
+  });
+  if (!result.ok) throw new Error("Local depth unavailable");
+  return new Float32Array(await result.arrayBuffer());
+}
+
+function registeredFrame(frame: HandFrame, camera?: Camera) {
+  if (!camera) return frame;
+  const hands = frame.hands.map((hand) => ({
+    ...hand,
+    side: lift(camera, hand).side,
+  }));
+  return { ...frame, hands };
+}
+
+export function videoObservations(infer?: typeof inferDepth) {
+  const colors = new Map<Side, number>();
+  let busy = false;
+  let due = 0;
+  let latest:
+    { cloud: PointCloud; frame: HandFrame; camera: Camera } | undefined;
+  async function submit(raster: Raster, source: HandFrame, camera?: Camera) {
+    const frame = registeredFrame(source, camera);
+    for (const hand of frame.hands) {
+      const color = palmColor(raster, hand.image ?? []);
+      if (color !== undefined) colors.set(hand.side, color);
+    }
+    if (!infer || !camera || busy || frame.atMs < due) return;
+    busy = true;
+    due = frame.atMs + 180;
+    try {
+      const inverse = await infer(raster);
+      const cloud = pointCloud(camera, { ...raster, inverse });
+      if (cloud) latest = { cloud, frame, camera };
+    } catch {
+      due = frame.atMs + 3000;
+    } finally {
+      busy = false;
+    }
+  }
+  function read(camera: Camera | undefined, now: number) {
+    if (!latest || camera !== latest.camera) return;
+    const age = now - latest.frame.atMs;
+    if (age >= 0 && age <= 500) return latest.cloud;
+  }
+  function reference(now: number) {
+    if (latest && now - latest.frame.atMs > 150) return latest.frame;
+  }
+  return { submit, read, reference, color: (side: Side) => colors.get(side) };
+}

@@ -28,6 +28,19 @@ describe("createChecker", () => {
     ).toBe("wrong");
     expect(checker.press(69, expected, null).verdict?.kind).toBe("skip");
   });
+
+  it("does not use a nearby finger when the detector has no match", () => {
+    const checker = calibrated(() => null);
+    const spot = keyPoint(calibration, 67);
+    for (const finger of [3, 4]) {
+      const frame = frameOf(0, handWith("R", finger, spot));
+      expect(checker.press(67, expected, frame)).toEqual({
+        step: "ready",
+        verdict: { kind: "skip" },
+      });
+    }
+  });
+
   it("asks for the two keys in turn, then judges", () => {
     const checker = createChecker(range);
     expect(checker.step()).toBe("low");

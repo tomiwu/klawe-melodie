@@ -1,20 +1,17 @@
 import type { Joint } from "../camera/types";
-import { distance } from "../tracking/plane";
-import type { Decision, Id, Output, Tip } from "../tracking/session";
-import { keyContact } from "../world/keys";
+import type { Decision, Id, Output } from "../tracking/session";
 import { clampDt } from "./one-euro";
 
 export const ATTACK_SECONDS = 0.035;
 export const RELEASE_SECONDS = 0.09;
-export const REACH = 0.85;
 
-const GROUNDABLE = ["ambiguous", "range", "busy", "missing", "stale"];
 const FLOOR = 0.01;
 
 export type Contact = { point: Joint; weight: number };
 export type Fusion = { contact: (id: Id) => Contact | undefined };
 
-type Envelope = { weight: number; point: Joint };
+type Target = { pitch: number; point: Joint };
+type Envelope = Target & { weight: number };
 
 export const keyOf = (id: Id) => `${id.side}${String(id.finger)}`;
 
@@ -27,37 +24,9 @@ export function mix(from: Joint, to: Joint, weight: number): Joint {
 }
 
 export function exact(held: readonly Decision[]) {
-  const wanted = new Map<string, Joint>();
-  for (const { chosen, contact } of held)
-    if (chosen && contact) wanted.set(keyOf(chosen), contact);
-  return wanted;
-}
-
-export function nearest(pitch: number, tips: readonly Tip[]) {
-  let best: { tip: Tip; point: Joint; gap: number } | undefined;
-  for (const tip of tips) {
-    const point = keyContact(pitch, tip.measured);
-    const gap = distance(tip.measured, point);
-    if (gap <= REACH && gap < (best?.gap ?? Infinity))
-      best = { tip, point, gap };
-  }
-  return best;
-}
-
-function open(d: Decision) {
-  return !d.chosen && GROUNDABLE.includes(d.reason);
-}
-
-export function grounded(output: Output) {
-  const wanted = exact(output.held);
-  const tips = output.hands.flatMap((h) => h.tips);
-  for (const decision of output.held.filter(open)) {
-    const match = nearest(
-      decision.pitch,
-      tips.filter((tip) => !wanted.has(keyOf(tip))),
-    );
-    if (match) wanted.set(keyOf(match.tip), match.point);
-  }
+  const wanted = new Map<string, Target>();
+  for (const { pitch, chosen, contact } of held)
+    if (chosen && contact) wanted.set(keyOf(chosen), { pitch, point: contact });
   return wanted;
 }
 
@@ -69,19 +38,31 @@ function ease(weight: number, goal: number, dt: number) {
 export function midiFusion() {
   const envelopes = new Map<string, Envelope>();
   let clock = Number.NaN;
-  function advance(wanted: Map<string, Joint>, dt: number) {
-    for (const [key, point] of wanted)
-      envelopes.set(key, { weight: envelopes.get(key)?.weight ?? 0, point });
+  function release(
+    wanted: Map<string, Target>,
+    held: readonly Decision[],
+    dt: number,
+  ) {
     for (const [key, envelope] of envelopes) {
-      const weight = ease(envelope.weight, wanted.has(key) ? 1 : 0, dt);
-      if (weight < FLOOR && !wanted.has(key)) envelopes.delete(key);
+      if (wanted.has(key)) continue;
+      const weight = ease(envelope.weight, 0, dt);
+      if (weight < FLOOR || held.some((d) => d.pitch === envelope.pitch))
+        envelopes.delete(key);
       else envelope.weight = weight;
+    }
+  }
+  function advance(held: readonly Decision[], dt: number) {
+    const wanted = exact(held);
+    release(wanted, held, dt);
+    for (const [key, target] of wanted) {
+      const weight = ease(envelopes.get(key)?.weight ?? 0, 1, dt);
+      envelopes.set(key, { ...target, weight });
     }
   }
   function update(output: Output | undefined, nowMs: number): Fusion {
     const dt = clampDt((nowMs - clock) / 1000);
     clock = nowMs;
-    advance(output ? grounded(output) : new Map<string, Joint>(), dt);
+    advance(output?.held ?? [], dt);
     return { contact: (id) => contactOf(envelopes.get(keyOf(id))) };
   }
   return {
