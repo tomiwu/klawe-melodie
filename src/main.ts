@@ -38,7 +38,17 @@ import {
   videoName,
   videoSeconds,
   videoType,
+  secondaryVideoName,
 } from "./tracking/video";
+import {
+  captureSecondary,
+  openSecondary,
+  releaseStream,
+  type SecondaryCapture,
+} from "./tracking/secondary";
+import { secondaryPanel } from "./tracking/secondary-panel";
+import { summarizeSync } from "./tracking/sync";
+import { syncText } from "./tracking/sync-text";
 import { atRender, detector, proposed } from "./tracking/detection";
 import { snapshot } from "./world/snapshot";
 import {
@@ -1654,12 +1664,49 @@ function sessionControls(
   const notice = document.createElement("output");
   const videoStatus = document.createElement("output");
   section.append(videoStatus);
+  const syncStatus = document.createElement("output");
+  syncStatus.dataset["id"] = "sync-status";
+  section.append(syncStatus);
+  const secondCamera = secondaryPanel(
+    section,
+    () => cameraStream?.getVideoTracks()[0]?.getSettings().deviceId,
+  );
+  let syncTimer: ReturnType<typeof setInterval> | undefined;
+  const updateSync = () => {
+    syncStatus.textContent = syncText(summarizeSync(log.session()));
+  };
   let base = sessionName(new Date());
   let recording: Blob | undefined;
+  let recording2: Blob | undefined;
   let stopVideo: (() => void) | undefined;
+  let secondary: SecondaryCapture | undefined;
+  async function beginSecondary() {
+    const choice = secondCamera.choice();
+    const session = log.session();
+    if (!choice.id) return;
+    const stream = await openSecondary(choice.id).catch(() => undefined);
+    if (!stream) return;
+    if (session !== log.session() || !log.active()) {
+      releaseStream(stream);
+      return;
+    }
+    session.secondaryCameraLabel = choice.label;
+    secondary = captureSecondary(stream, session, {
+      add: (sample) => void log.add(sample),
+      time: log.time,
+      finish: (blob) => {
+        if (session !== log.session() || loaded) return;
+        secondary = undefined;
+        recording2 = blob;
+        saveVideo2.hidden = !blob || log.active();
+      },
+    });
+    if (!secondary) releaseStream(stream);
+  }
   function connect(stream: MediaStream) {
     if (stopVideo || recording || !log.active()) return;
     const session = log.session();
+    void secondCamera.refresh();
     stopVideo = captureVideo(stream, session, (blob) => {
       if (session !== log.session() || loaded) return;
       stopVideo = undefined;
@@ -1695,13 +1742,20 @@ function sessionControls(
     log.session().controls = controls;
     override = false;
     base = sessionName(new Date());
-    recording = stopVideo = undefined;
+    recording = stopVideo = recording2 = undefined;
+    secondary?.stop();
+    secondary = undefined;
+    void secondCamera.refresh();
     movie.clear();
-    save.disabled = saveVideo.hidden = true;
+    save.disabled = saveVideo.hidden = saveVideo2.hidden = true;
     videoStatus.textContent = pl.tracking.noVideo;
     attachVideo = connect;
     if (cameraStream) connect(cameraStream);
     else if (!lab && !offline) setLab("free");
+    void beginSecondary();
+    updateSync();
+    clearInterval(syncTimer);
+    syncTimer = setInterval(updateSync, SYNC_REFRESH_MS);
     log.session().offsetMs = Number(offset.value) || 0;
     panel.clear(log.session().offsetMs);
     markIndex = 0;
@@ -1732,10 +1786,17 @@ function sessionControls(
     movie.video.pause();
     attachVideo = undefined;
     log.stop();
+    clearInterval(syncTimer);
+    if (!loaded) {
+      log.session().syncSummary = summarizeSync(log.session());
+      updateSync();
+    }
     syncRecordingFlag();
     section.classList.remove("capturing");
     if (notice.textContent === pl.tracking.free) notice.textContent = "";
     stopVideo?.();
+    secondary?.stop();
+    saveVideo2.hidden = !recording2;
     save.disabled = !!stopVideo;
     saveVideo.hidden = !recording;
     if (lab === "live" || lab === "free") setLab(null);
@@ -1755,6 +1816,11 @@ function sessionControls(
     if (recording) downloadBlob(videoName(base, recording.type), recording);
   });
   saveVideo.hidden = true;
+  const saveVideo2 = button(pl.tracking.saveVideo2, () => {
+    if (recording2)
+      downloadBlob(secondaryVideoName(base, recording2.type), recording2);
+  });
+  saveVideo2.hidden = true;
   let loaded: Session | undefined;
   let clock: ReturnType<typeof replay> | undefined;
   let animation = 0;
@@ -1833,10 +1899,13 @@ function sessionControls(
         override = false;
         stop.click();
         base = selected.name.replace(/\.json$/i, "");
-        recording = stopVideo = undefined;
-        saveVideo.hidden = true;
+        recording = stopVideo = recording2 = undefined;
+        saveVideo.hidden = saveVideo2.hidden = true;
         save.disabled = false;
         videoStatus.textContent = "";
+        syncStatus.textContent = loaded.syncSummary
+          ? syncText(loaded.syncSummary)
+          : "";
         movie.clear();
         markIndex = 0;
         const player = playback();
@@ -1971,6 +2040,7 @@ function sessionControls(
     else start.click();
   };
 }
+const SYNC_REFRESH_MS = 250;
 const DOT_RADIUS = 4;
 const FINGER_COLOURS = ["#e53935", "#fb8c00", "#fdd835", "#43a047", "#1e88e5"];
 

@@ -12,6 +12,7 @@ import type { Camera } from "../world/camera";
 import type { Offset } from "../world/tags";
 import type { Tag } from "../camera/aruco";
 import type { Controls } from "./display";
+import type { SyncSummary } from "./sync";
 
 export type Id = { side: Side; finger: 1 | 2 | 3 | 4 | 5 };
 export type Tip = Id & { measured: Joint; under: number | null };
@@ -91,6 +92,14 @@ export type Sample =
       presentationMs: number;
       estimatedTime: boolean;
     }
+  | {
+      kind: "secondaryVideoFrame";
+      t: number;
+      mediaTime: number;
+      presentedFrames: number;
+      presentationMs: number;
+      estimatedTime: boolean;
+    }
   | { kind: "sound"; t: number; source: "bus"; event: NoteEvent }
   | {
       kind: "sound";
@@ -122,6 +131,14 @@ export type Session = {
   videoFirstDataMs?: number;
   videoFirstTimecode?: number;
   videoStopMs?: number;
+  secondaryVideoStartMs?: number;
+  secondaryVideoMimeType?: string;
+  secondaryVideoStartedEventMs?: number;
+  secondaryVideoFirstDataMs?: number;
+  secondaryVideoFirstTimecode?: number;
+  secondaryVideoStopMs?: number;
+  secondaryCameraLabel?: string;
+  syncSummary?: SyncSummary;
   build: string;
   model: string;
   mirrored: boolean;
