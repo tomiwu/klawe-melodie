@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import { openSettings } from "./settings";
 import { readSession } from "../src/tracking/session";
@@ -180,13 +180,11 @@ for (const mode of ["Nagraj sesję", "Test na żywo"]) {
   });
 }
 
-const SHOTS = "/workspace/kp35/screenshots";
 const SECOND_CAMERA = "mock-second-camera";
 
 test("live sync status and a second camera are saved with the session", async ({
   page,
-}) => {
-  mkdirSync(SHOTS, { recursive: true });
+}, testInfo) => {
   await installFakeMidi(page);
   await page.addInitScript((id: string) => {
     const media = navigator.mediaDevices;
@@ -254,14 +252,14 @@ test("live sync status and a second camera are saved with the session", async ({
     .toBe("true");
   await expect(status).toContainText(/Kamera: \d/);
   await panel.screenshot({
-    path: `${SHOTS}/recording-panel-sync-unverified.png`,
+    path: testInfo.outputPath("recording-panel-sync-unverified.png"),
   });
   await click("Zatrzymaj sesję");
   const buttons = ["Zapisz sesję", "Zapisz wideo", "Zapisz wideo 2"];
   for (const name of buttons)
     await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
   await panel.screenshot({
-    path: `${SHOTS}/recording-panel-saved-unverified.png`,
+    path: testInfo.outputPath("recording-panel-saved-unverified.png"),
   });
   const save = async (name: string) => {
     const download = page.waitForEvent("download");

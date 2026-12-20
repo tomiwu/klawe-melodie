@@ -1,9 +1,7 @@
-import { mkdirSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { openSettings } from "./settings";
 import { installFakeMidi } from "./replay";
 
-const SHOTS = "/workspace/kp40-viewpoints";
 const TOOLBAR = '[role="toolbar"][aria-label="Widok kamery 3D"]';
 const LABELS = {
   top: "Z góry",
@@ -35,9 +33,9 @@ async function openReady(page: Page): Promise<void> {
 const button = (page: Page, name: Name) =>
   page.locator(TOOLBAR).getByRole("button", { name: LABELS[name] });
 
-async function shot(page: Page, file: string): Promise<Buffer> {
+async function shot(page: Page, path: string): Promise<Buffer> {
   await page.waitForTimeout(400);
-  return page.screenshot({ path: `${SHOTS}/${file}.png` });
+  return page.screenshot({ path });
 }
 
 async function expectPressed(page: Page, active: Name | null): Promise<void> {
@@ -48,8 +46,8 @@ async function expectPressed(page: Page, active: Name | null): Promise<void> {
     );
 }
 
-test("3D viewpoints and free orbit", async ({ page }) => {
-  mkdirSync(SHOTS, { recursive: true });
+test("3D viewpoints and free orbit", async ({ page }, testInfo) => {
+  const shotPath = (file: string) => testInfo.outputPath(`${file}.png`);
   await openReady(page);
   await expect(page.getByText("Przeciągnij, aby obrócić widok.")).toBeVisible();
   const box = await page.locator("#hand canvas").boundingBox();
@@ -61,16 +59,16 @@ test("3D viewpoints and free orbit", async ({ page }) => {
     height: size?.height,
   });
   await expectPressed(page, "top");
-  const seen: Buffer[] = [await shot(page, "viewpoint-top")];
+  const seen: Buffer[] = [await shot(page, shotPath("viewpoint-top"))];
   for (const name of ["player", "side", "front"] as const) {
     await button(page, name).click();
     await expectPressed(page, name);
-    const image = await shot(page, `viewpoint-${name}`);
+    const image = await shot(page, shotPath(`viewpoint-${name}`));
     for (const earlier of seen) expect(image.equals(earlier)).toBe(false);
     seen.push(image);
   }
   await button(page, "player").click();
-  const before = await shot(page, "viewpoint-player");
+  const before = await shot(page, shotPath("viewpoint-player"));
   await page.mouse.move(640, 260);
   await page.mouse.down();
   await page.mouse.move(700, 280, { steps: 6 });
@@ -78,11 +76,11 @@ test("3D viewpoints and free orbit", async ({ page }) => {
   await page.mouse.up();
   await page.mouse.wheel(0, -300);
   await expectPressed(page, null);
-  const free = await shot(page, "viewpoint-free-orbit");
+  const free = await shot(page, shotPath("viewpoint-free-orbit"));
   expect(free.equals(before)).toBe(false);
   await button(page, "top").click();
   await expectPressed(page, "top");
-  const again = await shot(page, "viewpoint-top-again");
+  const again = await shot(page, shotPath("viewpoint-top-again"));
   expect(again.equals(free)).toBe(false);
   await expect(button(page, "top")).toHaveAttribute("aria-pressed", "true");
 });
