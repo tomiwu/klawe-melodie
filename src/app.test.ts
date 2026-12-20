@@ -148,6 +148,19 @@ const connected = () => {
 };
 
 describe("app start", () => {
+  it("opens a known song in 3D without saving the view preference", async () => {
+    const { app, last, data } = setup(null);
+    await app.start("cicha-noc");
+    expect(last()).toMatchObject({ screen: "play", handView: true });
+    expect(data[OPTIONS_KEY]).toBeUndefined();
+  });
+
+  it("stays on the home screen for an unknown song", async () => {
+    const { app, last } = setup(null);
+    await app.start("missing");
+    expect(last().screen).toBe("home");
+  });
+
   it("shows the Polish message when Web MIDI is missing", async () => {
     const { app, last } = setup(null);
     await app.start();

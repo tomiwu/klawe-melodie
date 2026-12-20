@@ -38,7 +38,7 @@ export async function inferDepth(frame: Raster) {
     referrerPolicy: "no-referrer",
     headers: { "Content-Type": "application/octet-stream" },
     body: new Uint8Array(frame.rgba),
-    signal: AbortSignal.timeout(2500),
+    signal: AbortSignal.timeout(5000),
   });
   if (!result.ok) throw new Error("Local depth unavailable");
   return new Float32Array(await result.arrayBuffer());
@@ -63,7 +63,24 @@ export function videoObservations(
   let due = 0;
   let raw: (DepthMap & { atMs: number }) | undefined;
   let latest:
-    { cloud: PointCloud; frame: HandFrame; camera: Camera } | undefined;
+    | { cloud: PointCloud; frame: HandFrame; camera: Camera; readyAtMs: number }
+    | undefined;
+  let unavailable = false;
+  let unaligned: Camera | undefined;
+  function calibrate(
+    raster: Raster,
+    inverse: Float32Array,
+    frame: HandFrame,
+    camera: Camera,
+  ) {
+    const cloud = pointCloud(camera, { ...raster, inverse });
+    if (!cloud?.positionsMm.length) {
+      unaligned = camera;
+      return;
+    }
+    unaligned = undefined;
+    latest = { cloud, frame, camera, readyAtMs: nowMs() };
+  }
   async function submit(raster: Raster, source: HandFrame, camera?: Camera) {
     const frame = registeredFrame(source, camera);
     for (const hand of frame.hands) {
@@ -77,12 +94,12 @@ export function videoObservations(
     try {
       const inverse = await infer(raster);
       const { width, height } = raster;
-      if (inverse.length !== width * height) return;
+      unavailable = inverse.length !== width * height;
+      if (unavailable) return;
       if (debug) raw = { inverse, width, height, atMs: nowMs() };
-      if (!camera) return;
-      const cloud = pointCloud(camera, { ...raster, inverse });
-      if (cloud) latest = { cloud, frame, camera };
+      if (camera) calibrate(raster, inverse, frame, camera);
     } catch {
+      unavailable = true;
       due = frame.atMs + 3000;
     } finally {
       busy = false;
@@ -90,8 +107,14 @@ export function videoObservations(
   }
   function read(camera: Camera | undefined, now: number) {
     if (!latest || camera !== latest.camera) return;
-    const age = now - latest.frame.atMs;
-    if (age >= 0 && age <= 500) return latest.cloud;
+    const age = now - latest.readyAtMs;
+    if (age >= 0 && age <= 3000) return latest.cloud;
+  }
+  function status(camera: Camera | undefined, now: number) {
+    if (read(camera, now)) return "ready";
+    if (unavailable) return "unavailable";
+    if (!camera) return "unregistered";
+    return unaligned === camera ? "calibrating" : "waiting";
   }
   function reference(now: number) {
     if (latest && now - latest.frame.atMs > 150) return latest.frame;
@@ -102,6 +125,7 @@ export function videoObservations(
   return {
     submit,
     read,
+    status,
     reference,
     depth,
     color: (side: Side) => colors.get(side),

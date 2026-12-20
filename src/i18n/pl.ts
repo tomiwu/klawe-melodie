@@ -283,7 +283,23 @@ export const pl = {
   play3d: {
     cloud: "Chmura punktów",
     complete: "Uzupełnij punkty",
-    generated: "Turkusowe punkty są wygenerowane.",
+    generated:
+      "Turkusowe punkty to lokalne uzupełnienie geometryczne, nie pomiar.",
+    cloudStatus: {
+      setup:
+        "Uruchom z parametrem cloud=local (kamera na żywo) lub cloud=fixture (przykład).",
+      local:
+        "Aby użyć lokalnego serwera głębi, otwórz aplikację na localhost lub 127.0.0.1.",
+      camera: "Chmura punktów wymaga aktywnej kamery i śledzenia dłoni.",
+      unregistered:
+        "Chmura punktów wymaga rejestracji klawiatury — ustaw kamerę na klawisze.",
+      unavailable:
+        "Brak połączenia z lokalnym serwerem głębi (127.0.0.1:8765).",
+      waiting: "Czekam na dane głębi z lokalnego serwera…",
+      calibrating:
+        "Nie udało się wyrównać mapy głębi do klawiatury — popraw kadr kamery.",
+      fixture: "Przygotowuję przykładową chmurę punktów…",
+    },
     depth: "Mapa głębokości",
     depthModel: "Depth Anything V2 Small",
     depthExample: "Przykład",

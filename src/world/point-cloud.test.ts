@@ -144,28 +144,46 @@ it("uses bounded height evidence only on registered frames and keeps MIDI intact
   expect(surfaceCue(10, 3, 10)).toBe(10);
 });
 
-it("permits one local inference and expires old results on time or camera change", async () => {
+it("keeps a slow result for three seconds after inference for the same camera", async () => {
   const raster = scene();
   const infer = vi.fn().mockResolvedValue(raster.inverse);
-  const store = videoObservations(infer);
+  let now = 100;
+  const store = videoObservations(infer, false, () => now);
+  expect(store.status(undefined, now)).toBe("unregistered");
   await store.submit(raster, frame);
   const first = store.submit(raster, frame, camera);
+  expect(store.status(camera, now)).toBe("waiting");
+  now = 1300;
   await store.submit(raster, frame, camera);
   await first;
   await store.submit(raster, frame, camera);
   expect(infer).toHaveBeenCalledTimes(1);
-  expect(store.read(camera, 200)?.heightAt(center)).toBeCloseTo(40, 0);
+  expect(store.read(camera, 1300)?.heightAt(center)).toBeCloseTo(40, 0);
+  expect(store.status(camera, 4300)).toBe("ready");
+  expect(store.status(camera, 4301)).toBe("waiting");
   expect(store.reference(200)).toBeUndefined();
   expect(store.reference(400)).toEqual(frame);
   expect(store.color("L")).toBe(0xb45d10);
-  expect(store.read({ ...camera }, 200)).toBeUndefined();
-  expect(store.read(camera, 99)).toBeUndefined();
-  expect(store.read(camera, 601)).toBeUndefined();
+  expect(store.read({ ...camera }, now)).toBeUndefined();
+  expect(store.read(camera, 1299)).toBeUndefined();
+  expect(store.read(camera, 4301)).toBeUndefined();
+});
+
+it("reports a failed request, retries and clears the error after calibration", async () => {
+  const raster = scene();
+  const infer = vi.fn().mockResolvedValue(raster.inverse);
+  const store = videoObservations(infer, false, () => 4000);
   infer.mockRejectedValueOnce(Error());
   await store.submit(raster, { atMs: 700, hands: [] }, camera);
   await store.submit(raster, { atMs: 1000, hands: [] }, camera);
-  expect(infer).toHaveBeenCalledTimes(2);
-  expect(store.read(camera, 1000)).toBeUndefined();
+  expect(infer).toHaveBeenCalledTimes(1);
+  expect(store.status(camera, 1000)).toBe("unavailable");
+  infer.mockResolvedValueOnce(new Float32Array(width * height));
+  await store.submit(raster, { ...frame, atMs: 3700 }, camera);
+  expect(store.status(camera, 3800)).toBe("calibrating");
+  expect(store.status({ ...camera }, 3800)).toBe("waiting");
+  await store.submit(raster, { ...frame, atMs: 3900 }, camera);
+  expect(store.status(camera, 4000)).toBe("ready");
 });
 
 it("tints the anatomical hand even when the camera label is reversed", async () => {
@@ -182,6 +200,7 @@ it("tints the anatomical hand even when the camera label is reversed", async () 
 
 it("uses the loopback binary endpoint without redirects", async () => {
   const raster = scene();
+  const timeout = vi.spyOn(AbortSignal, "timeout");
   const post = vi
     .fn()
     .mockResolvedValueOnce(new Response(raster.inverse.buffer))
@@ -189,12 +208,14 @@ it("uses the loopback binary endpoint without redirects", async () => {
   vi.stubGlobal("fetch", post);
   try {
     expect((await inferDepth(raster))[middle]).toBe(raster.inverse[middle]);
+    expect(timeout).toHaveBeenCalledWith(5000);
     expect(post).toHaveBeenCalledWith(
       "http://127.0.0.1:8765/depth",
       expect.objectContaining({ redirect: "error" }),
     );
     await expect(inferDepth(raster)).rejects.toThrow();
   } finally {
+    timeout.mockRestore();
     vi.unstubAllGlobals();
   }
 });

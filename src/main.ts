@@ -87,6 +87,7 @@ import {
   type Source,
 } from "./camera/finger-check";
 import { sourceOf } from "./play3d/canvas-source";
+import { VIEWPOINTS, isCloudView } from "./play3d/camera";
 import { createPointerKeys, toNdc } from "./play3d/pointer";
 import type { PlayScene } from "./play3d/scene";
 import { createStage, type StageView } from "./play3d/stage";
@@ -120,9 +121,10 @@ const TICK_MS = 50;
 let mapping = keyboardMap(null, null);
 const query = new URLSearchParams(location.search);
 const { debug, visible: depthVisible } = depthOptions(query);
-const synthetic = query.get("hands") === "fixture";
+const initialView = VIEWPOINTS.find((name) => name === query.get("view"));
 const cloudMode = query.get("cloud");
-const demoCloud = synthetic && cloudMode === "fixture";
+const demoCloud = cloudMode === "fixture";
+const synthetic = demoCloud || query.get("hands") === "fixture";
 const localCloud =
   cloudMode === "local" &&
   ["localhost", "127.0.0.1"].includes(location.hostname);
@@ -368,6 +370,7 @@ async function loadPlayView(
     const scene = createPlayScene({
       makeCanvas: () => sourceOf(document.createElement("canvas")),
     });
+    if (initialView) scene.setViewpoint(initialView);
     const gl = renderer.getContext();
     const info = gl.getExtension("WEBGL_debug_renderer_info");
     if (
@@ -390,18 +393,22 @@ async function loadPlayView(
     for (const rig of rigs) {
       rig.root.visible = false;
       rig.onFade(scene.opacity.add(rig.root));
-      scene.models.add(rig.root);
+      scene.handModels.add(rig.root);
     }
-    const { cloudLayer, completionLayer } = await import("./play3d/cloud");
+    const { completionLayer } = await import("./play3d/cloud");
     const { cloudFixture } = await import("./play3d/cloud-fixture");
-    const layer = cloudLayer();
+    const layer = scene.cloud;
     const generated = completionLayer(debug);
-    scene.scene.add(layer.points, generated.points);
+    scene.scene.add(generated.points);
     let fixture: PointCloud | undefined;
     let sampled: AlignedHand[] = [];
     let sampledKeys = "";
     let complete = query.get("complete") === "1";
-    let cloudVisible = demoCloud || localCloud || (synthetic && complete);
+    let cloudVisible =
+      demoCloud ||
+      localCloud ||
+      (synthetic && complete) ||
+      isCloudView(scene.viewpoint());
     let poses: Pose[] = [];
     const { handPipeline } = await import("./signal/pipeline");
     const { createReplay3d } = await import("./play3d/replay3d");
@@ -481,11 +488,6 @@ async function loadPlayView(
         cloud = fixture;
       }
       layer.update(cloud, cloudVisible);
-      layer.points.material.depthTest = !realistic;
-      layer.points.material.opacity = realistic ? 0.5 : 0.86;
-      layer.points.renderOrder = realistic ? 4 : 0;
-      scene.models.visible =
-        scene.viewpoint() !== "cloud" || !layer.points.visible;
       generated.update(
         cloudVisible && complete ? cloud : undefined,
         hands,
@@ -502,8 +504,8 @@ async function loadPlayView(
         calm.reset();
         layer.update(undefined, false);
         generated.update(undefined, [], []);
-        scene.models.visible = true;
         scene.skeleton.update([]);
+        showStatus("camera");
         return;
       }
       const source =
@@ -511,7 +513,7 @@ async function loadPlayView(
           ? playbackOutput
           : (playbackOutput ??
             atRender(displayed, log.time(now) - displayOffset));
-      const camera = live ? source?.camera : undefined;
+      const camera = live && source?.registered ? source.camera : undefined;
       const cloud = observations.read(camera, now);
       const output = replay3d.active()
         ? replay3d.output()
@@ -533,6 +535,7 @@ async function loadPlayView(
           live ? observations.color(rig.side) : undefined,
         );
       updateCloud(cloud);
+      showStatus(observations.status(camera, now));
       poses = rigs.map(({ side, root, directions }) => {
         const press = output?.held.findLast((d) => d.chosen?.side === side);
         const { x, y, z } = root.position;
@@ -630,7 +633,6 @@ async function loadPlayView(
     });
     const pointer = createPointerKeys({ pick: view.pick, input });
     const { createOrbit } = await import("./play3d/orbit");
-    const { VIEWPOINTS, isCloudView } = await import("./play3d/camera");
     for (const pitch of liveTargets) scene.mark(pitch, "target", true);
     for (const pitch of reviewed) scene.mark(pitch, "pressed", true);
     const buttons = new Map<string, HTMLElement>();
@@ -657,7 +659,22 @@ async function loadPlayView(
     const cloudButton = makeText("button", "cloud", pl.play3d.cloud);
     const completion = makeText("button", "complete", pl.play3d.complete);
     const hint = makeText("p", "orbit-hint", pl.play3d.orbitHint);
+    const status = makeText("p", "cloud-status", "");
+    status.setAttribute("role", "status");
     const available = localCloud || synthetic;
+    function showStatus(
+      state: ReturnType<typeof observations.status> | "camera",
+    ) {
+      const messages = pl.play3d.cloudStatus;
+      let message = "";
+      if (cloudVisible && !layer.points.visible) {
+        if (synthetic) message = messages.fixture;
+        else if (!localCloud)
+          message = cloudMode === "local" ? messages.local : messages.setup;
+        else if (state !== "ready") message = messages[state];
+      }
+      if (message !== status.textContent) status.textContent = message;
+    }
     function showCloud(on: boolean) {
       cloudVisible = on;
       cloudButton.setAttribute("aria-pressed", String(on));
@@ -676,32 +693,27 @@ async function loadPlayView(
           name,
           canvas.clientWidth / Math.max(canvas.clientHeight, 1),
         );
-        if (isCloudView(name)) {
-          if (available) showCloud(true);
-          else hint.textContent = pl.play3d.depthSetup;
-        } else showCloud(cloudVisible);
+        if (isCloudView(name)) showCloud(true);
         showPressed(name);
       });
       buttons.set(name, button);
       presets.append(button);
     }
-    if (available) {
-      cloudButton.addEventListener("click", () => {
-        showCloud(!cloudVisible);
+    cloudButton.addEventListener("click", () => {
+      showCloud(!cloudVisible);
+    });
+    overlays.append(cloudButton);
+    if (available && debug) {
+      completion.addEventListener("click", () => {
+        complete = !cloudVisible || !complete;
+        showCloud(true);
       });
-      overlays.append(cloudButton);
-      if (debug) {
-        completion.addEventListener("click", () => {
-          complete = !cloudVisible || !complete;
-          showCloud(true);
-        });
-        overlays.append(completion);
-      }
+      overlays.append(completion);
     }
     const updateDepth = debug ? depthPanel(container, overlays) : undefined;
-    toolbar.append(hint);
+    toolbar.append(status, hint);
     showCloud(cloudVisible);
-    showPressed("top");
+    showPressed(scene.viewpoint());
     container.append(toolbar);
     const locate = (event: PointerEvent): { x: number; y: number } =>
       toNdc(
@@ -2737,7 +2749,11 @@ function buildCameraPanel(
         accepted = false;
         last = null;
         due = 0;
-        controls(active && lab !== "free");
+        controls(
+          active &&
+            lab !== "free" &&
+            !(initialView && (synthetic || localCloud)),
+        );
       }
       prompt = view.message ?? "";
       if (lab && prompt === pl.camera.calibrateLow) prompt = "";
@@ -3211,16 +3227,19 @@ function start(
     app.setCameraAvailable(true);
   };
   wireMonitorShortcut(app);
-  if (!offline)
-    void hasCamera().then((found) => {
-      cameraFound = found;
-      app.setCameraAvailable(found);
-      if (found && log.active() && !lab && !cameraStream) setLab("free");
-    });
+  const cameraCheck = offline
+    ? Promise.resolve()
+    : hasCamera().then((found) => {
+        cameraFound = found;
+        app.setCameraAvailable(found);
+        if (found && log.active() && !lab && !cameraStream) setLab("free");
+      });
   setInterval(() => {
     app.tick();
   }, TICK_MS);
-  void app.start();
+  if (initialView)
+    void cameraCheck.then(() => app.start(query.get("song") ?? songs[0]?.id));
+  else void app.start();
 }
 
 const root = document.getElementById("app");

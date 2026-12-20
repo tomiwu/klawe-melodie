@@ -51,6 +51,7 @@ import {
 } from "./camera";
 import { HIT_Z } from "./timing";
 import { buildRoom } from "./room";
+import { cloudLayer } from "./cloud";
 import { skeletonOverlay } from "./skeleton";
 import { contactShadows } from "./contact-shadows";
 import { barFrameOf } from "./frame";
@@ -92,6 +93,8 @@ export interface PlayScene {
   setContacts: ReturnType<typeof contactShadows>["update"];
   scene: Scene;
   models: Group;
+  handModels: Group;
+  cloud: ReturnType<typeof cloudLayer>;
   skeleton: ReturnType<typeof skeletonOverlay>;
   camera: PerspectiveCamera;
   keys: ReadonlyMap<number, Mesh>;
@@ -428,10 +431,14 @@ export function createPlayScene(options: PlayOptions = {}): PlayScene {
   const skeleton = skeletonOverlay();
   skeleton.group.visible = false;
   const models = new Group();
-  models.add(keyboard.group, buildBody(), hand.group);
+  const handModels = new Group();
+  handModels.add(hand.group);
+  models.add(keyboard.group, buildBody(), handModels);
+  const layer = cloudLayer();
+  scene.add(room, models, layer.points, skeleton.group);
   const notes = new Group();
   notes.add(shared.track.hitLine, pool.group);
-  scene.add(room, models, skeleton.group, lanes.group, notes, ...buildLights());
+  scene.add(lanes.group, notes, ...buildLights());
   const camera = new PerspectiveCamera(FOV, 1, 1, 600);
   const raycaster = new Raycaster();
   let current: Viewpoint | "free" = "top";
@@ -451,11 +458,27 @@ export function createPlayScene(options: PlayOptions = {}): PlayScene {
   };
   fit(1);
 
+  function showSurfaces() {
+    const overlay = isCloudView(current) && layer.points.visible;
+    models.visible = !overlay || current !== "cloud";
+    handModels.visible = !overlay;
+    layer.points.material.depthTest = !overlay;
+    layer.points.renderOrder = overlay ? 4 : 0;
+  }
+
+  const cloud: ReturnType<typeof cloudLayer> = {
+    points: layer.points,
+    update(samples, visible) {
+      layer.update(samples, visible);
+      showSurfaces();
+    },
+  };
+
   function standTrack(upright: boolean) {
     notes.visible = !isCloudView(current);
     lanes.group.visible = !upright && notes.visible;
     skeleton.group.visible = current === "realistic";
-    models.visible = true;
+    showSurfaces();
     room.visible = current !== "top" && notes.visible;
     notes.rotation.x = upright ? Math.PI / 2 : 0;
     notes.scale.set(1, upright ? -1 : 1, upright ? FRONT_TIME_SCALE : 1);
@@ -538,6 +561,8 @@ export function createPlayScene(options: PlayOptions = {}): PlayScene {
     setContacts: shadows.update,
     scene,
     models,
+    handModels,
+    cloud,
     skeleton,
     camera,
     keys: keyboard.keys,

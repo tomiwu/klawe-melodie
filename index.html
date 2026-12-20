@@ -95,14 +95,30 @@
         font-size: 11px;
         opacity: 0.7;
       }
+      #hand .viewpoints [role="status"]:empty {
+        display: none;
+      }
+      #hand .viewpoints [role="status"] {
+        padding: 9px 12px;
+        border: 1px solid #eab959;
+        border-radius: 9px;
+        color: #ffe1a0;
+        background: #382a17;
+        font-size: 15px;
+        font-weight: 600;
+        line-height: 1.4;
+        opacity: 1;
+      }
       :where(body:has(#app[hidden])) #hand .viewpoints {
         --start: 12px;
       }
       :where(body.fixture, body:has(#camera[hidden])) #hand .viewpoints {
         --end: 12px;
       }
-      :where(body:has(#camera.setup:not([hidden]))) #hand .viewpoints {
-        visibility: hidden;
+      @container (min-width: 1040px) {
+        body:has(#camera.setup:not([hidden])) #hand .viewpoints {
+          --end: 482px;
+        }
       }
       #hand .depth-map {
         position: absolute;
@@ -877,6 +893,13 @@
         max-width: min(54vw, 30vh);
         max-height: calc(50vh - 70px);
         overflow: auto;
+      }
+      @media (max-width: 1039px) {
+        body.hand-on #camera.setup {
+          top: auto;
+          bottom: 8px;
+          max-height: 50vh;
+        }
       }
       @media (max-width: 1220px) {
         body.hand-on:has(#monitor:not([hidden]) section) #app:not([hidden]) {

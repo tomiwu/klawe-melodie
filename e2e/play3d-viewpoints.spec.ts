@@ -84,6 +84,74 @@ function preview(info: TestInfo, file: string) {
   return join(process.env["VIEWPOINT_SHOTS"] ?? info.outputDir, `${file}.png`);
 }
 
+async function cloudPixels(page: Page, png: Buffer) {
+  return page.evaluate(async (data) => {
+    const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+    const bitmap = await createImageBitmap(new Blob([bytes]));
+    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Missing image context");
+    context.drawImage(bitmap, 0, 0);
+    const pixels = context.getImageData(0, 200, bitmap.width, 340).data;
+    const counts = { hands: 0, keys: 0, left: 0, right: 0, tips: 0 };
+    for (let i = 0; i < pixels.length; i += 4) {
+      const r = pixels[i] ?? 0;
+      const g = pixels[i + 1] ?? 0;
+      const b = pixels[i + 2] ?? 0;
+      if (r > 150 && r - g > 55 && g - b > 24 && b > 45) counts.hands++;
+      if (
+        Math.abs(r - 171) < 10 &&
+        Math.abs(g - 196) < 10 &&
+        Math.abs(b - 214) < 10
+      )
+        counts.keys++;
+      if (r === 0 && g === 217 && b === 255) counts.left++;
+      if (r === 228 && g === 49 && b === 119) counts.right++;
+      if (r === 255 && g === 255 && b === 255) counts.tips++;
+    }
+    return counts;
+  }, png.toString("base64"));
+}
+
+for (const name of ["cloud", "realistic"] as const) {
+  test(`a song link opens the ${name} preset with both hands`, async ({
+    page,
+  }) => {
+    await page.goto(
+      `./?song=cicha-noc&view=${name}&cloud=fixture&still&offline=1`,
+    );
+    await expectPressed(page, name);
+    await expect(page.locator('[data-id="cloud"]')).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect(page.locator('[data-id="cloud-status"]')).toBeHidden();
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () => window.__trackedHands().filter((hand) => hand.visible).length,
+        ),
+      )
+      .toBe(2);
+    await expect
+      .poll(() => page.evaluate(() => window.__cloudPoints()))
+      .toBeGreaterThan(8000);
+  });
+}
+
+test("a cloud preset without a source shows setup instructions", async ({
+  page,
+}) => {
+  await page.goto("./?view=cloud&offline=1");
+  await expectPressed(page, "cloud");
+  const status = page.getByText(pl.play3d.cloudStatus.setup);
+  await expect(status).toBeVisible();
+  await page.getByRole("button", { name: pl.play3d.cloud }).click();
+  await expect(status).toBeHidden();
+  await button(page, "realistic").click();
+  await expect(status).toBeVisible();
+});
+
 test("cloud and realistic presets restore the overlay and fit a narrow screen", async ({
   page,
 }, info) => {
@@ -102,7 +170,15 @@ test("cloud and realistic presets restore the overlay and fit a narrow screen", 
     await expect
       .poll(() => page.evaluate(() => window.__cloudPoints()))
       .toBeGreaterThan(8000);
-    await shot(page, preview(info, `viewpoint-${name}`));
+    const png = await shot(page, preview(info, `viewpoint-${name}`));
+    const pixels = await cloudPixels(page, png);
+    expect(pixels.hands).toBeGreaterThan(8000);
+    expect(pixels.keys).toBeGreaterThan(20000);
+    if (name === "realistic") {
+      expect(pixels.left).toBeGreaterThan(100);
+      expect(pixels.right).toBeGreaterThan(100);
+      expect(pixels.tips).toBeGreaterThan(100);
+    }
   }
   await page.setViewportSize({ width: 360, height: 740 });
   await expect(toolbar).toBeInViewport({ ratio: 1 });
@@ -123,6 +199,7 @@ test("debug completion changes the cloud without changing the observed count or 
   const map = page.locator("#hand .depth-map canvas");
   const count = () => page.evaluate(() => window.__generatedPoints());
   await expect(complete).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByText(pl.play3d.generated)).toBeVisible();
   await expect.poll(count).toBeGreaterThan(0);
   await expect(map).toBeVisible();
   await shot(page, preview(info, "generative-completion"));
@@ -263,9 +340,7 @@ test("debug can open the fixture map directly without enabling points", async ({
   expect(await page.evaluate(() => window.__cloudPoints())).toBe(0);
 });
 
-test("debug shows the local float output before the keyboard is registered", async ({
-  page,
-}) => {
+async function installCamera(page: Page) {
   await installFakeMidi(page);
   await page.addInitScript(() => {
     navigator.mediaDevices.enumerateDevices = () =>
@@ -281,6 +356,40 @@ test("debug shows the local float output before the keyboard is registered", asy
       return Promise.resolve(stream);
     };
   });
+}
+
+test("live mode explains that the keyboard is not registered", async ({
+  page,
+}, info) => {
+  await installCamera(page);
+  await page.goto("./?cloud=local&view=realistic&song=cicha-noc");
+  await expectPressed(page, "realistic");
+  await expect(page.locator("#camera video")).toHaveAttribute(
+    "data-frame-ms",
+    /\d+/,
+    { timeout: 30000 },
+  );
+  await expect(
+    page.getByText(pl.play3d.cloudStatus.unregistered),
+  ).toBeInViewport();
+  await shot(page, preview(info, "live-status-unregistered"));
+});
+
+test("a failed local request shows the depth server address", async ({
+  page,
+}) => {
+  await installCamera(page);
+  await page.route("http://127.0.0.1:8765/depth", (route) => route.abort());
+  await page.goto("./?debug=1&cloud=local&view=cloud");
+  await expect(page.getByText(pl.play3d.cloudStatus.unavailable)).toBeVisible({
+    timeout: 30000,
+  });
+});
+
+test("debug shows the local float output before the keyboard is registered", async ({
+  page,
+}) => {
+  await installCamera(page);
   const inverse = new Float32Array(259 * 147).fill(2);
   inverse[0] = 0.25;
   inverse[1] = 3.5;

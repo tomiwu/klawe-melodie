@@ -630,6 +630,42 @@ describe("viewpoints", () => {
     expect(play.camera.fov).toBe(FOV);
   });
 
+  it("uses RGB points as the hand surface and keeps model keys in the realistic view", () => {
+    const play = createPlayScene();
+    const sample = {
+      positionsMm: new Float32Array([0, 20, 0, 0, 0, 0]),
+      rgb: new Uint8Array([238, 146, 98, 171, 196, 214]),
+    };
+    const { points, update } = play.cloud;
+    update(sample, true);
+    expect(points.geometry.index?.getX(0)).toBe(1);
+    expect(play.handModels.visible).toBe(true);
+    for (const view of ["cloud", "realistic"] as const) {
+      play.setViewpoint(view);
+      expect(points.visible).toBe(true);
+      expect(points.material.size).toBeGreaterThanOrEqual(3.2);
+      expect(points.material.opacity).toBeGreaterThanOrEqual(0.95);
+      expect(points.material.depthTest).toBe(false);
+      expect(points.material.depthWrite).toBe(false);
+      expect(play.handModels.visible).toBe(false);
+      expect(play.models.visible).toBe(view === "realistic");
+    }
+    expect(play.skeleton.L.bones.renderOrder).toBeGreaterThan(
+      points.renderOrder,
+    );
+    expect(play.skeleton.R.dots.renderOrder).toBeGreaterThan(
+      points.renderOrder,
+    );
+    expect(play.keys.get(64)?.parent?.visible).toBe(true);
+    update(sample, false);
+    expect(play.handModels.visible).toBe(true);
+    update(sample, true);
+    expect(play.handModels.visible).toBe(false);
+    update(undefined, true);
+    expect(play.handModels.visible).toBe(true);
+    expect(points.visible).toBe(false);
+  });
+
   it("shows the aligned skeletons only in the realistic preset", () => {
     const play = createPlayScene();
     play.setViewpoint("cloud");
