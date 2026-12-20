@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { KEYBOARD_BACK_Z } from "../src/play3d/camera";
+import { depthPixels } from "../src/play3d/depth-map";
 import { pl } from "../src/i18n/pl";
 import { openSettings } from "./settings";
 import { installFakeMidi } from "./replay";
@@ -20,9 +22,9 @@ declare global {
   }
 }
 
-async function openReady(page: Page, cloud = false): Promise<void> {
+async function openReady(page: Page, flags = ""): Promise<void> {
   await installFakeMidi(page);
-  await page.goto(`./?hands=fixture&still${cloud ? "&cloud=fixture" : ""}`);
+  await page.goto(`./?hands=fixture&still${flags}`);
   await openSettings(page);
   await page.getByRole("switch", { name: "Pokaż ułożenie rąk" }).check();
   await page.getByRole("button", { name: "Cicha noc", exact: true }).click();
@@ -91,7 +93,11 @@ test("review shows and releases an unassigned MIDI key without render frames", a
 test("the point layer shares the view with both hands and can be hidden", async ({
   page,
 }, testInfo) => {
-  await openReady(page, true);
+  await openReady(page, "&cloud=fixture&depth=1");
+  await expect(page.getByRole("button", { name: pl.play3d.depth })).toHaveCount(
+    0,
+  );
+  await expect(page.locator("#hand .depth-map")).toHaveCount(0);
   const toggle = page.locator('[data-id="cloud"]');
   const count = () => page.evaluate(() => window.__cloudPoints());
   await expect.poll(count).toBeGreaterThan(8000);
@@ -113,6 +119,118 @@ test("the point layer shares the view with both hands and can be hidden", async 
   ).toBe(false);
   await toggle.click();
   await expect.poll(count).toBeGreaterThan(8000);
+});
+
+test("debug shows the model map independently of the cloud and both hands", async ({
+  page,
+}, testInfo) => {
+  await openReady(page, "&debug=1&cloud=fixture");
+  const toolbar = page.locator(TOOLBAR);
+  const depth = toolbar.getByRole("button", { name: pl.play3d.depth });
+  const cloud = toolbar.getByRole("button", { name: pl.play3d.cloud });
+  const map = page.locator("#hand .depth-map canvas");
+  const count = () => page.evaluate(() => window.__cloudPoints());
+  await expect(depth).toBeVisible();
+  await expect(cloud).toBeVisible();
+  await expect(depth).toHaveAttribute("aria-pressed", "false");
+  await expect(map).toBeHidden();
+  await expect.poll(count).toBeGreaterThan(8000);
+  await button(page, "player").click();
+  await depth.click();
+  await expect(depth).toHaveAttribute("aria-pressed", "true");
+  await expect(map).toBeVisible();
+  const pixels = await map.evaluate(
+    (canvas: HTMLCanvasElement) =>
+      canvas.getContext("2d")?.getImageData(0, 0, canvas.width, canvas.height)
+        .data,
+  );
+  const inverse = readFileSync("src/play3d/depth-fixture.bin");
+  expect(pixels).toEqual(depthPixels({ width: 259, height: 147, inverse }));
+  await expect.poll(count).toBeGreaterThan(8000);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => window.__trackedHands().filter((hand) => hand.visible).length,
+      ),
+    )
+    .toBe(2);
+  await shot(page, testInfo.outputPath("hands-depth-points.png"));
+  await cloud.click();
+  await expect.poll(count).toBe(0);
+  await expect(map).toBeVisible();
+  await depth.click();
+  await expect(map).toBeHidden();
+  await expect.poll(count).toBe(0);
+  await depth.click();
+  await expect(map).toBeVisible();
+  await expect.poll(count).toBe(0);
+});
+
+test("debug can open the fixture map directly without enabling points", async ({
+  page,
+}) => {
+  await openReady(page, "&debug=1&depth=1");
+  await expect(page.locator("#hand .depth-map canvas")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: pl.play3d.depth }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await expect(
+    page.getByRole("button", { name: pl.play3d.cloud }),
+  ).toHaveAttribute("aria-pressed", "false");
+  expect(await page.evaluate(() => window.__cloudPoints())).toBe(0);
+});
+
+test("debug shows the local float output before the keyboard is registered", async ({
+  page,
+}) => {
+  await installFakeMidi(page);
+  await page.addInitScript(() => {
+    navigator.mediaDevices.enumerateDevices = () =>
+      Promise.resolve([{ kind: "videoinput" } as MediaDeviceInfo]);
+    navigator.mediaDevices.getUserMedia = () => {
+      const canvas = document.createElement("canvas");
+      const stream = canvas.captureStream();
+      const context = canvas.getContext("2d");
+      const timer = setInterval(() => {
+        if (stream.active) context?.fillRect(0, 0, 1, 1);
+        else clearInterval(timer);
+      }, 100);
+      return Promise.resolve(stream);
+    };
+  });
+  const inverse = new Float32Array(259 * 147).fill(2);
+  inverse[0] = 0.25;
+  inverse[1] = 3.5;
+  await page.route("http://127.0.0.1:8765/depth", async (route) => {
+    await route.fulfill({
+      contentType: "application/octet-stream",
+      headers: { "Access-Control-Allow-Origin": "*" },
+      body: Buffer.from(inverse.buffer),
+    });
+  });
+  await page.goto("./?debug=1&cloud=local&depth=1");
+  await page
+    .getByRole("button", { name: pl.tracking.start, exact: true })
+    .click();
+  const map = page.locator("#hand .depth-map canvas");
+  await expect(map).toBeVisible({ timeout: 30000 });
+  await expect(page.locator("#hand .depth-map")).toContainText(
+    pl.play3d.depthLive,
+  );
+  expect(await page.evaluate(() => window.__cloudPoints())).toBe(0);
+  await page.getByRole("button", { name: pl.play3d.cloud }).click();
+  const pixels = await map.evaluate(
+    (canvas: HTMLCanvasElement) =>
+      canvas.getContext("2d")?.getImageData(0, 0, 2, 1).data,
+  );
+  expect(pixels).toEqual(
+    new Uint8ClampedArray([68, 1, 84, 255, 253, 231, 37, 255]),
+  );
+  await page.getByRole("button", { name: pl.play3d.depth }).click();
+  await expect(map).toBeHidden();
+  await page
+    .getByRole("button", { name: pl.tracking.stop, exact: true })
+    .click();
 });
 
 test("3D viewpoints and free orbit", async ({ page }, testInfo) => {

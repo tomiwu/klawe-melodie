@@ -8,10 +8,19 @@ import type { Camera } from "../world/camera";
 import { lift } from "../world/lift";
 import type { HandFrame, Side } from "./types";
 
+export const depthWidth = 259;
+export const depthHeight = 147;
+
+export type DepthMap = {
+  width: number;
+  height: number;
+  inverse: Float32Array | Uint8Array;
+};
+
 export function videoRaster() {
   const canvas = document.createElement("canvas");
-  const width = (canvas.width = 259);
-  const height = (canvas.height = 147);
+  const width = (canvas.width = depthWidth);
+  const height = (canvas.height = depthHeight);
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
   ctx?.setTransform(-1, 0, 0, 1, width, 0);
   return (video: HTMLVideoElement) => {
@@ -44,10 +53,11 @@ function registeredFrame(frame: HandFrame, camera?: Camera) {
   return { ...frame, hands };
 }
 
-export function videoObservations(infer?: typeof inferDepth) {
+export function videoObservations(infer?: typeof inferDepth, debug = false) {
   const colors = new Map<Side, number>();
   let busy = false;
   let due = 0;
+  let raw: (DepthMap & { atMs: number }) | undefined;
   let latest:
     { cloud: PointCloud; frame: HandFrame; camera: Camera } | undefined;
   async function submit(raster: Raster, source: HandFrame, camera?: Camera) {
@@ -56,11 +66,16 @@ export function videoObservations(infer?: typeof inferDepth) {
       const color = palmColor(raster, hand.image ?? []);
       if (color !== undefined) colors.set(hand.side, color);
     }
-    if (!infer || !camera || busy || frame.atMs < due) return;
+    if (!infer || busy || frame.atMs < due) return;
+    if (!camera && !debug) return;
     busy = true;
     due = frame.atMs + 180;
     try {
       const inverse = await infer(raster);
+      const { width, height } = raster;
+      if (inverse.length !== width * height) return;
+      if (debug) raw = { inverse, width, height, atMs: frame.atMs };
+      if (!camera) return;
       const cloud = pointCloud(camera, { ...raster, inverse });
       if (cloud) latest = { cloud, frame, camera };
     } catch {
@@ -77,5 +92,14 @@ export function videoObservations(infer?: typeof inferDepth) {
   function reference(now: number) {
     if (latest && now - latest.frame.atMs > 150) return latest.frame;
   }
-  return { submit, read, reference, color: (side: Side) => colors.get(side) };
+  function depth(now: number) {
+    if (raw && now >= raw.atMs && now - raw.atMs <= 1500) return raw;
+  }
+  return {
+    submit,
+    read,
+    reference,
+    depth,
+    color: (side: Side) => colors.get(side),
+  };
 }

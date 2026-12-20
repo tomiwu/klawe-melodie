@@ -282,6 +282,16 @@ export const pl = {
   },
   play3d: {
     cloud: "Chmura punktów",
+    depth: "Mapa głębokości",
+    depthModel: "Depth Anything V2 Small",
+    depthExample: "Przykład",
+    depthLive: "Na żywo",
+    depthFar: "Daleko",
+    depthNear: "Blisko",
+    depthWaiting: "Oczekiwanie na mapę z lokalnego modelu…",
+    depthUnavailable: "Nie udało się wczytać przykładowej mapy.",
+    depthSetup:
+      "Uruchom lokalny model i otwórz widok z parametrem cloud=local.",
     teacher: "Pokaż dłonie nauczyciela",
     label: "Klawiatura 3D z torami",
     viewpointsLabel: "Widok kamery 3D",

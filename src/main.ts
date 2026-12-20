@@ -21,7 +21,18 @@ import { toHandFrame, type RawResult } from "./camera/landmarks";
 import { parseMessage } from "./midi/parse";
 import type { HandFrame } from "./camera/types";
 import { fixtureFrame } from "./camera/fixture";
-import { inferDepth, videoObservations, videoRaster } from "./camera/depth";
+import {
+  inferDepth,
+  videoObservations,
+  videoRaster,
+  type DepthMap,
+} from "./camera/depth";
+import {
+  depthOptions,
+  depthGradient,
+  depthPixels,
+  fixtureDepth,
+} from "./play3d/depth-map";
 import { alignDepth } from "./world/alignment";
 import type { PointCloud } from "./world/point-cloud";
 import {
@@ -105,15 +116,16 @@ import type {
 
 const TICK_MS = 50;
 let mapping = keyboardMap(null, null);
-const synthetic =
-  new URLSearchParams(location.search).get("hands") === "fixture";
-const cloudMode = new URLSearchParams(location.search).get("cloud");
+const query = new URLSearchParams(location.search);
+const { debug, visible: depthVisible } = depthOptions(query);
+const synthetic = query.get("hands") === "fixture";
+const cloudMode = query.get("cloud");
 const demoCloud = synthetic && cloudMode === "fixture";
 const localCloud =
   cloudMode === "local" &&
   ["localhost", "127.0.0.1"].includes(location.hostname);
 let observations = videoObservations();
-const offline = new URLSearchParams(location.search).get("offline") === "1";
+const offline = query.get("offline") === "1";
 const trackKey = "klawe-melodie.track";
 let cameraFound = false;
 type Lab = "live" | "free" | "review" | null;
@@ -260,6 +272,78 @@ function exposeForTests(
   }
 }
 
+function depthPanel(container: HTMLElement, toolbar: HTMLElement) {
+  const ui = pl.play3d;
+  const button = makeText("button", "depth", ui.depth);
+  const panel = document.createElement("figure");
+  panel.className = "depth-map";
+  const caption = makeText("figcaption", "depth-model", ui.depthModel);
+  const status = makeText(
+    "p",
+    "depth-status",
+    localCloud || synthetic ? ui.depthWaiting : ui.depthSetup,
+  );
+  const canvas = document.createElement("canvas");
+  canvas.setAttribute("role", "img");
+  canvas.setAttribute("aria-label", ui.depth);
+  const context = canvas.getContext("2d");
+  const legend = document.createElement("div");
+  const scale = document.createElement("span");
+  scale.style.background = depthGradient;
+  legend.append(ui.depthFar, scale, ui.depthNear);
+  panel.append(caption, status);
+  toolbar.append(button);
+  let previous: DepthMap | undefined;
+  let example: DepthMap | undefined;
+  let loading = false;
+  function show(on: boolean) {
+    button.setAttribute("aria-pressed", String(on));
+    if (!on) {
+      panel.remove();
+      return;
+    }
+    container.append(panel);
+    if (!synthetic || example || loading) return;
+    loading = true;
+    void fixtureDepth()
+      .then((map) => {
+        example = map;
+      })
+      .catch(() => {
+        status.textContent = ui.depthUnavailable;
+      })
+      .finally(() => {
+        loading = false;
+      });
+  }
+  button.addEventListener("click", () => {
+    show(!panel.isConnected);
+  });
+  show(depthVisible);
+  return (live: DepthMap | undefined) => {
+    if (!panel.isConnected || !context) return;
+    const map = synthetic ? example : live;
+    if (previous === map) return;
+    previous = map;
+    if (!map) {
+      caption.textContent = ui.depthModel;
+      panel.replaceChildren(caption, status);
+      return;
+    }
+    if (!canvas.isConnected) {
+      caption.textContent = `${ui.depthModel} · ${synthetic ? ui.depthExample : ui.depthLive}`;
+      canvas.width = map.width;
+      canvas.height = map.height;
+      panel.replaceChildren(caption, canvas, legend);
+    }
+    context.putImageData(
+      new ImageData(depthPixels(map), map.width, map.height),
+      0,
+      0,
+    );
+  };
+}
+
 async function loadPlayView(
   container: HTMLElement,
   input: KeyboardInput,
@@ -300,6 +384,7 @@ async function loadPlayView(
     scene.scene.add(layer.points);
     let fixture: PointCloud | undefined;
     let cloudVisible = demoCloud || localCloud;
+    const canShowFixture = synthetic && (demoCloud || debug);
     let poses: Pose[] = [];
     const { handPipeline } = await import("./signal/pipeline");
     const { createReplay3d } = await import("./play3d/replay3d");
@@ -336,6 +421,8 @@ async function loadPlayView(
     });
     function updateHands(now: number) {
       scene.opacity.set(opacity);
+      const live = !replay3d.active() && !playbackOutput && lab !== "review";
+      updateDepth?.(live ? observations.depth(now) : undefined);
       if (!trackHands() && !replay3d.active()) {
         poses = [];
         scene.setContacts([], { L: 0, R: 0 }, opacity);
@@ -348,7 +435,6 @@ async function loadPlayView(
           ? playbackOutput
           : (playbackOutput ??
             atRender(displayed, log.time(now) - displayOffset));
-      const live = !replay3d.active() && !playbackOutput && lab !== "review";
       const camera = live ? source?.camera : undefined;
       const cloud = observations.read(camera, now);
       const output = replay3d.active()
@@ -371,7 +457,8 @@ async function loadPlayView(
           live ? observations.color(rig.side) : undefined,
         );
       if (
-        demoCloud &&
+        canShowFixture &&
+        cloudVisible &&
         !fixture &&
         rigs.length === 2 &&
         rigs.every((rig) => rig.root.visible)
@@ -512,7 +599,7 @@ async function loadPlayView(
       buttons.set(name, button);
       toolbar.append(button);
     }
-    if (localCloud || demoCloud) {
+    if (localCloud || canShowFixture) {
       const button = makeText("button", "cloud", pl.play3d.cloud);
       button.setAttribute("aria-pressed", String(cloudVisible));
       button.addEventListener("click", () => {
@@ -521,6 +608,7 @@ async function loadPlayView(
       });
       toolbar.append(button);
     }
+    const updateDepth = debug ? depthPanel(container, toolbar) : undefined;
     toolbar.append(makeText("p", "orbit-hint", pl.play3d.orbitHint));
     showPressed("top");
     container.append(toolbar);
@@ -2271,7 +2359,10 @@ async function openSource(
     if (callbacks) video.requestVideoFrameCallback(timestamp);
     const landmarker = await createLandmarker();
     const capture = videoRaster();
-    observations = videoObservations(localCloud ? inferDepth : undefined);
+    observations = videoObservations(
+      localCloud ? inferDepth : undefined,
+      debug,
+    );
     let sampleStart = 0;
     return {
       schedule: callbacks
@@ -2888,8 +2979,7 @@ function start(
     );
     return toggleDebugSession;
   };
-  if (new URLSearchParams(location.search).get("debug") === "1")
-    ensureSession();
+  if (debug) ensureSession();
   syncRecordingFlag();
   const togglePositioning = (): void => {
     const active = lab === "free" || lab === "live";
@@ -2912,7 +3002,7 @@ function start(
       if (command === "togglePositioning") togglePositioning();
       else toggleRecording();
     },
-    debug: new URLSearchParams(location.search).get("debug") === "1",
+    debug,
     renderMonitor: panel.show,
     download: downloadText,
     fetch: (url, init) => fetch(url, init),

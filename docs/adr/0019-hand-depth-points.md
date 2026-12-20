@@ -20,7 +20,17 @@ Use a 40 ms time constant for slow hand motion. This does not include capture, i
 
 For a repeatable view, open `?hands=fixture&still&cloud=fixture` with the 3D hand view on. This mode projects the key surfaces and posed skin into a synthetic color and inverse depth frame. It does not use a recording or run the model.
 
+## Debug depth map
+
+Use `?debug=1&hands=fixture&still&cloud=fixture&depth=1` to show both layers. Omit `cloud=fixture` to start with only the map. Omit `depth=1` to start with the map off. Only `debug=1` enables the map button. The two buttons change visibility independently.
+
+The inset shows relative inverse depth, not camera distance in millimeters or a rendering of the points. The scale runs from violet (far) to yellow (near) across the finite range of each frame. The example uses a fixed crop of the player view with both hands. It shows the output of Depth Anything V2 Small on that rendered image, not a live estimate of the orbit view. The file contains one byte per sample after linear normalization. To rebuild it, run the viewpoint test, then run `python3 -B scripts/depth_fixture.py --model /path/to/model.onnx test-results/play3d-viewpoints-*/viewpoint-player.png`.
+
+## Live inference
+
 For live depth, install `numpy`, `opencv-python` and `onnxruntime` in a local Python environment. Run `python3 scripts/local_depth.py --model /path/to/model.onnx` with the Depth Anything V2 Small model. Open the app on `localhost` or `127.0.0.1` with `?cloud=local`. Enable the camera and 3D hand view. Register the keyboard. The point button controls visibility only. Stop the local server after use.
+
+Use `?debug=1&cloud=local&depth=1` to inspect the model output before keyboard registration or when the point fit fails. The map and cloud share one inference request. Hide the live map samples after 1.5 seconds without a new frame. Debug mode alone does not send video to the local service.
 
 Only this opt-in mode sends mirrored 259 × 147 RGBA frames to the loopback service. It keeps one request in flight. It does not save frames. The service returns little-endian float32 relative inverse depth. Use the median slope and offset from projected key surfaces to estimate optical depth. Reject an invalid fit. Project each sample along its camera ray into keyboard coordinates in millimeters. X increases with pitch, Y points up and Z points toward the player. The white key front edge is at Z = 0.
 
