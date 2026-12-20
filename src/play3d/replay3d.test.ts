@@ -69,6 +69,57 @@ it("releases held keys when it stops", () => {
   expect(driver.output()).toBeUndefined();
 });
 
+it("shows MIDI immediately and filters replay contacts with the recorded threshold", () => {
+  const marks: [number, boolean][] = [];
+  const chosen = { side: "R", finger: 2 } as const;
+  const decision = {
+    pitch: 60,
+    onSeq: 1,
+    frameMs: 0,
+    chosen,
+    contact: { x: 0, y: 0, z: 0 },
+    margin: null,
+    ranked: [{ ...chosen, score: 0.4, distanceW: 0.2 }],
+    reason: "matched",
+  };
+  const driver = createReplay3d((pitch, on) => marks.push([pitch, on]), {
+    createDetector: () => (e) => ({
+      hands: [],
+      held: e.kind === "reset" ? [] : [decision],
+      changes: [decision],
+      calibration: null,
+      t: e.receivedMs,
+      drift: false,
+    }),
+  });
+  const data = session([midi([144, 60, 90], 0)]);
+  data.controls = { threshold: 0.5, latency: 2 };
+  data.entries.push(
+    {
+      seq: 2,
+      receivedMs: 20,
+      kind: "controls",
+      value: { threshold: 0.3, latency: 2 },
+    },
+    { seq: 3, receivedMs: 30, kind: "reset", t: 30 },
+  );
+  driver.start(data);
+  const output = driver.advance(0);
+  expect(marks).toEqual([[60, true]]);
+  expect(output?.held[0]).toMatchObject({
+    pitch: 60,
+    chosen: null,
+    contact: null,
+  });
+  expect(output?.changes[0]?.reason).toBe("confidence");
+  expect(driver.advance(20)?.held[0]?.chosen).toEqual(chosen);
+  expect(driver.advance(30)?.held).toEqual([]);
+  expect(marks).toEqual([
+    [60, true],
+    [60, false],
+  ]);
+});
+
 it("restarts from the first entry and clears old keys", () => {
   const log: string[] = [];
   const driver = createReplay3d((p, on) =>

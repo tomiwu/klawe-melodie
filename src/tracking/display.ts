@@ -43,6 +43,8 @@ export function presentation() {
   function read({ threshold, latency }: Controls) {
     const latest = frames[0];
     if (!latest) return;
+    if (!latency && !latest.held.length && !latest.changes.length)
+      return latest;
     const frame = frames[latency];
     const filter = (d: Decision) => confident(d, threshold);
     const hands = frames

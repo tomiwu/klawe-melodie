@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { KEYBOARD_BACK_Z } from "../src/play3d/camera";
+import { pl } from "../src/i18n/pl";
 import { openSettings } from "./settings";
 import { installFakeMidi } from "./replay";
 
@@ -15,6 +16,7 @@ type Name = keyof typeof LABELS;
 declare global {
   interface Window {
     __cloudPoints: () => number;
+    __playKeyAngle: (pitch: number) => number | undefined;
   }
 }
 
@@ -52,6 +54,39 @@ async function expectPressed(page: Page, active: Name | null): Promise<void> {
       String(name === active),
     );
 }
+
+test("review shows and releases an unassigned MIDI key without render frames", async ({
+  page,
+}) => {
+  await page.goto("./?debug=1&offline=1");
+  const session = {
+    version: 2,
+    build: "test",
+    model: "fixture",
+    mirrored: true,
+    imageSize: [320, 240],
+    offsetMs: 0,
+    controls: { threshold: 1, latency: 2 },
+    entries: [90, 0].map((velocity, i) => ({
+      kind: "midi",
+      receivedMs: i * 20,
+      seq: i + 1,
+      event: { t: i * 20, data: [144, 64, velocity] },
+    })),
+  };
+  await page.locator("#monitor input[type=file]").setInputFiles({
+    name: "keys.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(session)),
+  });
+  await expect(page.locator("#hand")).toHaveAttribute("data-state", "ready");
+  const angle = () => page.evaluate(() => window.__playKeyAngle(64));
+  await expect.poll(angle).toBeGreaterThan(0);
+  await page
+    .getByRole("button", { name: pl.tracking.step, exact: true })
+    .click();
+  await expect.poll(angle).toBe(0);
+});
 
 test("the point layer shares the view with both hands and can be hidden", async ({
   page,

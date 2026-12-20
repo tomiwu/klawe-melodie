@@ -119,6 +119,7 @@ let cameraFound = false;
 type Lab = "live" | "free" | "review" | null;
 let lab: Lab = null;
 let liveTargets: number[] = [];
+const reviewed = new Set<number>();
 let highlight: (pitches: number[]) => void;
 let cameraStream: MediaStream | undefined;
 let attachVideo: ((stream: MediaStream) => void) | undefined;
@@ -246,12 +247,13 @@ interface HandStage {
 }
 
 function exposeForTests(
-  scene: Pick<PlayScene, "bars" | "hand" | "pads">,
+  scene: Pick<PlayScene, "bars" | "hand" | "pads" | "keys">,
 ): void {
   const hooks = {
     __playBars: scene.bars,
     __playHand: scene.hand,
     __playPads: scene.pads,
+    __playKeyAngle: (pitch: number) => scene.keys.get(pitch)?.rotation.x,
   };
   for (const [name, value] of Object.entries(hooks)) {
     Object.defineProperty(window, name, { value, configurable: true });
@@ -471,10 +473,11 @@ async function loadPlayView(
         cancelAnimationFrame(id);
       },
     });
-    for (const pitch of liveTargets) scene.mark(pitch, "target", true);
     const pointer = createPointerKeys({ pick: view.pick, input });
     const { createOrbit } = await import("./play3d/orbit");
     const { VIEWPOINTS } = await import("./play3d/camera");
+    for (const pitch of liveTargets) scene.mark(pitch, "target", true);
+    for (const pitch of reviewed) scene.mark(pitch, "pressed", true);
     const buttons = new Map<string, HTMLElement>();
     const showPressed = (active: string): void => {
       for (const [name, button] of buttons)
@@ -1742,8 +1745,6 @@ function sessionControls(
     showControls(value);
     present();
     panel.refresh();
-    if (lab === "review")
-      reviewKeys(playbackOutput?.held.map((d) => d.pitch) ?? []);
   }
   const showControls = tuning(section, (value) => {
     override = true;
@@ -1938,7 +1939,9 @@ function sessionControls(
     if (recording && movie.video.hidden) movie.load(recording);
     movie.sync(session, 0);
     panel.clear(session.offsetMs);
+    const hasNotes = session.entries.some((e) => noteRow(e) !== null);
     if (
+      hasNotes ||
       session.entries.some(
         (e) =>
           e.kind === "camera" || e.kind === "render" || e.kind === "output",
@@ -1947,11 +1950,17 @@ function sessionControls(
       setLab("review");
     close.hidden = lab !== "review";
     const run = detector(alignment(session));
+    const down = new Set<number>();
     if (!override) configure(session.controls ?? defaults);
     let source: Entry["kind"] = "camera";
     clock = replay(
       session,
       (e) => {
+        const note = noteRow(e);
+        if (e.kind === "reset") down.clear();
+        if (note?.type === "noteOn") down.add(note.note);
+        if (note?.type === "noteOff") down.delete(note.note);
+        if (note || e.kind === "reset") reviewKeys([...down]);
         panel.show(e);
         source = e.kind;
         if (saved) return;
@@ -1968,6 +1977,7 @@ function sessionControls(
         if (!override && e.kind === "controls") configure(e.value);
         if (saved && e.kind === "output") {
           display(e.value, source);
+          if (!hasNotes) reviewKeys(e.value.held.map((d) => d.pitch));
           source = "camera";
           panel.show(e);
         }
@@ -1976,7 +1986,6 @@ function sessionControls(
         if (e.kind === "render" && playbackOutput) {
           playbackOutput =
             atRender(playbackOutput, e.t - displayOffset) ?? playbackOutput;
-          reviewKeys(playbackOutput.held.map((d) => d.pitch));
         }
       },
     );
@@ -2097,7 +2106,6 @@ function sessionControls(
       panel.focus(mark.onSeq);
     }
     notice.textContent = `${pl.live.marked} #${String(id)}`;
-    if (playbackOutput) reviewKeys(playbackOutput.held.map((d) => d.pitch));
   });
   const close = button(pl.live.back, () => {
     stop.click();
@@ -2843,12 +2851,15 @@ function start(
       handStage.mark(pitch, "target", true);
     }
   };
-  const reviewed = new Set<number>();
   function reviewKeys(pitches: number[]) {
     if (lab !== "review") return;
-    for (const pitch of reviewed) handStage.mark(pitch, "pressed", false);
-    reviewed.clear();
+    for (const pitch of reviewed) {
+      if (pitches.includes(pitch)) continue;
+      reviewed.delete(pitch);
+      handStage.mark(pitch, "pressed", false);
+    }
     for (const pitch of pitches) {
+      if (reviewed.has(pitch)) continue;
       reviewed.add(pitch);
       handStage.mark(pitch, "pressed", true);
     }
