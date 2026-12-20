@@ -8,6 +8,7 @@ import {
   Group,
   HemisphereLight,
   Mesh,
+  Material,
   MeshBasicMaterial,
   MeshPhysicalMaterial,
   MeshStandardMaterial,
@@ -20,7 +21,7 @@ import {
   Vector2,
   type Intersection,
 } from "three";
-import { KEY_COLOURS, colourOf, isMiddleC } from "../notes/colours";
+import { colourOf, isMiddleC } from "../notes/colours";
 import { keyAt, pitchMm, type Key } from "../world/keys";
 import {
   keys as profile,
@@ -38,13 +39,23 @@ import { padEffects, type PadEffects } from "../render/pads";
 import type { HandCue } from "../hand/guide";
 import type { HandPose } from "../hand/motion";
 import { NO_BADGES, createBadges, type BadgeSet } from "./badges";
-import { createBarPool, type BarInfo } from "./bars";
-import { FOV, KEYBOARD_BACK_Z, fitCamera } from "./camera";
+import { createBarPool, type BarInfo, type BarPoolOptions } from "./bars";
+import { FOV, KEYBOARD_BACK_Z, fitViewpoint, type Viewpoint } from "./camera";
+import { buildRoom } from "./room";
+import { contactShadows } from "./contact-shadows";
 import { barFrameOf } from "./frame";
 import type { CanvasSource } from "./canvas-source";
 import { createHand, type HandState } from "./hand";
 import { handOpacity } from "./opacity";
 import { NO_LABELS, createLabels, type LabelSet } from "./labels";
+import {
+  chassisMaterial,
+  ebonyMaterial,
+  feltMaterial,
+  ivoryMaterial,
+  keybedMaterial,
+  trimMaterial,
+} from "./materials";
 import { createTrack, type PadState, type Track } from "./track";
 
 const KEY_LENGTH = keyLength;
@@ -52,41 +63,45 @@ const KEY_HEIGHT = 0.5;
 const BLACK_HEIGHT = 0.6;
 export const BLACK_RISE = blackRise;
 const LANE_LENGTH = 70;
-export const SHADOW_MAP_SIZE = 1024;
+export const SHADOW_MAP_SIZE = 2048;
 
 const LANE_CENTRE_Z = KEYBOARD_BACK_Z - 0.1 - LANE_LENGTH / 2;
-const BEVEL = 0.02;
+const BEVEL = 0.038;
 const STRIP_WIDTH = whiteWidth * 0.7;
 const STRIP_DEPTH = KEY_LENGTH * 0.1;
 const STRIP_Z = KEY_LENGTH - 0.4 - STRIP_DEPTH / 2;
 const DOT_RADIUS = 0.1;
 const LIFT = 0.01;
-const BODY_WOOD = "#3e2723";
-const CHEEK_WOOD = "#4e342e";
-const LANE_BASE = "#0b0b10";
-const LANE_WHITE = "#1b1b26";
-const LANE_BLACK = "#101018";
-const BACKGROUND = "#0b0b10";
+const LANE_BASE = "#0a0c12";
+const LANE_WHITE = "#11141e";
+const LANE_BLACK = "#0b0d15";
+const BACKGROUND = "#0a0c12";
 
 export interface PlayScene {
   opacity: ReturnType<typeof handOpacity>;
+  setContacts: ReturnType<typeof contactShadows>["update"];
   scene: Scene;
   camera: PerspectiveCamera;
   keys: ReadonlyMap<number, Mesh>;
   lanes: ReadonlyMap<number, Mesh>;
   mark: KeyboardView["mark"];
+  setKeyTravel: (pitch: number, down: number) => void;
   update: (game: GameScene | null, nowMs: number) => void;
   setHand: (pose: HandPose, cue: HandCue | null) => void;
   bars: () => BarInfo[];
   hand: () => HandState;
   pads: () => PadState[];
   fit: (aspect: number) => void;
+  viewpoint: () => Viewpoint | "free";
+  setViewpoint: (next: Viewpoint) => void;
+  setFreeCamera: () => void;
+  target: () => { x: number; y: number; z: number };
   pick: (x: number, y: number) => number | null;
 }
 
 interface Shared {
   white: MeshPhysicalMaterial;
-  black: MeshStandardMaterial;
+  black: MeshPhysicalMaterial;
   shapes: Map<number, ExtrudeGeometry>;
   stripGeometry: PlaneGeometry;
   dotGeometry: CircleGeometry;
@@ -98,21 +113,12 @@ interface Shared {
 function createShared(): Shared {
   return {
     track: createTrack(-KEY_LENGTH / 2),
-    white: new MeshPhysicalMaterial({
-      color: KEY_COLOURS.white,
-      roughness: 0.28,
-      clearcoat: 1,
-      clearcoatRoughness: 0.08,
-    }),
-    black: new MeshStandardMaterial({
-      color: KEY_COLOURS.black,
-      roughness: 0.42,
-      metalness: 0.1,
-    }),
+    white: ivoryMaterial(),
+    black: ebonyMaterial(),
     shapes: new Map(),
     stripGeometry: new PlaneGeometry(STRIP_WIDTH, STRIP_DEPTH),
     dotGeometry: new CircleGeometry(DOT_RADIUS, 16),
-    dot: new MeshBasicMaterial({ color: "#ffffff" }),
+    dot: new MeshBasicMaterial({ color: "#ffffff", toneMapped: false }),
     strips: new Map(),
   };
 }
@@ -120,7 +126,7 @@ function createShared(): Shared {
 function stripMaterial(shared: Shared, colour: string): MeshBasicMaterial {
   const known = shared.strips.get(colour);
   if (known) return known;
-  const made = new MeshBasicMaterial({ color: colour });
+  const made = new MeshBasicMaterial({ color: colour, toneMapped: false });
   shared.strips.set(colour, made);
   return made;
 }
@@ -189,41 +195,51 @@ function makeKey(shared: Shared, key: Key): Mesh {
   return mesh;
 }
 
-function plank(
+function block(
   size: readonly [number, number, number],
-  colour: string,
+  material: Material,
   at: readonly [number, number, number],
-  roughness: number,
 ): Mesh {
-  const mesh = shadowed(
-    new Mesh(
-      new BoxGeometry(...size),
-      new MeshStandardMaterial({ color: colour, roughness }),
-    ),
-  );
+  const mesh = shadowed(new Mesh(new BoxGeometry(...size), material));
   mesh.position.set(...at);
   return mesh;
 }
 
+const FELT_DEPTH = 0.26;
+const FELT_Z = KEYBOARD_BACK_Z + 0.4 + FELT_DEPTH / 2;
+
+function keybed(): Mesh {
+  return block([width + 0.3, 0.5, KEY_LENGTH + 0.2], keybedMaterial(), [
+    centreX,
+    -0.75,
+    0,
+  ]);
+}
+
+function felt(): Mesh {
+  return block([width + 0.3, 0.1, FELT_DEPTH], feltMaterial(), [
+    centreX,
+    -0.02,
+    FELT_Z,
+  ]);
+}
+
 function buildBody(): Group {
   const depth = KEY_LENGTH + 0.8;
+  const chassis = chassisMaterial();
   const body = new Group();
-  const bed = plank(
-    [width + 1.4, 0.8, depth],
-    BODY_WOOD,
-    [centreX, -1.35, 0],
-    0.55,
-  );
+  const bed = block([width + 1.4, 0.8, depth], chassis, [centreX, -1.35, 0]);
   const cheek = (x: number): Mesh =>
-    plank([0.6, 1.6, depth], CHEEK_WOOD, [x, -0.5, 0], 0.45);
-  const rail = plank(
-    [width + 1.4, 1.1, 0.5],
-    BODY_WOOD,
-    [centreX, -0.45, KEYBOARD_BACK_Z + 0.15],
-    0.5,
-  );
+    block([0.6, 1.6, depth], chassis, [x, -0.5, 0]);
+  const rail = block([width + 1.4, 1.1, 0.5], trimMaterial(), [
+    centreX,
+    -0.45,
+    KEYBOARD_BACK_Z + 0.15,
+  ]);
   body.add(
     bed,
+    keybed(),
+    felt(),
     cheek(centreX - width / 2 - 0.5),
     cheek(centreX + width / 2 + 0.5),
     rail,
@@ -291,25 +307,42 @@ function buildLanes(): { group: Group; lanes: Map<number, Mesh> } {
   return { group, lanes };
 }
 
-function buildLights(): Object3D[] {
-  const sun = new DirectionalLight("#fff4e8", 1.65);
-  sun.position.set(centreX + 4, 14, 9);
+function sunLight(): DirectionalLight {
+  const sun = new DirectionalLight("#fff0df", 2.65);
+  sun.position.set(centreX - 16, 15, -5);
   sun.target.position.set(centreX, 0, 0);
   sun.castShadow = true;
   sun.shadow.mapSize.set(SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
-  sun.shadow.camera.left = -20;
-  sun.shadow.camera.right = 20;
-  sun.shadow.camera.top = 14;
-  sun.shadow.camera.bottom = -14;
+  sun.shadow.camera.left = -(width / 2 + 2);
+  sun.shadow.camera.right = width / 2 + 2;
+  sun.shadow.camera.top = KEY_LENGTH / 2 + 6;
+  sun.shadow.camera.bottom = -(KEY_LENGTH / 2 + 6);
   sun.shadow.camera.near = 1;
   sun.shadow.camera.far = 40;
-  sun.shadow.bias = -0.0005;
-  sun.shadow.radius = 3;
+  sun.shadow.bias = -0.0004;
+  sun.shadow.normalBias = 0.02;
+  sun.shadow.radius = 4;
+  return sun;
+}
+
+function rimLight(): DirectionalLight {
+  const rim = new DirectionalLight("#dce6ff", 0.38);
+  rim.position.set(centreX, 7, 10);
+  rim.target.position.set(centreX, 0, 0);
+  rim.castShadow = false;
+  return rim;
+}
+
+function buildLights(): Object3D[] {
+  const sun = sunLight();
+  const rim = rimLight();
   return [
-    new HemisphereLight("#e4eeff", "#3a3a4a", 0.5),
-    new AmbientLight("#ffffff", 0.17),
+    new HemisphereLight("#e8efff", "#a5735f", 0.58),
+    new AmbientLight("#ffffff", 0.06),
     sun,
     sun.target,
+    rim,
+    rim.target,
   ];
 }
 
@@ -332,12 +365,33 @@ export function keyOfHits(
   return null;
 }
 
+export function clampTravel(down: number): number {
+  return Math.min(1, Math.max(0, down));
+}
+
 function markKey(key: Mesh | undefined, pitch: number, on: boolean): void {
   if (key) key.rotation.x = keyAt(pitch, on ? 1 : 0).angle;
 }
 
+type KeyState = { pressed: boolean; target: boolean };
+
+function pickMaterial(
+  state: KeyState,
+  black: boolean,
+  materials: Record<
+    "target" | "white" | "black" | "pressedWhite" | "pressedBlack",
+    Material
+  >,
+): Material {
+  if (state.target) return materials.target;
+  if (state.pressed)
+    return black ? materials.pressedBlack : materials.pressedWhite;
+  return black ? materials.black : materials.white;
+}
+
 export interface PlayOptions {
   makeCanvas?: () => CanvasSource;
+  barPool?: BarPoolOptions;
 }
 
 export function createPlayScene(options: PlayOptions = {}): PlayScene {
@@ -354,11 +408,13 @@ export function createPlayScene(options: PlayOptions = {}): PlayScene {
     options.makeCanvas === undefined
       ? NO_BADGES
       : createBadges(options.makeCanvas);
-  const pool = createBarPool(labels, badges);
+  const pool = createBarPool(labels, badges, options.barPool);
   const hand = createHand(badges);
   const opacity = handOpacity();
   opacity.add(hand.group);
+  const room = buildRoom();
   scene.add(
+    room,
     keyboard.group,
     buildBody(),
     lanes.group,
@@ -369,27 +425,68 @@ export function createPlayScene(options: PlayOptions = {}): PlayScene {
   );
   const camera = new PerspectiveCamera(FOV, 1, 1, 600);
   const raycaster = new Raycaster();
+  let current: Viewpoint | "free" = "top";
+  let lookAt = { x: centreX, y: 0, z: 0 };
 
   const fit = (aspect: number): void => {
-    const { target, position } = fitCamera(aspect);
     camera.aspect = aspect;
-    camera.position.set(position.x, position.y, position.z);
-    camera.lookAt(target.x, target.y, target.z);
+    if (current !== "free") {
+      const pose = fitViewpoint(current, aspect);
+      lookAt = { ...pose.target };
+      camera.fov = pose.fov;
+      camera.position.set(pose.position.x, pose.position.y, pose.position.z);
+      camera.lookAt(lookAt.x, lookAt.y, lookAt.z);
+    }
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld(true);
   };
   fit(1);
 
-  const target = new MeshBasicMaterial({ color: "#ffcb19" });
+  const setViewpoint = (next: Viewpoint): void => {
+    current = next;
+    room.visible = next !== "top";
+    fit(camera.aspect);
+  };
+  const setFreeCamera = (): void => {
+    current = "free";
+    room.visible = true;
+  };
+
+  const target = new MeshBasicMaterial({ color: "#ffcb19", toneMapped: false });
+  const materials = {
+    target,
+    white: shared.white,
+    black: shared.black,
+    pressedWhite: new MeshStandardMaterial({
+      color: "#5ec8ff",
+      roughness: 0.4,
+    }),
+    pressedBlack: new MeshStandardMaterial({
+      color: "#3b8fd9",
+      roughness: 0.4,
+    }),
+  };
+  const shadows = contactShadows();
+  for (const material of [
+    ...Object.values(materials),
+    ...shared.strips.values(),
+    shared.dot,
+  ])
+    material.onBeforeCompile = shadows.compile;
+  const states = new Map<number, KeyState>();
   const mark = (pitch: number, kind: Mark, on: boolean): void => {
     const key = keyboard.keys.get(pitch);
+    if (!key) return;
+    const state = states.get(pitch) ?? { pressed: false, target: false };
+    state[kind] = on;
+    states.set(pitch, state);
     if (kind === "pressed") markKey(key, pitch, on);
-    else if (key)
-      key.material = on
-        ? target
-        : keyAt(pitch).black
-          ? shared.black
-          : shared.white;
+    key.material = pickMaterial(state, keyAt(pitch).black, materials);
+  };
+
+  const setKeyTravel = (pitch: number, down: number): void => {
+    const key = keyboard.keys.get(pitch);
+    if (key) key.rotation.x = keyAt(pitch, clampTravel(down)).angle;
   };
 
   const noEffects: PadEffects = new Map();
@@ -413,17 +510,23 @@ export function createPlayScene(options: PlayOptions = {}): PlayScene {
 
   return {
     opacity,
+    setContacts: shadows.update,
     scene,
     camera,
     keys: keyboard.keys,
     lanes: lanes.lanes,
     mark,
+    setKeyTravel,
     update,
     setHand: hand.apply,
     bars: pool.snapshot,
     hand: hand.state,
     pads: shared.track.states,
     fit,
+    viewpoint: () => current,
+    setViewpoint,
+    setFreeCamera,
+    target: () => ({ ...lookAt }),
     pick,
   };
 }

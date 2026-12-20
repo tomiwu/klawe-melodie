@@ -1,12 +1,32 @@
 import { Vector3, type Object3D, type SkinnedMesh } from "three";
 import { vertex } from "./contact";
 
+const WRIST_PLANE = new Vector3(0, 0.35, 1);
+const WRIST_SCALE = new Vector3(1.02, 1.01, 1);
+const FOREARM_SCALE = new Vector3(1.29, 1.22, 1);
+
+export function extendWrist(mesh: SkinnedMesh) {
+  const position = mesh.geometry.getAttribute("position");
+  const inverse = mesh.matrixWorld.clone().invert();
+  for (let i = 0; i < position.count; i++) {
+    const p = vertex(mesh, i);
+    const depth = p.dot(WRIST_PLANE);
+    if (depth < 0.15) continue;
+    const end = depth > 0.42;
+    p.multiply(end ? FOREARM_SCALE : WRIST_SCALE);
+    p.z += end ? 2.2 : 0.22;
+    p.applyMatrix4(inverse);
+    position.setXYZ(i, p.x, p.y, p.z);
+  }
+  position.needsUpdate = true;
+}
+
 const SLIM: Record<string, [number, number]> = {
-  "thumb-phalanx-proximal": [0.94, 0.9],
-  "thumb-phalanx-distal": [0.9, 0.82],
-  "phalanx-proximal": [0.86, 0.8],
-  "phalanx-intermediate": [0.8, 0.76],
-  "phalanx-distal": [0.76, 0.66],
+  "thumb-phalanx-proximal": [1, 1.04],
+  "thumb-phalanx-distal": [0.93, 0.88],
+  "phalanx-proximal": [0.97, 0.95],
+  "phalanx-intermediate": [0.95, 0.86],
+  "phalanx-distal": [0.87, 0.81],
 };
 const PARTS = [
   "metacarpal",
@@ -16,7 +36,7 @@ const PARTS = [
   "tip",
 ];
 const LONGER = [1, 1, 1.14, 1.1, 1.04];
-const THUMB_LONGER = [1, 1.12, 1.12, 1.12];
+const THUMB_LONGER = [1, 1.12, 1.07, 1.34];
 
 function slimFor(name: string) {
   const key = Object.keys(SLIM).find((k) => name.endsWith(k));
@@ -25,14 +45,22 @@ function slimFor(name: string) {
     : undefined;
 }
 
-type Segment = { slim: [number, number]; a: Vector3; b: Vector3 };
+type Segment = {
+  slim: [number, number];
+  a: Vector3;
+  b: Vector3;
+  waist: number;
+};
 
-function slimmed(v: Vector3, { slim, a, b }: Segment) {
+function slimmed(v: Vector3, { slim, a, b, waist }: Segment) {
   const axis = b.clone().sub(a);
   const t = v.clone().sub(a).dot(axis) / axis.lengthSq();
   const radial = v.clone().sub(a).projectOnPlane(axis.normalize());
   const s = Math.min(1.3, Math.max(0, t));
-  const factor = slim[0] + (slim[1] - slim[0]) * s;
+  const factor =
+    slim[0] +
+    (slim[1] - slim[0]) * s -
+    waist * Math.sin(Math.PI * Math.min(1, s)) ** 2;
   return v.clone().addScaledVector(radial, factor - 1);
 }
 
@@ -51,7 +79,8 @@ function segments(mesh: SkinnedMesh) {
     const slim = slimFor(bone.name);
     const a = origins[j];
     const b = origins[next ?? -1];
-    return slim && a && b ? { slim, a, b } : undefined;
+    const waist = bone.name.includes("finger-phalanx-proximal") ? 0.065 : 0;
+    return slim && a && b ? { slim, a, b, waist } : undefined;
   });
 }
 
@@ -119,14 +148,14 @@ const LANDMARKS = [
 ];
 
 function ridge(p: Vector3, from: Vector3, to: Vector3, width: number) {
-  const s = from.clone().lerp(to, 0.35);
-  const axis = to.clone().sub(s);
+  const s = from.clone().lerp(to, 0.12).setY(p.y);
+  const axis = to.clone().setY(p.y).sub(s);
   const u = Math.max(
     0,
     Math.min(1, p.clone().sub(s).dot(axis) / axis.lengthSq()),
   );
-  const d = p.distanceTo(s.clone().addScaledVector(axis, u)) / (width * 0.07);
-  return d < 1 ? 0.025 * (1 - d) ** 2 * Math.sin(Math.PI * u) : 0;
+  const d = p.distanceTo(s.clone().addScaledVector(axis, u)) / (width * 0.067);
+  return 0.054 * Math.exp(-d * d) * Math.sin(Math.PI * u);
 }
 
 function lifter(points: Vector3[]) {
@@ -143,6 +172,7 @@ function lifter(points: Vector3[]) {
   const thenar = base.clone().lerp(thumb, 0.55);
   const hypothenar = wrist.clone().lerp(pinky, 0.5);
   const palm = wrist.clone().lerp(middle, 0.55);
+  const vault = wrist.clone().lerp(middle, 0.78);
   const tendons = [index, middle, ring, pinky];
   const lift = (p: Vector3) => {
     const bump = (c: Vector3, r: number) =>
@@ -151,7 +181,7 @@ function lifter(points: Vector3[]) {
       return 0.2 * bump(thenar, 0.62) + 0.13 * bump(hypothenar, 0.5);
     return tendons.reduce(
       (sum, t) => sum + ridge(p, wrist, t, width),
-      0.05 * bump(palm, 0.75),
+      0.04 * bump(palm, 0.75) + 0.15 * bump(vault, 0.82),
     );
   };
   return { width, lift };

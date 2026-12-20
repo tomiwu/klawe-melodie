@@ -40,7 +40,8 @@ describe("track", () => {
   it("puts a bright white bar across all lanes just in front of the bars", () => {
     const { hitLine } = createTrack(BACK);
     const material = hitLine.material as MeshBasicMaterial;
-    expect(material.color.getHexString()).toBe("ffffff");
+    expect(material.color.getHexString()).toBe("dce6ff");
+    expect(material.opacity).toBe(0.55);
     expect(hitLine.position.x).toBe(4);
     hitLine.geometry.computeBoundingBox();
     expect(hitLine.geometry.boundingBox?.max.x).toBe(18);
@@ -96,6 +97,17 @@ describe("pad feedback", () => {
     const pad = track.pad(60, { centreZ: 0, topY: 0 });
     expect(hex(pad)).toBe(colourOf(60).replace("#", "").toLowerCase());
     expect(frameOf(pad).visible).toBe(false);
+  });
+
+  it("hides idle pads and shows them while they have an effect", () => {
+    const track = createTrack(BACK);
+    const pad = track.pad(60, { centreZ: 0, topY: 0 });
+    const opacity = () => (pad.material as MeshBasicMaterial).opacity;
+    expect(opacity()).toBe(0);
+    track.apply(new Map([[60, effect({ glow: true })]]));
+    expect(opacity()).toBe(0.92);
+    track.apply(new Map([[60, effect({})]]));
+    expect(opacity()).toBe(0);
   });
 
   it("flashes a pad white and shows a white frame, then goes back", () => {

@@ -1,9 +1,12 @@
 import { describe, expect, test } from "vitest";
 import { Euler, Quaternion, Vector3 } from "three";
 import {
+  DEFAULT_THUMB,
   LIMITS,
+  chordFinger,
   clamp,
   finger,
+  opposedThumb,
   outerFinger,
   planar,
   thumb,
@@ -101,7 +104,7 @@ describe.each(solvers)("%s", (_, solve) => {
   });
 
   test("keeps MCP flexion and abduction inside their limits", () => {
-    const limit = solve === finger ? 18 : 22;
+    const limit = solve === finger ? 13 : 17;
     for (const target of targets()) {
       const d1 = segments(solve(fingerRest, target, down))[1] as Vector3;
       const flat = d1.clone().addScaledVector(down, -d1.dot(down));
@@ -137,7 +140,61 @@ describe.each(solvers)("%s", (_, solve) => {
   });
 });
 
+describe.each(solvers)("%s arch", (_, solve) => {
+  test("keeps a PIP and DIP arch for distant targets", () => {
+    for (const target of targets()) {
+      const [, , d2, d3] = segments(solve(fingerRest, target, down)) as [
+        Vector3,
+        Vector3,
+        Vector3,
+        Vector3,
+      ];
+      const d1 = segments(solve(fingerRest, target, down))[1] as Vector3;
+      const side = d1.clone().cross(down).normalize();
+      expect(bend(d1, d2, side)).toBeGreaterThanOrEqual(LIMITS.pip[0] - 1e-6);
+      expect(bend(d2, d3, side)).toBeGreaterThanOrEqual(LIMITS.dip[0] - 1e-6);
+    }
+  });
+});
+
+test("keeps the hinge angles independent of the rest pose", () => {
+  const tilted = fingerRest.map((p) => p.clone());
+  tilted[3]?.setZ(-0.16);
+  const pose = finger(tilted, v(0, 9, -1), down);
+  const [, proximal, middle, distal] = segments(pose) as [
+    Vector3,
+    Vector3,
+    Vector3,
+    Vector3,
+  ];
+  expect(proximal.angleTo(middle)).toBeCloseTo(LIMITS.pip[0], 6);
+  expect(middle.angleTo(distal)).toBeCloseTo(LIMITS.dip[0], 6);
+});
+
+test("reaches a wide chord without stretching the phalanges", () => {
+  const goal = v(0.94, 3.1, -1);
+  const relaxed = finger(fingerRest, goal, down);
+  const spread = chordFinger(fingerRest, goal, down);
+  expect(relaxed.positions.at(-1)?.distanceTo(goal)).toBeGreaterThan(0.2);
+  expect(spread.positions.at(-1)?.distanceTo(goal)).toBeLessThan(0.01);
+  lengths(spread.positions).forEach((length, i) => {
+    expect(length).toBeCloseTo(lengths(fingerRest)[i] as number, 9);
+  });
+});
+
 describe("thumb", () => {
+  test("keeps a gentle IP curl for distant targets", () => {
+    for (const target of targets()) {
+      const [, r1, r2] = thumb(thumbRest, target, down).rotations as [
+        Quaternion,
+        Quaternion,
+        Quaternion,
+        Quaternion,
+      ];
+      expect(r2.angleTo(r1)).toBeGreaterThanOrEqual(LIMITS.thumbIp[0] - 1e-6);
+    }
+  });
+
   test("keeps bone lengths and joint limits under noisy targets", () => {
     const rest = lengths(thumbRest);
     for (const target of targets()) {
@@ -157,6 +214,89 @@ describe("thumb", () => {
       expect(r1.angleTo(swing)).toBeLessThanOrEqual(LIMITS.thumbMcp[1] + 1e-6);
       expect(r2.angleTo(r1)).toBeLessThanOrEqual(LIMITS.thumbIp[1] + 1e-6);
       expect(r3.angleTo(r2)).toBeLessThan(1e-6);
+    }
+  });
+});
+
+describe("thumb naturalness", () => {
+  const config = {
+    ...DEFAULT_THUMB,
+    coneRad: (22 * Math.PI) / 180,
+    ipMin: (8 * Math.PI) / 180,
+    ipMax: (64 * Math.PI) / 180,
+  };
+
+  test("tracks the observed side of the thumb bend without moving the goal", () => {
+    const target = v(0, 2.22, -0.4);
+    for (const side of [-1, 1]) {
+      const pose = opposedThumb(thumbRest, target, down, v(side, 0, 0), config);
+      expect((pose.positions[1] as Vector3).x * side).toBeLessThan(0);
+      expect(pose.positions.at(-1)?.distanceTo(target)).toBeLessThan(0.001);
+    }
+  });
+
+  test("keeps the thumb stable at the base and at extreme reaches", () => {
+    const rest = lengths(thumbRest);
+    for (const target of targets()) {
+      const pose = opposedThumb(thumbRest, target, down, v(1, 0, 0), config);
+      lengths(pose.positions).forEach((length, i) => {
+        expect(length).toBeCloseTo(rest[i] as number, 9);
+      });
+      expect(pose.rotations[0]?.angleTo(new Quaternion())).toBeLessThanOrEqual(
+        66 * DEG + 1e-6,
+      );
+      for (const q of pose.rotations) expect(q.length()).toBeCloseTo(1, 9);
+    }
+  });
+
+  test("defaults to the natural pianist limits", () => {
+    expect(LIMITS.thumbCone).toBeCloseTo((22 * Math.PI) / 180);
+    expect(LIMITS.thumbMcp[0]).toBeCloseTo((2 * Math.PI) / 180);
+    expect(LIMITS.thumbIp[1]).toBeCloseTo((64 * Math.PI) / 180);
+    expect(LIMITS.thumbDownBias).toBe(0.35);
+    expect(DEFAULT_THUMB.tuck).toBe(0);
+    expect(DEFAULT_THUMB.curlBias).toBe(0);
+  });
+
+  test("matches the default call when given the default config", () => {
+    for (const target of targets()) {
+      const a = thumb(thumbRest, target, down);
+      const b = thumb(thumbRest, target, down, DEFAULT_THUMB);
+      expect(
+        b.positions.at(-1)?.distanceTo(a.positions.at(-1) as Vector3),
+      ).toBe(0);
+    }
+  });
+
+  test("a tighter cone limits the swing", () => {
+    const narrow = { ...config, coneRad: 0.05 };
+    for (const target of targets()) {
+      const swing = thumb(thumbRest, target, down, narrow).rotations[0];
+      expect(swing?.angleTo(new Quaternion())).toBeLessThanOrEqual(0.05 + 1e-6);
+    }
+  });
+
+  test("tuck pulls the swing back toward the rest direction", () => {
+    const target = v(3, 2, 1);
+    const free = thumb(thumbRest, target, down, config).rotations[0];
+    const tucked = thumb(thumbRest, target, down, { ...config, tuck: 0.65 })
+      .rotations[0];
+    expect(tucked?.angleTo(new Quaternion())).toBeLessThan(
+      free?.angleTo(new Quaternion()) as number,
+    );
+  });
+
+  test("clamps tuck and keeps the IP within its range for any curl bias", () => {
+    const target = v(1, 3, 0.5);
+    for (const curlBias of [-5, 0, 5]) {
+      const pose = thumb(thumbRest, target, down, {
+        ...config,
+        tuck: 4,
+        curlBias,
+      });
+      const [, r1, r2] = pose.rotations as [Quaternion, Quaternion, Quaternion];
+      expect(r2.angleTo(r1)).toBeGreaterThanOrEqual(config.ipMin - 1e-6);
+      expect(r2.angleTo(r1)).toBeLessThanOrEqual(config.ipMax + 1e-6);
     }
   });
 });

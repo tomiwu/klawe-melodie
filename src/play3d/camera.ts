@@ -1,13 +1,13 @@
 import { centreX as CENTRE_X, width } from "./keyboard";
 
 export const FOV = 16;
-export const ELEVATION_DEG = 50;
-export const KEYBOARD_FRONT_Z = 3.4;
+export const ELEVATION_DEG = 78;
+export const KEYBOARD_FRONT_Z = 6.2;
 export const KEYBOARD_BACK_Z = -3.4;
 export const VISIBLE_LANE_LENGTH = 12;
 
 const HALF_WIDTH = width / 2 + 1;
-const BOTTOM_MARGIN = 0.8;
+const BOTTOM_MARGIN = 0.96;
 
 export interface CameraFit {
   distance: number;
@@ -41,4 +41,139 @@ export function fitCamera(aspect: number): CameraFit {
       z: targetZ + distance * cos,
     },
   };
+}
+
+export type Viewpoint = "top" | "player" | "side" | "front";
+export const VIEWPOINTS: readonly Viewpoint[] = [
+  "top",
+  "player",
+  "side",
+  "front",
+];
+
+export interface CameraPose extends CameraFit {
+  fov: number;
+}
+
+type Range = readonly [number, number];
+type Vec = { x: number; y: number; z: number };
+
+interface Preset {
+  fov: number;
+  elevation: number;
+  azimuth: number;
+  x: Range;
+  y: Range;
+  z: Range;
+}
+
+const FIT_MARGIN = 1.05;
+const MIN_DISTANCE = 8;
+const KEYBOARD_X: Range = [CENTRE_X - HALF_WIDTH, CENTRE_X + HALF_WIDTH];
+const HAND_Y: Range = [-1, 4.5];
+
+const PRESETS: Record<Exclude<Viewpoint, "top">, Preset> = {
+  player: {
+    fov: 38,
+    elevation: 30,
+    azimuth: 0,
+    x: KEYBOARD_X,
+    y: HAND_Y,
+    z: [KEYBOARD_BACK_Z - VISIBLE_LANE_LENGTH, KEYBOARD_FRONT_Z + 1],
+  },
+  side: {
+    fov: 35,
+    elevation: 18,
+    azimuth: 70,
+    x: KEYBOARD_X,
+    y: HAND_Y,
+    z: [KEYBOARD_BACK_Z - 7, KEYBOARD_FRONT_Z + 1],
+  },
+  front: {
+    fov: 36,
+    elevation: 26,
+    azimuth: 180,
+    x: KEYBOARD_X,
+    y: HAND_Y,
+    z: [KEYBOARD_BACK_Z - 5, KEYBOARD_FRONT_Z + 1],
+  },
+};
+
+function centreOf(range: Range): number {
+  return (range[0] + range[1]) / 2;
+}
+
+function corners(preset: Preset): Vec[] {
+  const out: Vec[] = [];
+  for (const x of preset.x)
+    for (const y of preset.y) for (const z of preset.z) out.push({ x, y, z });
+  return out;
+}
+
+function dot(a: Vec, b: Vec): number {
+  return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
+function basis(preset: Preset): { back: Vec; right: Vec; up: Vec } {
+  const el = radians(preset.elevation);
+  const az = radians(preset.azimuth);
+  return {
+    back: {
+      x: Math.sin(az) * Math.cos(el),
+      y: Math.sin(el),
+      z: Math.cos(az) * Math.cos(el),
+    },
+    right: { x: Math.cos(az), y: 0, z: -Math.sin(az) },
+    up: {
+      x: -Math.sin(el) * Math.sin(az),
+      y: Math.cos(el),
+      z: -Math.sin(el) * Math.cos(az),
+    },
+  };
+}
+
+function fitDistance(preset: Preset, aspect: number, target: Vec): number {
+  const { back, right, up } = basis(preset);
+  const ty = Math.tan(radians(preset.fov / 2));
+  const tx = ty * Math.max(aspect, 0.1);
+  let distance = MIN_DISTANCE;
+  for (const corner of corners(preset)) {
+    const p = {
+      x: corner.x - target.x,
+      y: corner.y - target.y,
+      z: corner.z - target.z,
+    };
+    const depth = dot(back, p);
+    distance = Math.max(
+      distance,
+      (Math.abs(dot(right, p)) / tx + depth) * FIT_MARGIN,
+      (Math.abs(dot(up, p)) / ty + depth) * FIT_MARGIN,
+    );
+  }
+  return distance;
+}
+
+function fitPreset(preset: Preset, aspect: number): CameraPose {
+  const target = {
+    x: centreOf(preset.x),
+    y: centreOf(preset.y),
+    z: centreOf(preset.z),
+  };
+  const distance = fitDistance(preset, aspect, target);
+  const { back } = basis(preset);
+  return {
+    fov: preset.fov,
+    distance,
+    target,
+    position: {
+      x: target.x + back.x * distance,
+      y: target.y + back.y * distance,
+      z: target.z + back.z * distance,
+    },
+  };
+}
+
+export function fitViewpoint(viewpoint: Viewpoint, aspect: number): CameraPose {
+  if (viewpoint === "top") return { ...fitCamera(aspect), fov: FOV };
+  return fitPreset(PRESETS[viewpoint], aspect);
 }

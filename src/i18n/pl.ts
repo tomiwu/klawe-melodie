@@ -102,6 +102,24 @@ export const pl = {
     noVideo: "Wideo niedostępne. Zapisuję tylko dane sesji.",
     videoReady: "Zapisz osobno dane sesji i wideo.",
     videoError: "Nie można odtworzyć wideo.",
+    saveVideo2: "Zapisz wideo 2",
+    secondCamera: "Druga kamera",
+    noSecondCamera: "Brak",
+    secondCameraName: (index: number) => `Kamera ${String(index)}`,
+    recordingVideo2: "Nagrywam wideo z drugiej kamery.",
+    sync: {
+      label: "Synchronizacja MIDI i wideo",
+      strikes: (count: number) => `Uderzenia C4: ${String(count)}/3`,
+      fps: (value: number | null) =>
+        `Kamera: ${value === null ? "brak" : value.toFixed(1)} kl./s`,
+      offset: (value: number | null) =>
+        `Opóźnienie startu kamery: ${value === null ? "brak" : `${value.toFixed(0)} ms`}`,
+      error: "Błąd synchronizacji: niezmierzony (analiza offline)",
+      markersRecorded:
+        "Znaczniki C4 zapisane – synchronizacja niezweryfikowana",
+      needsC4: "Zagraj C4 trzy razy",
+      noVideo: "Brak wideo",
+    },
     load: "Wczytaj",
     replay: "Odtwórz",
     skins: "Odtwórz zapisane pozy",
@@ -161,6 +179,7 @@ export const pl = {
   home: {
     songs: "Piosenka",
     settings: "Ustawienia",
+    recordTest: "Nagrywanie testu",
     modes: "Tryb",
     modeNames: {
       listen: "Posłuchaj",
@@ -263,6 +282,15 @@ export const pl = {
   play3d: {
     teacher: "Pokaż dłonie nauczyciela",
     label: "Klawiatura 3D z torami",
+    viewpointsLabel: "Widok kamery 3D",
+    viewpoints: {
+      top: "Z góry",
+      player: "Od gracza",
+      side: "Z boku",
+      front: "Z przodu",
+    },
+    orbitHint:
+      "Przeciągnij, aby obrócić widok. Użyj kółka, aby zmienić powiększenie.",
   },
   noSongs: {
     message:

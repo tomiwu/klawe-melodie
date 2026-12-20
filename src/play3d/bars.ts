@@ -29,9 +29,17 @@ export const DOT_MARGIN = 0.3;
 
 const BEVEL = 0.12;
 const TOP_LIFT = 0.01;
-const lessonX = new Map(
-  [...WHITE_PITCHES, ...BLACK_PITCHES].map((pitch) => [pitch, stageX(pitch)]),
-);
+const LESSON_PITCHES: readonly number[] = [...WHITE_PITCHES, ...BLACK_PITCHES];
+
+export type BarPoolOptions = {
+  pitches?: readonly number[];
+  capacity?: number;
+  strict?: boolean;
+};
+
+function pitchMap(pitches: readonly number[]): Map<number, number> {
+  return new Map(pitches.map((pitch) => [pitch, stageX(pitch)]));
+}
 
 interface Sway {
   index: number;
@@ -53,6 +61,7 @@ export interface BarInfo {
   x: number;
   finger: number | null;
   hand: Hand | null;
+  sourceIndex: number;
 }
 
 export interface BarPool {
@@ -83,19 +92,23 @@ export function dotOffset(length: number): number {
   return Math.min(DOT_MARGIN, length / 2);
 }
 
-function materialsByColour(): Map<string, MeshPhysicalMaterial> {
+function materialsByColour(
+  pitches: readonly number[],
+): Map<string, MeshPhysicalMaterial> {
   const map = new Map<string, MeshPhysicalMaterial>();
-  for (const pitch of [...WHITE_PITCHES, ...BLACK_PITCHES]) {
+  for (const pitch of pitches) {
     const colour = colourOf(pitch);
     if (!map.has(colour)) {
       map.set(
         colour,
         new MeshPhysicalMaterial({
           color: colour,
-          roughness: 0.3,
-          clearcoat: 0.85,
-          clearcoatRoughness: 0.18,
-          metalness: 0.12,
+          roughness: 0.36,
+          clearcoat: 0.25,
+          clearcoatRoughness: 0.28,
+          metalness: 0.05,
+          emissive: colour,
+          emissiveIntensity: 0.22,
         }),
       );
     }
@@ -134,7 +147,15 @@ function createSlot(parts: Parts, fallback: MeshPhysicalMaterial): Slot {
     label,
     dot,
     badge,
-    info: { pitch: 0, frontZ: 0, backZ: 0, x: 0, finger: null, hand: null },
+    info: {
+      pitch: 0,
+      frontZ: 0,
+      backZ: 0,
+      x: 0,
+      finger: null,
+      hand: null,
+      sourceIndex: -1,
+    },
   };
 }
 
@@ -166,11 +187,24 @@ function swayOf(frame: BarFrame, index: number): number {
   return frame.sway?.index === index ? frame.sway.offset : 0;
 }
 
+export function rejectPitch(pitch: number): never {
+  throw new Error(`Unsupported bar pitch ${String(pitch)}`);
+}
+
+export function rejectOverflow(capacity: number): never {
+  throw new Error(`More than ${String(capacity)} bars are active`);
+}
+
 export function createBarPool(
   labels: LabelSet,
   badges: BadgeSet = NO_BADGES,
+  options: BarPoolOptions = {},
 ): BarPool {
-  const materials = materialsByColour();
+  const pitches = options.pitches ?? LESSON_PITCHES;
+  const capacity = options.capacity ?? MAX_BARS;
+  const strict = options.strict === true;
+  const xOf = pitchMap(pitches);
+  const materials = materialsByColour(pitches);
   const badgeLooks = badgeMaterials(badges);
   const fallback = materials.get(colourOf(60)) ?? new MeshPhysicalMaterial();
   const parts: Parts = {
@@ -180,7 +214,7 @@ export function createBarPool(
     badge: new PlaneGeometry(1, 1),
     white: new MeshBasicMaterial({ color: "#ffffff" }),
   };
-  const slots = Array.from({ length: MAX_BARS }, () =>
+  const slots = Array.from({ length: capacity }, () =>
     createSlot(parts, fallback),
   );
   const group = new Group();
@@ -221,6 +255,7 @@ export function createBarPool(
     slot.dot.visible = isMiddleC(pitch);
     slot.dot.position.z = -length / 2 + dotOffset(length);
     slot.info.pitch = pitch;
+    slot.info.sourceIndex = index;
     slot.info.frontZ = front;
     slot.info.backZ = back;
     slot.info.x = swayed;
@@ -231,10 +266,17 @@ export function createBarPool(
   const placeAll = (frame: BarFrame): number => {
     let used = 0;
     for (const [index, note] of frame.notes.entries()) {
-      const x = lessonX.get(note.pitch);
-      if (x === undefined || !isOnTrack(note, frame.songSec)) continue;
+      if (!isOnTrack(note, frame.songSec)) continue;
+      const x = xOf.get(note.pitch);
+      if (x === undefined) {
+        if (strict) rejectPitch(note.pitch);
+        continue;
+      }
       const slot = slots[used];
-      if (slot === undefined) break;
+      if (slot === undefined) {
+        if (strict) rejectOverflow(capacity);
+        break;
+      }
       place(slot, note, index, x, frame);
       used += 1;
     }

@@ -82,11 +82,15 @@ it("filters new sticker poses with the same calibration", () => {
   pose.register(cal, setup(10.5).d, false);
   expect(pose.camera().center.x).toBeCloseTo(10);
   pose.register(cal, setup(12).d, false);
-  expect(pose.camera().center.x).toBeCloseTo(10.7);
+  expect(pose.camera().center.x).toBeCloseTo(10.5);
   pose.register(cal, setup(20).d, false);
-  expect(pose.camera().center.x).toBeCloseTo(20);
-  pose.register(cal, { ...setup(28).d, keys: [] }, false);
-  expect(pose.camera().center.x).toBeCloseTo(28);
+  expect(pose.camera().center.x).toBeCloseTo(12.875);
+  for (let i = 0; i < 4; i++) {
+    pose.register(cal, setup(80).d, false);
+    expect(pose.camera().center.x).toBeLessThan(20);
+  }
+  pose.register(cal, setup(80).d, false);
+  expect(pose.camera().center.x).toBeCloseTo(80);
 });
 
 it("uses three matched taps with tags and ignores blocked sticker scans", () => {
@@ -129,7 +133,7 @@ it("uses three matched taps with tags and ignores blocked sticker scans", () => 
   const scan = (blocked: boolean) =>
     send({ kind: "keyboard", t: seq, result: setup(23).d, blocked });
   expect(scan(true).camera?.center.x).toBeCloseTo(10);
-  expect(scan(false).camera?.center.x).toBeCloseTo(23);
+  expect(scan(false).camera?.center.x).toBeCloseTo(10);
 });
 
 it("locks a rigid offset once and returns to stickers on tag loss", () => {
@@ -158,7 +162,7 @@ it("locks a rigid offset once and returns to stickers on tag loss", () => {
   pose.observe([], 32, false);
   pose.register(cal, setup(20).d, false);
   expect(pose.source()).toBe("stickers");
-  expect(pose.camera().center.x).toBeCloseTo(20);
+  expect(pose.camera().center.x).toBeCloseTo(10);
 });
 
 it("registers in arrival order and never changes the MIDI pitch", () => {

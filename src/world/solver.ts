@@ -231,19 +231,34 @@ export function fitRigid(
     return pose;
 }
 
-export function smoothPose(current: Camera, next: Camera) {
+export function poseDelta(current: Camera, next: Camera) {
   const shift = axes.map((axis) => next.center[axis] - current.center[axis]);
   const turn = axes.map((axis) => {
     const angle = next.angles[axis] - current.angles[axis];
     return Math.atan2(Math.sin(angle), Math.cos(angle));
   });
-  const mm = Math.hypot(...shift);
-  const degrees = (Math.hypot(...turn) * 180) / Math.PI;
-  if (mm < 1 && degrees < 0.2) return current;
-  if (mm > 3 || degrees > 1) return next;
+  return {
+    shift,
+    turn,
+    mm: Math.hypot(...shift),
+    degrees: (Math.hypot(...turn) * 180) / Math.PI,
+  };
+}
+
+export type PoseDelta = ReturnType<typeof poseDelta>;
+
+export function blend(current: Camera, delta: PoseDelta, alpha: number) {
+  const steps = [...delta.shift, ...delta.turn.map((v) => v / rotationUnit)];
   return move(
     current,
-    [...shift, ...turn.map((v) => v / rotationUnit)].map((v) => v * 0.35),
+    steps.map((v) => v * alpha),
     false,
   );
+}
+
+export function smoothPose(current: Camera, next: Camera) {
+  const delta = poseDelta(current, next);
+  if (delta.mm < 1 && delta.degrees < 0.2) return current;
+  const slow = Math.max(1, (delta.mm * 0.35) / 3, delta.degrees * 0.35);
+  return blend(current, delta, 0.35 / slow);
 }

@@ -32,6 +32,56 @@
         touch-action: none;
         user-select: none;
       }
+      #hand .viewpoints {
+        position: absolute;
+        top: 12px;
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 2;
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        align-items: center;
+        gap: 6px 8px;
+        max-width: calc(100vw - 360px);
+        padding: 6px 10px;
+        border-radius: 14px;
+        background: rgba(12, 14, 20, 0.62);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        backdrop-filter: blur(8px);
+        color: #eceff1;
+        font:
+          13px system-ui,
+          sans-serif;
+        pointer-events: auto;
+      }
+      #hand .viewpoints button {
+        font: inherit;
+        color: inherit;
+        padding: 5px 12px;
+        border-radius: 9px;
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        background: rgba(255, 255, 255, 0.06);
+        cursor: pointer;
+      }
+      #hand .viewpoints button[aria-pressed="true"] {
+        background: #5ec8ff;
+        border-color: #5ec8ff;
+        color: #08121a;
+      }
+      #hand .viewpoints p {
+        margin: 0;
+        flex-basis: 100%;
+        text-align: center;
+        font-size: 11px;
+        opacity: 0.7;
+      }
+      @media (max-width: 900px) {
+        #hand .viewpoints {
+          max-width: calc(100vw - 24px);
+          top: 64px;
+        }
+      }
       body.hand-on #app {
         pointer-events: none;
         color: #eceff1;
@@ -562,9 +612,9 @@
         width: min(460px, 94vw);
         max-height: 95vh;
         overflow: auto;
-        color: #102449;
-        background: #fff;
-        padding: 16px;
+        color: #e8efff;
+        background: rgba(10, 12, 18, 0.92);
+        padding: 12px;
         box-shadow: 0 8px 36px #0006;
       }
       #camera.setup h2 {
@@ -572,6 +622,7 @@
       }
       #camera.setup p:not(:empty) {
         background: #ffe17a;
+        color: #102449;
         padding: 10px;
         border-radius: 8px;
       }

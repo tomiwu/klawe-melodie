@@ -40,26 +40,41 @@ export function handOpacity() {
     depthWrite: true,
   });
   const updates: ((percent: number) => void)[] = [];
-  let value = 75;
+  let value = 100;
   function register(update: (percent: number) => void) {
     update(value);
     updates.push(update);
   }
   function add(root: Object3D) {
     const parts: Mesh[] = [];
+    const own: ((percent: number) => void)[] = [];
+    let fade = 1;
+    const enlist = (update: (percent: number) => void) => {
+      const scaled = (percent: number) => {
+        update(percent * fade);
+      };
+      own.push(scaled);
+      register(scaled);
+    };
     root.traverse((node) => {
       if (node instanceof Mesh) parts.push(node as Mesh);
       if (node instanceof Sprite) {
         const order = node.renderOrder;
-        register((percent) => {
+        enlist((percent) => {
           node.renderOrder = percent < 100 ? 3 : order;
         });
       }
     });
     for (const mesh of parts) {
       if (!(mesh.material instanceof Material)) continue;
-      register(surface(mesh, mesh.material, mask));
+      enlist(surface(mesh, mesh.material, mask));
     }
+    return (next: number) => {
+      const clamped = Math.min(1, Math.max(0, next));
+      if (clamped === fade) return;
+      fade = clamped;
+      for (const update of own) update(value);
+    };
   }
   function set(percent: number) {
     if (percent === value) return;

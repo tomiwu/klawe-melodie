@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 declare global {
   interface Window {
     __keyboardDetection: () => { runs: number; ms: number; guidance: string };
+    __cameraCalls: number;
   }
 }
 
@@ -160,5 +161,41 @@ test.describe("with a fake camera", () => {
       (element) => (element as HTMLVideoElement).srcObject,
     );
     expect(live).toBeNull();
+  });
+});
+
+test.describe("recording a test session", () => {
+  test("opens from the settings without the debug flag", async ({ page }) => {
+    await installFakeMidi(page);
+    await page.goto("./");
+    await openSettings(page);
+    await expect(page.locator("#monitor")).toBeHidden();
+    await page.getByRole("button", { name: "Nagrywanie testu" }).click();
+    await expect(page.locator("#monitor")).toBeVisible();
+    await expect(page.locator("#monitor section")).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Nagraj sesję" }),
+    ).toBeVisible();
+  });
+
+  test("asks for the camera even when no device was listed before", async ({
+    page,
+  }) => {
+    await installFakeMidi(page);
+    await page.addInitScript(() => {
+      window.__cameraCalls = 0;
+      navigator.mediaDevices.enumerateDevices = () => Promise.resolve([]);
+      navigator.mediaDevices.getUserMedia = () => {
+        window.__cameraCalls++;
+        return Promise.reject(new DOMException("no", "NotAllowedError"));
+      };
+    });
+    await page.goto("./");
+    await openSettings(page);
+    await page.getByRole("button", { name: "Nagrywanie testu" }).click();
+    await page.getByRole("button", { name: "Nagraj sesję" }).click();
+    await expect
+      .poll(() => page.evaluate(() => window.__cameraCalls))
+      .toBeGreaterThan(0);
   });
 });

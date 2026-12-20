@@ -38,7 +38,17 @@ import {
   videoName,
   videoSeconds,
   videoType,
+  secondaryVideoName,
 } from "./tracking/video";
+import {
+  captureSecondary,
+  openSecondary,
+  releaseStream,
+  type SecondaryCapture,
+} from "./tracking/secondary";
+import { secondaryPanel } from "./tracking/secondary-panel";
+import { summarizeSync } from "./tracking/sync";
+import { syncText } from "./tracking/sync-text";
 import { atRender, detector, proposed } from "./tracking/detection";
 import { snapshot } from "./world/snapshot";
 import {
@@ -114,7 +124,7 @@ let settingsOpen = false;
 let teacher = localStorage.getItem(teacherKey) !== "false";
 const opacityKey = "klawe-melodie.handOpacity";
 const savedOpacity = Number(localStorage.getItem(opacityKey));
-let opacity = savedOpacity >= 25 && savedOpacity <= 100 ? savedOpacity : 75;
+let opacity = savedOpacity >= 25 && savedOpacity <= 100 ? savedOpacity : 100;
 let latest: HandFrame | null = null;
 Object.assign(window, { __handFrame: () => latest });
 
@@ -254,6 +264,8 @@ async function loadPlayView(
     const { cappedPixelRatio, createPlayView } = await import("./play3d/view");
     const renderer = new three.WebGLRenderer({ antialias: true });
     renderer.setPixelRatio(cappedPixelRatio(window.devicePixelRatio));
+    renderer.toneMapping = three.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 0.98;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = three.PCFShadowMap;
     const scene = createPlayScene({
@@ -263,8 +275,15 @@ async function loadPlayView(
     let rigs: Awaited<ReturnType<typeof import("./hands3d/rig").loadPair>> = [];
     let requested = false;
     let poses: Pose[] = [];
+    const { handPipeline } = await import("./signal/pipeline");
+    const { createReplay3d } = await import("./play3d/replay3d");
+    const calm = handPipeline();
+    const replay3d = createReplay3d((pitch, on) => {
+      scene.mark(pitch, "pressed", on);
+    });
     const { GHOST_Z } = await import("./play3d/hand");
     Object.assign(window, {
+      __replay3d: replay3d,
       __skinOpacity: () =>
         rigs.map(({ root }) => {
           const skin = root.getObjectByProperty("isSkinnedMesh", true);
@@ -287,12 +306,13 @@ async function loadPlayView(
     });
     function updateHands(now: number) {
       scene.opacity.set(opacity);
-      if (!trackHands()) {
+      if (!trackHands() && !replay3d.active()) {
         poses = [];
+        scene.setContacts([], { L: 0, R: 0 }, opacity);
+        calm.reset();
         for (const rig of rigs) rig.apply(undefined);
         return;
       }
-      scene.scene.environmentIntensity = 0.32;
       if (!requested) {
         requested = true;
         void import("./hands3d/rig")
@@ -301,7 +321,7 @@ async function loadPlayView(
             rigs = pair;
             for (const rig of rigs) {
               rig.root.visible = false;
-              scene.opacity.add(rig.root);
+              rig.onFade(scene.opacity.add(rig.root));
               scene.scene.add(rig.root);
             }
           })
@@ -309,12 +329,23 @@ async function loadPlayView(
             console.error("Hand models unavailable", error);
           });
       }
-      const output =
+      const source =
         lab === "review"
           ? playbackOutput
           : (playbackOutput ??
             atRender(displayed, log.time(now) - displayOffset));
-      const pads = rigs.flatMap((rig) => rig.apply(output));
+      const output = replay3d.active() ? replay3d.output() : source;
+      const smooth = calm.update(
+        output,
+        replay3d.active() ? replay3d.time() : now,
+      );
+      const pads = rigs.flatMap((rig) =>
+        rig.apply(smooth.output, {
+          visibility: smooth.visibility[rig.side],
+          fusion: smooth.fusion,
+        }),
+      );
+      scene.setContacts(pads, smooth.visibility, opacity);
       poses = rigs.map(({ side, root, directions }) => {
         const press = output?.held.findLast((d) => d.chosen?.side === side);
         const { x, y, z } = root.position;
@@ -323,7 +354,7 @@ async function loadPlayView(
           position: { x, y, z },
           finger: press?.chosen?.finger ?? null,
           key: press?.contact?.x ?? null,
-          weight: root.visible ? 1 : 0,
+          weight: root.visible ? smooth.visibility[side] : 0,
           yaw: root.rotation.y,
           roll: root.rotation.z,
           get bones() {
@@ -332,7 +363,7 @@ async function loadPlayView(
           visible: root.visible,
           state: root.visible ? "tracked" : "rest",
           trackingState:
-            output?.hands.find((h) => h.side === side)?.state ?? "lost",
+            smooth.output?.hands.find((h) => h.side === side)?.state ?? "lost",
         };
       });
       if (lab !== "review" && !playbackOutput && (log.active() || observe))
@@ -348,7 +379,7 @@ async function loadPlayView(
       new RoomEnvironment(),
       0.04,
     ).texture;
-    scene.scene.environmentIntensity = 0.5;
+    scene.scene.environmentIntensity = 0.28;
     environment.dispose();
     const canvas = renderer.domElement;
     canvas.setAttribute("aria-label", pl.play3d.label);
@@ -363,8 +394,19 @@ async function loadPlayView(
         updateHands(now);
         return sceneAt(now);
       },
-      cue: () => (teacher && !lab && !(observe && trackHands()) ? cue() : null),
+      cue: () =>
+        teacher &&
+        !lab &&
+        !(observe && trackHands()) &&
+        !poses.some((p) => p.visible)
+          ? cue()
+          : null,
       renderer,
+      controls: {
+        update: () => {
+          orbit.update();
+        },
+      },
       surface: {
         cssSize: () => ({
           width: container.clientWidth,
@@ -387,6 +429,45 @@ async function loadPlayView(
     });
     for (const pitch of liveTargets) scene.mark(pitch, "target", true);
     const pointer = createPointerKeys({ pick: view.pick, input });
+    const { createOrbit } = await import("./play3d/orbit");
+    const { VIEWPOINTS } = await import("./play3d/camera");
+    const buttons = new Map<string, HTMLElement>();
+    const showPressed = (active: string): void => {
+      for (const [name, button] of buttons)
+        button.setAttribute("aria-pressed", String(name === active));
+    };
+    const orbit = createOrbit({
+      camera: scene.camera,
+      element: canvas,
+      scene,
+      onFree: () => {
+        showPressed("free");
+      },
+      onDrag: pointer.releaseAll,
+    });
+    const toolbar = document.createElement("div");
+    toolbar.className = "viewpoints";
+    toolbar.setAttribute("role", "toolbar");
+    toolbar.setAttribute("aria-label", pl.play3d.viewpointsLabel);
+    for (const name of VIEWPOINTS) {
+      const button = makeText(
+        "button",
+        `viewpoint-${name}`,
+        pl.play3d.viewpoints[name],
+      );
+      button.addEventListener("click", () => {
+        orbit.applyPreset(
+          name,
+          canvas.clientWidth / Math.max(canvas.clientHeight, 1),
+        );
+        showPressed(name);
+      });
+      buttons.set(name, button);
+      toolbar.append(button);
+    }
+    toolbar.append(makeText("p", "orbit-hint", pl.play3d.orbitHint));
+    showPressed("top");
+    container.append(toolbar);
     const locate = (event: PointerEvent): { x: number; y: number } =>
       toNdc(
         { x: event.clientX, y: event.clientY },
@@ -410,7 +491,7 @@ async function loadPlayView(
       stop: () => {
         view.stop();
         poses = [];
-        scene.scene.environmentIntensity = 0.5;
+        scene.scene.environmentIntensity = 0.62;
         for (const rig of rigs) rig.root.visible = false;
         pointer.releaseAll();
       },
@@ -458,6 +539,12 @@ function makeDemoButton(onClick: () => void): HTMLElement {
   return button;
 }
 
+function makeRecordTestButton(onClick: () => void): HTMLElement {
+  const button = makeText("button", "record-test", pl.home.recordTest);
+  button.addEventListener("click", onClick);
+  return button;
+}
+
 function makeSwitch(
   id: string,
   item: KeyboardSwitch,
@@ -491,6 +578,7 @@ interface HomeHandlers {
   onTreeCheck: (text: string) => void;
   onMidiControls: (on: boolean) => void;
   onAction: (action: AppAction) => void;
+  onRecordTest: () => void;
 }
 
 function makeChoices(
@@ -697,6 +785,7 @@ function makeHomeScreen(
     ...makeSettingsFields(form, on),
     ...view.buttons.map((item) => makeActionButton(item, onAction)),
     makeDemoButton(onDemo),
+    ...(offline ? [] : [makeRecordTestButton(on.onRecordTest)]),
     ...(view.keyboardSwitch
       ? [
           makeSwitch("keyboard-switch", view.keyboardSwitch, () => {
@@ -1619,12 +1708,49 @@ function sessionControls(
   const notice = document.createElement("output");
   const videoStatus = document.createElement("output");
   section.append(videoStatus);
+  const syncStatus = document.createElement("output");
+  syncStatus.dataset["id"] = "sync-status";
+  section.append(syncStatus);
+  const secondCamera = secondaryPanel(
+    section,
+    () => cameraStream?.getVideoTracks()[0]?.getSettings().deviceId,
+  );
+  let syncTimer: ReturnType<typeof setInterval> | undefined;
+  const updateSync = () => {
+    syncStatus.textContent = syncText(summarizeSync(log.session()));
+  };
   let base = sessionName(new Date());
   let recording: Blob | undefined;
+  let recording2: Blob | undefined;
   let stopVideo: (() => void) | undefined;
+  let secondary: SecondaryCapture | undefined;
+  async function beginSecondary() {
+    const choice = secondCamera.choice();
+    const session = log.session();
+    if (!choice.id) return;
+    const stream = await openSecondary(choice.id).catch(() => undefined);
+    if (!stream) return;
+    if (session !== log.session() || !log.active()) {
+      releaseStream(stream);
+      return;
+    }
+    session.secondaryCameraLabel = choice.label;
+    secondary = captureSecondary(stream, session, {
+      add: (sample) => void log.add(sample),
+      time: log.time,
+      finish: (blob) => {
+        if (session !== log.session() || loaded) return;
+        secondary = undefined;
+        recording2 = blob;
+        saveVideo2.hidden = !blob || log.active();
+      },
+    });
+    if (!secondary) releaseStream(stream);
+  }
   function connect(stream: MediaStream) {
     if (stopVideo || recording || !log.active()) return;
     const session = log.session();
+    void secondCamera.refresh();
     stopVideo = captureVideo(stream, session, (blob) => {
       if (session !== log.session() || loaded) return;
       stopVideo = undefined;
@@ -1660,13 +1786,20 @@ function sessionControls(
     log.session().controls = controls;
     override = false;
     base = sessionName(new Date());
-    recording = stopVideo = undefined;
+    recording = stopVideo = recording2 = undefined;
+    secondary?.stop();
+    secondary = undefined;
+    void secondCamera.refresh();
     movie.clear();
-    save.disabled = saveVideo.hidden = true;
+    save.disabled = saveVideo.hidden = saveVideo2.hidden = true;
     videoStatus.textContent = pl.tracking.noVideo;
     attachVideo = connect;
     if (cameraStream) connect(cameraStream);
-    else if (!lab && (synthetic || cameraFound)) setLab("free");
+    else if (!lab && !offline) setLab("free");
+    void beginSecondary();
+    updateSync();
+    clearInterval(syncTimer);
+    syncTimer = setInterval(updateSync, SYNC_REFRESH_MS);
     log.session().offsetMs = Number(offset.value) || 0;
     panel.clear(log.session().offsetMs);
     markIndex = 0;
@@ -1697,10 +1830,17 @@ function sessionControls(
     movie.video.pause();
     attachVideo = undefined;
     log.stop();
+    clearInterval(syncTimer);
+    if (!loaded) {
+      log.session().syncSummary = summarizeSync(log.session());
+      updateSync();
+    }
     syncRecordingFlag();
     section.classList.remove("capturing");
     if (notice.textContent === pl.tracking.free) notice.textContent = "";
     stopVideo?.();
+    secondary?.stop();
+    saveVideo2.hidden = !recording2;
     save.disabled = !!stopVideo;
     saveVideo.hidden = !recording;
     if (lab === "live" || lab === "free") setLab(null);
@@ -1720,6 +1860,11 @@ function sessionControls(
     if (recording) downloadBlob(videoName(base, recording.type), recording);
   });
   saveVideo.hidden = true;
+  const saveVideo2 = button(pl.tracking.saveVideo2, () => {
+    if (recording2)
+      downloadBlob(secondaryVideoName(base, recording2.type), recording2);
+  });
+  saveVideo2.hidden = true;
   let loaded: Session | undefined;
   let clock: ReturnType<typeof replay> | undefined;
   let animation = 0;
@@ -1798,10 +1943,13 @@ function sessionControls(
         override = false;
         stop.click();
         base = selected.name.replace(/\.json$/i, "");
-        recording = stopVideo = undefined;
-        saveVideo.hidden = true;
+        recording = stopVideo = recording2 = undefined;
+        saveVideo.hidden = saveVideo2.hidden = true;
         save.disabled = false;
         videoStatus.textContent = "";
+        syncStatus.textContent = loaded.syncSummary
+          ? syncText(loaded.syncSummary)
+          : "";
         movie.clear();
         markIndex = 0;
         const player = playback();
@@ -1936,6 +2084,7 @@ function sessionControls(
     else start.click();
   };
 }
+const SYNC_REFRESH_MS = 250;
 const DOT_RADIUS = 4;
 const FINGER_COLOURS = ["#e53935", "#fb8c00", "#fdd835", "#43a047", "#1e88e5"];
 
@@ -1948,20 +2097,40 @@ async function hasCamera(): Promise<boolean> {
   }
 }
 
-async function openStream(): Promise<MediaStream> {
+const PREFERRED_VIDEO: MediaStreamConstraints = {
+  video: { width: 1280, height: 720, facingMode: "user" },
+  audio: false,
+};
+const ANY_VIDEO: MediaStreamConstraints = { video: true, audio: false };
+const RETRY_ERRORS = new Set(["OverconstrainedError", "NotFoundError"]);
+const DENIED_ERRORS = new Set(["NotAllowedError", "PermissionDeniedError"]);
+let announceCamera: (() => void) | undefined;
+
+function errorName(error: unknown): string {
+  return error instanceof Error ? error.name : "";
+}
+
+async function requestStream(media: MediaDevices): Promise<MediaStream> {
   try {
-    return await navigator.mediaDevices.getUserMedia({
-      video: {
-        width: 1280,
-        height: 720,
-        facingMode: "user",
-      },
-      audio: false,
-    });
+    return await media.getUserMedia(PREFERRED_VIDEO);
   } catch (error) {
-    const denied =
-      error instanceof DOMException && error.name === "NotAllowedError";
-    throw new CameraFailure(denied ? "denied" : "noCamera");
+    if (!RETRY_ERRORS.has(errorName(error))) throw error;
+    return media.getUserMedia(ANY_VIDEO);
+  }
+}
+
+async function openStream(): Promise<MediaStream> {
+  const media = navigator.mediaDevices as MediaDevices | undefined;
+  if (!media?.getUserMedia) throw new CameraFailure("noCamera");
+  try {
+    const stream = await requestStream(media);
+    cameraFound = true;
+    announceCamera?.();
+    return stream;
+  } catch (error) {
+    throw new CameraFailure(
+      DENIED_ERRORS.has(errorName(error)) ? "denied" : "noCamera",
+    );
   }
 }
 
@@ -2023,7 +2192,7 @@ async function openSource(
       if (signal.aborted || video.srcObject !== stream) return;
       video.requestVideoFrameCallback(timestamp);
       recordFrame(metadata);
-      if (log.active()) next?.();
+      next?.();
     };
     function recordFrame(frame: VideoFrameCallbackMetadata) {
       metadata = frame;
@@ -2040,14 +2209,14 @@ async function openSource(
     const callbacks = typeof video.requestVideoFrameCallback === "function";
     if (callbacks) video.requestVideoFrameCallback(timestamp);
     const landmarker = await createLandmarker();
+    let sampleStart = 0;
     return {
       schedule: callbacks
         ? (run, delay) => {
-            const cancel = browserSchedule(
-              run,
-              log.active() ? Math.max(500, delay) : delay,
-            );
+            const due = sampleStart + delay;
+            const cancel = browserSchedule(run, Math.max(500, delay));
             next = () => {
+              if (!log.active() && performance.now() < due) return;
               cancel();
               run();
             };
@@ -2058,6 +2227,7 @@ async function openSource(
           }
         : browserSchedule,
       detect: (nowMs) => {
+        sampleStart = nowMs;
         const raw: RawResult =
           video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA
             ? { landmarks: [], handedness: [] }
@@ -2632,10 +2802,18 @@ function start(
     if (lab === "live" || lab === "free") check.start({ low: 60, high: 84 });
     return true;
   }
-  const toggleDebugSession =
-    new URLSearchParams(location.search).get("debug") === "1"
-      ? sessionControls(monitorBox, setLab, reviewKeys, check.reset)
-      : undefined;
+  let toggleDebugSession: (() => void) | undefined;
+  const ensureSession = (): (() => void) => {
+    toggleDebugSession ??= sessionControls(
+      monitorBox,
+      setLab,
+      reviewKeys,
+      check.reset,
+    );
+    return toggleDebugSession;
+  };
+  if (new URLSearchParams(location.search).get("debug") === "1")
+    ensureSession();
   syncRecordingFlag();
   const togglePositioning = (): void => {
     const active = lab === "free" || lab === "live";
@@ -2672,14 +2850,15 @@ function start(
     onMidiIn: (count) => {
       root.dataset["midiIn"] = String(count);
     },
-    onRawNote: (bytes, stamp) => {
+    onRawNote: (bytes, stamp, rawStamp) => {
+      const stamped = rawStamp === undefined ? {} : { timeStamp: rawStamp };
       if (lab === "review") return;
       const message = parseMessage(bytes);
       if (message.kind === "other") {
         if (log.active())
           log.add({
             kind: "midiRaw",
-            event: { t: log.time(stamp), data: [...bytes] },
+            event: { t: log.time(stamp), data: [...bytes], ...stamped },
           });
         return;
       }
@@ -2687,7 +2866,7 @@ function start(
       publish({
         kind: "midi",
         message,
-        event: { t: log.time(stamp), data: [...bytes] },
+        event: { t: log.time(stamp), data: [...bytes], ...stamped },
       });
     },
     onSound: (source, data, stamp) => {
@@ -2763,10 +2942,17 @@ function start(
           onAction: (action) => {
             app.dispatch(action);
           },
+          onRecordTest: () => {
+            ensureSession();
+            app.dispatch("toggleMonitor");
+          },
         },
       );
     },
   });
+  announceCamera = () => {
+    app.setCameraAvailable(true);
+  };
   wireMonitorShortcut(app);
   if (!offline)
     void hasCamera().then((found) => {

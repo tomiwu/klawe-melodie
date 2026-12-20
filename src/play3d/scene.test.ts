@@ -3,6 +3,7 @@ import {
   Mesh,
   MeshBasicMaterial,
   MeshPhysicalMaterial,
+  MeshStandardMaterial,
   Object3D,
   Sprite,
   Vector3,
@@ -13,10 +14,11 @@ import { createHandGuide } from "../hand/guide";
 import { initialPose } from "../hand/motion";
 import type { GameScene } from "../render/blocks";
 import { describe, expect, it } from "vitest";
-import { KEY_COLOURS, colourOf } from "../notes/colours";
+import { colourOf } from "../notes/colours";
 import { keyX } from "../hand/layout";
 import { board, keyAt, pitchMm, toStage } from "../world/keys";
 import { stageX } from "./keyboard";
+import { FOV, KEYBOARD_BACK_Z, fitViewpoint } from "./camera";
 import { HIT_Z, UNITS_PER_SECOND } from "./timing";
 import { padColour } from "./track";
 import {
@@ -65,15 +67,15 @@ describe("keys of the play scene", () => {
     expect(new Set(blacks.map((key) => key?.material)).size).toBe(1);
   });
 
-  it("uses glossy white keys and satin black keys", () => {
+  it("uses ivory white keys and glossy ebony black keys", () => {
     const { keys } = createPlayScene();
     const white = keys.get(60)?.material as MeshPhysicalMaterial;
     const black = keys.get(61)?.material as MeshPhysicalMaterial;
-    expect(white.clearcoat).toBe(1);
-    expect(white.color.getHexString()).toBe("fafafa");
-    expect(white.color.getHexString()).toBe(KEY_COLOURS.white.replace("#", ""));
-    expect(black.color.getHexString()).toBe("000000");
-    expect(black.roughness).toBeGreaterThan(white.roughness);
+    expect(white.color.getHexString()).toBe("f7f4ec");
+    expect(white.clearcoat).toBe(0.22);
+    expect(black.color.getHexString()).toBe("121318");
+    expect(black.clearcoat).toBe(0.14);
+    expect(black.envMapIntensity).toBeLessThan(white.envMapIntensity);
   });
 
   it("bevels the keys", () => {
@@ -106,6 +108,55 @@ describe("keys of the play scene", () => {
   });
 });
 
+describe("continuous key travel", () => {
+  it.each([0, 0.25, 1])("sets the angle for travel %f", (down) => {
+    const { keys, setKeyTravel } = createPlayScene();
+    setKeyTravel(60, down);
+    expect((keys.get(60) as Mesh).rotation.x).toBe(keyAt(60, down).angle);
+  });
+
+  it("clamps the travel to the range from 0 to 1", () => {
+    const { keys, setKeyTravel } = createPlayScene();
+    setKeyTravel(60, 3);
+    expect((keys.get(60) as Mesh).rotation.x).toBe(keyAt(60, 1).angle);
+    setKeyTravel(60, -2);
+    expect((keys.get(60) as Mesh).rotation.x).toBe(keyAt(60, 0).angle);
+  });
+
+  it("ignores a pitch without a key and keeps the logical state", () => {
+    const { keys, setKeyTravel, mark } = createPlayScene();
+    expect(() => {
+      setKeyTravel(1, 1);
+    }).not.toThrow();
+    const mesh = keys.get(60) as Mesh;
+    const material = mesh.material;
+    setKeyTravel(60, 0.5);
+    expect(mesh.material).toBe(material);
+    mark(60, "pressed", true);
+    expect(mesh.material).not.toBe(material);
+  });
+});
+
+describe("bar pool options of the scene", () => {
+  it("forwards the options to the bar pool", () => {
+    const scene = createPlayScene({ barPool: { strict: true, capacity: 1 } });
+    const game: GameScene = {
+      notes: [
+        { pitch: 60, startSec: 0, durationSec: 1 },
+        { pitch: 62, startSec: 0, durationSec: 1 },
+      ],
+      songSec: 0,
+      hints: false,
+      large: false,
+      shake: null,
+      pads: { pulse: [], cues: [], flashOnStart: false },
+    };
+    expect(() => {
+      scene.update(game, 0);
+    }).toThrow("More than 1 bars are active");
+  });
+});
+
 describe("pressed keys", () => {
   it.each([36, 60, 61, 66, 96])(
     "rotates key %i about the rear edge and releases it",
@@ -126,6 +177,23 @@ describe("pressed keys", () => {
       expect(mesh.rotation.x).toBe(0);
     },
   );
+
+  it.each([60, 61])("highlights pressed key %i and restores it", (pitch) => {
+    const { keys, mark } = createPlayScene();
+    const mesh = keys.get(pitch) as Mesh;
+    const base = mesh.material;
+    mark(pitch, "pressed", true);
+    expect(mesh.material).not.toBe(base);
+    expect(mesh.rotation.x).not.toBe(0);
+    const pressed = mesh.material;
+    mark(pitch, "target", true);
+    expect(mesh.material).not.toBe(pressed);
+    mark(pitch, "target", false);
+    expect(mesh.material).toBe(pressed);
+    mark(pitch, "pressed", false);
+    expect(mesh.material).toBe(base);
+    expect(mesh.rotation.x).toBe(0);
+  });
 
   it("shows a reversible target on black and white keys without depressing them", () => {
     const { keys, mark } = createPlayScene();
@@ -170,16 +238,23 @@ describe("lanes", () => {
 });
 
 describe("light", () => {
-  it("has one directional light with a 1024 shadow map", () => {
+  it("has a shadow casting key light with a 2048 shadow map and a rim light", () => {
     const { scene } = createPlayScene();
-    const suns: DirectionalLight[] = [];
+    const lights: DirectionalLight[] = [];
     scene.traverse((node) => {
-      if (node instanceof DirectionalLight) suns.push(node);
+      if (node instanceof DirectionalLight) lights.push(node);
     });
+    expect(lights).toHaveLength(2);
+    const suns = lights.filter((light) => light.castShadow);
+    const rims = lights.filter((light) => !light.castShadow);
     expect(suns).toHaveLength(1);
-    expect(suns[0]?.castShadow).toBe(true);
+    expect(rims).toHaveLength(1);
+    expect(rims[0]?.intensity).toBeCloseTo(0.38);
     expect(suns[0]?.shadow.mapSize.x).toBe(SHADOW_MAP_SIZE);
-    expect(SHADOW_MAP_SIZE).toBe(1024);
+    expect(SHADOW_MAP_SIZE).toBe(2048);
+    expect(suns[0]?.shadow.bias).toBe(-0.0004);
+    expect(suns[0]?.shadow.normalBias).toBe(0.02);
+    expect(suns[0]?.shadow.radius).toBe(4);
   });
 
   it("casts and receives shadows on the keys", () => {
@@ -336,6 +411,7 @@ describe("target zone, hit line and bars of the play scene", () => {
         x: keyX(64),
         finger: null,
         hand: null,
+        sourceIndex: 0,
       },
     ]);
     play.update(null, 0);
@@ -348,7 +424,8 @@ describe("target zone, hit line and bars of the play scene", () => {
       true,
     );
     const sun = play.scene.children.find(
-      (child): child is DirectionalLight => child instanceof DirectionalLight,
+      (child): child is DirectionalLight =>
+        child instanceof DirectionalLight && child.castShadow,
     );
     expect(sun?.castShadow).toBe(true);
   });
@@ -461,3 +538,98 @@ describe("feedback in the play scene", () => {
 });
 
 const fakeCanvas = () => createFakeSource();
+
+describe("body", () => {
+  const parts = (hex: string) => {
+    const { scene } = createPlayScene();
+    const found: { mesh: Object3D; material: MeshStandardMaterial }[] = [];
+    scene.traverse((node) => {
+      if (!(node instanceof Mesh)) return;
+      const material: unknown = node.material;
+      if (
+        material instanceof MeshStandardMaterial &&
+        material.color.getHexString() === hex
+      )
+        found.push({ mesh: node, material });
+    });
+    return found;
+  };
+
+  it("has a dark keybed under the keys", () => {
+    const [bed] = parts("0a0b0e");
+    expect(bed?.mesh.position.y).toBeLessThan(0);
+    expect(bed?.material.roughness).toBe(0.95);
+  });
+
+  it("has a crimson felt strip in front of the rail", () => {
+    const [felt] = parts("8f1822");
+    expect(felt?.mesh.position.y).toBeGreaterThan(-0.1);
+    expect(felt?.mesh.position.z).toBeGreaterThan(KEYBOARD_BACK_Z);
+  });
+
+  it("has a satin black chassis with metallic trim", () => {
+    expect(parts("15171d")).toHaveLength(3);
+    expect(parts("2c3038")[0]?.material.metalness).toBe(0.45);
+  });
+});
+
+describe("viewpoints", () => {
+  const roomOf = (play: ReturnType<typeof createPlayScene>) =>
+    play.scene.children[0];
+
+  it("starts on the top view with the room hidden", () => {
+    const play = createPlayScene();
+    expect(play.viewpoint()).toBe("top");
+    expect(roomOf(play)?.visible).toBe(false);
+    expect(play.camera.fov).toBe(FOV);
+  });
+
+  it("applies each preset on fit and shows the room", () => {
+    const play = createPlayScene();
+    for (const viewpoint of ["player", "side", "front"] as const) {
+      play.setViewpoint(viewpoint);
+      play.fit(16 / 9);
+      const pose = fitViewpoint(viewpoint, 16 / 9);
+      expect(play.viewpoint()).toBe(viewpoint);
+      expect(play.camera.fov).toBe(pose.fov);
+      expect(play.camera.aspect).toBeCloseTo(16 / 9, 5);
+      expect(play.camera.position.x).toBeCloseTo(pose.position.x, 5);
+      expect(play.camera.position.y).toBeCloseTo(pose.position.y, 5);
+      expect(play.target()).toEqual(pose.target);
+      expect(roomOf(play)?.visible).toBe(true);
+    }
+  });
+
+  it("returns to the exact top view", () => {
+    const play = createPlayScene();
+    play.fit(16 / 9);
+    const before = play.camera.position.clone();
+    play.setViewpoint("front");
+    play.fit(16 / 9);
+    play.setViewpoint("top");
+    play.fit(16 / 9);
+    expect(play.camera.position.distanceTo(before)).toBeCloseTo(0, 5);
+    expect(roomOf(play)?.visible).toBe(false);
+  });
+
+  it("keeps the camera in free mode and still follows the aspect", () => {
+    const play = createPlayScene();
+    play.setViewpoint("player");
+    play.fit(2);
+    play.setFreeCamera();
+    play.camera.position.set(3, 9, 12);
+    play.fit(1.2);
+    expect(play.viewpoint()).toBe("free");
+    expect(play.camera.aspect).toBe(1.2);
+    expect(play.camera.position.toArray()).toEqual([3, 9, 12]);
+    expect(roomOf(play)?.visible).toBe(true);
+  });
+
+  it("keeps picking the same key in a preset", () => {
+    const play = createPlayScene();
+    play.setViewpoint("player");
+    play.fit(16 / 9);
+    const ndc = new Vector3(stageX(64), 0, 2).project(play.camera);
+    expect(play.pick(ndc.x, ndc.y)).toBe(64);
+  });
+});

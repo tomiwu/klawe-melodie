@@ -13,7 +13,7 @@ import {
   createPlayView,
 } from "./view";
 
-function setup() {
+function setup(withControls = true) {
   let now = 0;
   let callback: (() => void) | null = null;
   const fits: number[] = [];
@@ -38,6 +38,7 @@ function setup() {
   const cancelled: number[] = [];
   const scene: PlayScene = {
     opacity: handOpacity(),
+    setContacts: () => undefined,
     scene: new Scene(),
     camera: new PerspectiveCamera(),
     keys: new Map(),
@@ -53,6 +54,7 @@ function setup() {
       hands.push({ pose, cue: next });
     },
     bars: () => [],
+    setKeyTravel: () => undefined,
     mark: (pitch: number, kind: string, on: boolean) =>
       marks.push(`${String(pitch)} ${kind} ${String(on)}`),
     hand: () => ({
@@ -65,9 +67,16 @@ function setup() {
     }),
     pads: () => [],
     pick: () => 64,
+    viewpoint: () => "top",
+    setViewpoint: () => undefined,
+    setFreeCamera: () => undefined,
+    target: () => ({ x: 0, y: 0, z: 0 }),
   };
   const view = createPlayView({
     scene,
+    controls: withControls
+      ? { update: () => order.push("controls") }
+      : undefined,
     sceneAt: (nowMs) => (nowMs > 16 ? null : game),
     cue: () => cues[0] ?? null,
     renderer: {
@@ -139,9 +148,11 @@ describe("play view", () => {
     expect(order).toEqual([
       "hand",
       "update",
+      "controls",
       "render",
       "hand",
       "update",
+      "controls",
       "render",
     ]);
   });
@@ -166,6 +177,13 @@ describe("play view", () => {
     frame();
     expect(hands[1]?.pose.down[4]).toBe(0);
     expect(MAX_STEP_MS).toBe(100);
+  });
+
+  it("renders without controls", () => {
+    const { view, frame, rendered } = setup(false);
+    view.start();
+    frame();
+    expect(rendered).toHaveLength(1);
   });
 
   it("stops the loop", () => {
