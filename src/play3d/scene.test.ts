@@ -10,6 +10,7 @@ import {
   Sprite,
   Vector3,
 } from "three";
+import { buildFastRoom } from "./room-layer";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { createFakeSource } from "../../test/support/fake-canvas";
 import { songById } from "../../test/support/songs";
@@ -664,6 +665,22 @@ describe("viewpoints", () => {
     update(undefined, true);
     expect(play.handModels.visible).toBe(true);
     expect(points.visible).toBe(false);
+  });
+
+  it("swaps the plain room for the completed room outside the top view", () => {
+    const play = createPlayScene();
+    const plain = roomOf(play);
+    play.setRoomLayer(buildFastRoom());
+    expect(play.roomLayer.group.visible).toBe(false);
+    play.setViewpoint("player");
+    expect(play.roomLayer.group.visible).toBe(true);
+    expect(plain?.visible).toBe(false);
+    play.setViewpoint("cloud");
+    expect(play.roomLayer.group.visible).toBe(true);
+    play.setRoomLayer(undefined);
+    expect(play.roomLayer.group.visible).toBe(false);
+    play.setViewpoint("player");
+    expect(plain?.visible).toBe(true);
   });
 
   it("shows the aligned skeletons only in the realistic preset", () => {

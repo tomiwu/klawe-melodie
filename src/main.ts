@@ -35,7 +35,8 @@ import {
 } from "./play3d/depth-map";
 import { alignDepth } from "./world/alignment";
 import { board } from "./world/keys";
-import type { PointCloud } from "./world/point-cloud";
+import type { PointCloud, Raster } from "./world/point-cloud";
+import type { Camera } from "./world/camera";
 import type { AlignedHand } from "./play3d/skeleton";
 import {
   alignment,
@@ -129,6 +130,8 @@ const localCloud =
   cloudMode === "local" &&
   ["localhost", "127.0.0.1"].includes(location.hostname);
 let observations = videoObservations();
+let roomShot: { raster: Raster; camera: Camera | undefined } | undefined;
+let roomBackground: PointCloud | undefined;
 const offline = query.get("offline") === "1";
 const trackKey = "klawe-melodie.track";
 let cameraFound = false;
@@ -426,6 +429,7 @@ async function loadPlayView(
         generated.points.visible
           ? generated.points.geometry.getAttribute("position").count
           : 0,
+      __roomVisible: () => scene.roomLayer.group.visible,
       __replay3d: replay3d,
       __skinOpacity: () =>
         rigs.map(({ root }) => {
@@ -487,6 +491,7 @@ async function loadPlayView(
         }
         cloud = fixture;
       }
+      roomBackground = cloud;
       layer.update(cloud, cloudVisible);
       generated.update(
         cloudVisible && complete ? cloud : undefined,
@@ -655,9 +660,13 @@ async function loadPlayView(
     toolbar.setAttribute("aria-label", pl.play3d.viewpointsLabel);
     const presets = document.createElement("div");
     const overlays = document.createElement("div");
-    toolbar.append(presets, overlays);
+    const rooms = document.createElement("div");
+    toolbar.append(presets, overlays, rooms);
     const cloudButton = makeText("button", "cloud", pl.play3d.cloud);
     const completion = makeText("button", "complete", pl.play3d.complete);
+    const roomBuild = makeText("button", "room-build", pl.play3d.room.build);
+    const roomNote = makeText("p", "room-note", "");
+    roomNote.setAttribute("role", "status");
     const hint = makeText("p", "orbit-hint", pl.play3d.orbitHint);
     const status = makeText("p", "cloud-status", "");
     status.setAttribute("role", "status");
@@ -710,8 +719,55 @@ async function loadPlayView(
       });
       overlays.append(completion);
     }
+    const { createRoomControl, roomMode, roomModes } =
+      await import("./play3d/room-control");
+    const { buildFastRoom } = await import("./play3d/room-layer");
+    const { outpaintBorder } = await import("./camera/room-outpaint");
+    const roomLabels = {
+      off: pl.play3d.room.off,
+      fast: pl.play3d.room.fast,
+      world: pl.play3d.room.world,
+    };
+    const roomButtons = new Map(
+      roomModes.map((mode) => [
+        mode,
+        makeText("button", `room-${mode}`, roomLabels[mode]),
+      ]),
+    );
+    const roomControl = createRoomControl({
+      build: async () => {
+        const shot = roomShot;
+        const border =
+          localCloud && shot?.camera
+            ? await outpaintBorder(shot.camera, shot.raster)
+            : undefined;
+        return buildFastRoom(roomBackground, border);
+      },
+      apply: scene.setRoomLayer,
+      render: ({ mode, busy }) => {
+        roomBuild.textContent = busy
+          ? pl.play3d.room.busy
+          : pl.play3d.room.build;
+        roomBuild.toggleAttribute("disabled", busy);
+        roomBuild.setAttribute("aria-busy", String(busy));
+        for (const [name, button] of roomButtons)
+          button.setAttribute("aria-pressed", String(name === mode));
+        roomNote.textContent = mode === "world" ? pl.play3d.room.worldNote : "";
+      },
+    });
+    roomBuild.addEventListener("click", () => {
+      void roomControl.run();
+    });
+    for (const [mode, button] of roomButtons)
+      button.addEventListener("click", () => {
+        void roomControl.select(mode);
+      });
+    rooms.setAttribute("role", "group");
+    rooms.setAttribute("aria-label", pl.play3d.room.label);
+    rooms.append(roomBuild, ...roomButtons.values());
+    void roomControl.select(roomMode(query));
     const updateDepth = debug ? depthPanel(container, overlays) : undefined;
-    toolbar.append(status, hint);
+    toolbar.append(roomNote, status, hint);
     showCloud(cloudVisible);
     showPressed(scene.viewpoint());
     container.append(toolbar);
@@ -2505,12 +2561,11 @@ async function openSource(
           ...(metadata && { presentedFrames: metadata.presentedFrames }),
         });
         const raster = capture(video);
-        if (raster)
-          void observations.submit(
-            raster,
-            frame,
-            detected?.registered ? detected.camera : undefined,
-          );
+        const registered = detected?.registered ? detected.camera : undefined;
+        if (raster) {
+          roomShot = { raster, camera: registered };
+          void observations.submit(raster, frame, registered);
+        }
         video.dataset["frameMs"] = String(
           Math.round(performance.now() - nowMs),
         );

@@ -300,6 +300,16 @@ export const pl = {
         "Dopasowuję mapę głębi do klawiatury. Na chwilę odsłoń klawisze.",
       fixture: "Przygotowuję przykładową chmurę punktów…",
     },
+    room: {
+      build: "Dokończ pokój 3D",
+      busy: "Generowanie pokoju 3D...",
+      label: "Tryb pokoju 3D",
+      off: "Wył.",
+      fast: "Szybkie domknięcie",
+      world: "Model świata 3D",
+      worldNote:
+        "Model świata 3D połączy się z lokalnym serwerem (:8766) po jego zainstalowaniu.",
+    },
     depth: "Mapa głębokości",
     depthModel: "Depth Anything V2 Small",
     depthExample: "Przykład",

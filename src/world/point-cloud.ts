@@ -126,6 +126,7 @@ function inBounds(p: Joint) {
 export function pointCloud(
   camera: Camera,
   frame: DepthFrame,
+  bounds: (p: Joint) => boolean = inBounds,
 ): PointCloud | undefined {
   const size = frame.width * frame.height;
   if (frame.inverse.length !== size || frame.rgba.length !== 4 * size) return;
@@ -140,7 +141,7 @@ export function pointCloud(
     const depth = depthOf(value);
     if (!(depth > 0)) return;
     const p = point(i, depth);
-    if (!inBounds(p)) return;
+    if (!bounds(p)) return;
     heights[i] = p.y;
     positions.set([p.x, p.y, p.z], count);
     colors.set(frame.rgba.subarray(i * 4, i * 4 + 3), count);
