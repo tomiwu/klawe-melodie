@@ -2078,7 +2078,7 @@ async function openSource(
       if (signal.aborted || video.srcObject !== stream) return;
       video.requestVideoFrameCallback(timestamp);
       recordFrame(metadata);
-      if (log.active()) next?.();
+      next?.();
     };
     function recordFrame(frame: VideoFrameCallbackMetadata) {
       metadata = frame;
@@ -2095,14 +2095,14 @@ async function openSource(
     const callbacks = typeof video.requestVideoFrameCallback === "function";
     if (callbacks) video.requestVideoFrameCallback(timestamp);
     const landmarker = await createLandmarker();
+    let sampleStart = 0;
     return {
       schedule: callbacks
         ? (run, delay) => {
-            const cancel = browserSchedule(
-              run,
-              log.active() ? Math.max(500, delay) : delay,
-            );
+            const due = sampleStart + delay;
+            const cancel = browserSchedule(run, Math.max(500, delay));
             next = () => {
+              if (!log.active() && performance.now() < due) return;
               cancel();
               run();
             };
@@ -2113,6 +2113,7 @@ async function openSource(
           }
         : browserSchedule,
       detect: (nowMs) => {
+        sampleStart = nowMs;
         const raw: RawResult =
           video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA
             ? { landmarks: [], handedness: [] }

@@ -23,13 +23,13 @@ float contactLight() {
   for (int i = 0; i < padCount; i++) {
     vec3 offset = keyPosition - pads[i].xyz;
     float gap = max(0.0, -offset.y);
-    float radius = 0.34 + gap * 0.42;
+    float radius = 0.28 + gap * 0.58;
     vec2 delta = offset.xz / radius;
     float receiver = 1.0 - smoothstep(0.08, 0.6, offset.y);
-    float weight = receiver * pads[i].w / (1.0 + 3.0 * gap);
-    occlusion += weight * exp(-dot(delta,delta)) * 1.65;
-    delta = (offset.xz - vec2(0.08, 0.7)) / vec2(0.64, 1.05);
-    occlusion += weight * exp(-dot(delta,delta)) * 0.68;
+    float weight = receiver * pads[i].w;
+    occlusion += weight * exp(-dot(delta,delta)) * 2.4 / (1.0 + 7.0 * gap);
+    delta = (offset.xz - vec2(0.03, 0.82)) / vec2(0.56, 1.18);
+    occlusion += weight * exp(-dot(delta,delta)) * 0.59 / (1.0 + 2.0 * gap);
   }
   return exp(-occlusion);
 }

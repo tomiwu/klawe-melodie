@@ -22,10 +22,10 @@ export function extendWrist(mesh: SkinnedMesh) {
 }
 
 const SLIM: Record<string, [number, number]> = {
-  "thumb-phalanx-proximal": [0.96, 0.93],
+  "thumb-phalanx-proximal": [1, 1.04],
   "thumb-phalanx-distal": [0.93, 0.88],
-  "phalanx-proximal": [0.93, 0.89],
-  "phalanx-intermediate": [0.9, 0.86],
+  "phalanx-proximal": [0.97, 0.95],
+  "phalanx-intermediate": [0.95, 0.86],
   "phalanx-distal": [0.87, 0.81],
 };
 const PARTS = [
@@ -45,14 +45,22 @@ function slimFor(name: string) {
     : undefined;
 }
 
-type Segment = { slim: [number, number]; a: Vector3; b: Vector3 };
+type Segment = {
+  slim: [number, number];
+  a: Vector3;
+  b: Vector3;
+  waist: number;
+};
 
-function slimmed(v: Vector3, { slim, a, b }: Segment) {
+function slimmed(v: Vector3, { slim, a, b, waist }: Segment) {
   const axis = b.clone().sub(a);
   const t = v.clone().sub(a).dot(axis) / axis.lengthSq();
   const radial = v.clone().sub(a).projectOnPlane(axis.normalize());
   const s = Math.min(1.3, Math.max(0, t));
-  const factor = slim[0] + (slim[1] - slim[0]) * s;
+  const factor =
+    slim[0] +
+    (slim[1] - slim[0]) * s -
+    waist * Math.sin(Math.PI * Math.min(1, s)) ** 2;
   return v.clone().addScaledVector(radial, factor - 1);
 }
 
@@ -71,7 +79,8 @@ function segments(mesh: SkinnedMesh) {
     const slim = slimFor(bone.name);
     const a = origins[j];
     const b = origins[next ?? -1];
-    return slim && a && b ? { slim, a, b } : undefined;
+    const waist = bone.name.includes("finger-phalanx-proximal") ? 0.065 : 0;
+    return slim && a && b ? { slim, a, b, waist } : undefined;
   });
 }
 
@@ -145,8 +154,8 @@ function ridge(p: Vector3, from: Vector3, to: Vector3, width: number) {
     0,
     Math.min(1, p.clone().sub(s).dot(axis) / axis.lengthSq()),
   );
-  const d = p.distanceTo(s.clone().addScaledVector(axis, u)) / (width * 0.085);
-  return 0.061 * Math.exp(-d * d) * Math.sin(Math.PI * u);
+  const d = p.distanceTo(s.clone().addScaledVector(axis, u)) / (width * 0.067);
+  return 0.054 * Math.exp(-d * d) * Math.sin(Math.PI * u);
 }
 
 function lifter(points: Vector3[]) {
@@ -163,6 +172,7 @@ function lifter(points: Vector3[]) {
   const thenar = base.clone().lerp(thumb, 0.55);
   const hypothenar = wrist.clone().lerp(pinky, 0.5);
   const palm = wrist.clone().lerp(middle, 0.55);
+  const vault = wrist.clone().lerp(middle, 0.78);
   const tendons = [index, middle, ring, pinky];
   const lift = (p: Vector3) => {
     const bump = (c: Vector3, r: number) =>
@@ -171,7 +181,7 @@ function lifter(points: Vector3[]) {
       return 0.2 * bump(thenar, 0.62) + 0.13 * bump(hypothenar, 0.5);
     return tendons.reduce(
       (sum, t) => sum + ridge(p, wrist, t, width),
-      0.05 * bump(palm, 0.75),
+      0.04 * bump(palm, 0.75) + 0.15 * bump(vault, 0.82),
     );
   };
   return { width, lift };

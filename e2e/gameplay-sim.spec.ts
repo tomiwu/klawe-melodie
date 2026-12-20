@@ -37,6 +37,11 @@ function watchErrors(page: Page): string[] {
 
 const bars = (page: Page) => page.evaluate(() => window.__playBars?.() ?? []);
 
+const expectBothHands = (page: Page) =>
+  expect
+    .poll(() => page.evaluate(() => window.__handFrame()?.hands.length))
+    .toBe(2);
+
 const frontOf = async (page: Page, pitch: number) =>
   (await bars(page))
     .filter((bar) => bar.pitch === pitch)
@@ -129,19 +134,15 @@ test("plays the first notes of Wśród nocnej ciszy with simulated MIDI", async 
   await page.getByRole("button", { name: SONG, exact: true }).click();
   await page.getByRole("button", { name: "Pomiń", exact: true }).click();
   await expect(page.locator("#hand")).toHaveAttribute("data-state", "ready");
-  await expect
-    .poll(() => page.evaluate(() => window.__handFrame()?.hands.length))
-    .toBe(2);
+  await expectBothHands(page);
   await shot(page, "sim-play-frame1.png");
   const notes = songById("wsrod-nocnej-ciszy").notes.slice(0, PLAYED_NOTES);
   for (const [index, note] of notes.entries()) {
     await playNote(page, index, note.pitch);
     if (index === 2) {
+      await expectBothHands(page);
       await shot(page, "sim-play-frame2.png");
       await shot(page, "hands-after-play.png");
-      expect(
-        await page.evaluate(() => window.__handFrame()?.hands.length),
-      ).toBe(2);
       await shot(page, "hands-after-closeup.png", {
         clip: { x: 520, y: 580, width: 560, height: 320 },
       });
