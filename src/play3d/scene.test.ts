@@ -1,6 +1,7 @@
 import {
   Box3,
   DirectionalLight,
+  Matrix4,
   Mesh,
   MeshBasicMaterial,
   MeshPhysicalMaterial,
@@ -629,7 +630,45 @@ describe("viewpoints", () => {
     expect(play.camera.fov).toBe(FOV);
   });
 
-  it("applies each preset on fit and shows the room", () => {
+  it("shows the aligned skeletons only in the realistic preset", () => {
+    const play = createPlayScene();
+    play.setViewpoint("cloud");
+    expect(play.skeleton.group.visible).toBe(false);
+    expect(play.lanes.get(64)?.parent?.visible).toBe(false);
+    expect(roomOf(play)?.visible).toBe(false);
+    const position = play.camera.position.clone();
+    play.setViewpoint("realistic");
+    expect(play.camera.position).toEqual(position);
+    expect(play.models.visible).toBe(true);
+    expect(play.keys.size).toBe(61);
+    const { group, L, R, update } = play.skeleton;
+    expect(group.visible).toBe(true);
+    const joints = Array.from({ length: 21 }, (_, i) => new Vector3(i, 2, 3));
+    update([
+      { side: "L", joints },
+      { side: "R", joints },
+    ]);
+    expect(L.bones.material.color).not.toEqual(R.bones.material.color);
+    expect(L.bones.material.depthTest).toBe(false);
+    expect(L.bones.count).toBe(23);
+    expect(R.dots.material.color.getHex()).toBe(0xffffff);
+    expect(R.dots.count).toBe(5);
+    const matrix = new Matrix4();
+    R.dots.getMatrixAt(2, matrix);
+    expect(new Vector3().setFromMatrixPosition(matrix)).toEqual(joints[12]);
+    L.bones.getMatrixAt(0, matrix);
+    expect(new Vector3().setFromMatrixPosition(matrix)).toEqual(
+      new Vector3(7, 2, 3),
+    );
+    update([{ side: "R", joints }]);
+    expect(L.root.visible).toBe(false);
+    expect(R.root.visible).toBe(true);
+    play.setFreeCamera();
+    expect(group.visible).toBe(false);
+    expect(play.lanes.get(64)?.parent?.visible).toBe(true);
+  });
+
+  it("applies each play preset on fit and shows the room", () => {
     const play = createPlayScene();
     for (const viewpoint of ["player", "side", "front"] as const) {
       play.setViewpoint(viewpoint);

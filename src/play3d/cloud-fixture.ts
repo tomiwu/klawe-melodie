@@ -1,11 +1,11 @@
-import { SkinnedMesh, type Object3D } from "three";
+import { SkinnedMesh, Vector3, type Object3D } from "three";
 import type { Joint } from "../camera/types";
 import { vertex } from "../hands3d/contact";
 import { nominal, project } from "../world/camera";
-import { board, toWorld } from "../world/keys";
+import { board, keyPatches, toWorld, type Key } from "../world/keys";
 import { pointCloud } from "../world/point-cloud";
 
-export function cloudFixture(roots: Object3D[]) {
+export function cloudFixture(roots: Object3D[], keys = board()) {
   const camera = {
     ...nominal(420, 210),
     center: { x: 0, y: 560, z: -390 },
@@ -23,23 +23,51 @@ export function cloudFixture(roots: Object3D[]) {
     inverse[i] = value;
     rgba.set(color, 4 * i);
   }
-  sampleKeys(sample);
+  sampleKeys(keys, sample);
   for (const root of roots) {
     const skin = root.getObjectByProperty("isSkinnedMesh", true) as
       SkinnedMesh | undefined;
     if (!(skin instanceof SkinnedMesh)) continue;
-    for (let i = 0; i < skin.geometry.getAttribute("position").count; i++)
-      sample(toWorld(vertex(skin, i)), [238, 164, 121, 255]);
+    sampleSkin(skin, sample);
   }
   return pointCloud(camera, { width, height, inverse, rgba });
 }
 
-function sampleKeys(sample: (p: Joint, color: number[]) => void) {
-  for (const key of board()) {
-    const top = key.top[0] as Joint;
-    const color = key.black ? [76, 89, 108, 255] : [222, 213, 189, 255];
-    for (let z = top.z; z > top.z - key.depth; z -= 1.5)
-      for (let x = top.x; x < top.x + key.width; x += 1.5)
-        sample({ x, y: top.y, z }, color);
+function sampleSkin(
+  skin: SkinnedMesh,
+  sample: (p: Joint, color: number[]) => void,
+) {
+  const index = skin.geometry.index;
+  const positions = Array.from(
+    { length: skin.geometry.getAttribute("position").count },
+    (_, i) => vertex(skin, i),
+  );
+  const at = (i: number) => positions[index?.getX(i) ?? i] as Vector3;
+  const center = new Vector3();
+  const color = [238, 164, 121, 255];
+  for (const p of positions) sample(toWorld(p), color);
+  for (let i = 0; i < (index?.count ?? positions.length); i += 3) {
+    center
+      .copy(at(i))
+      .add(at(i + 1))
+      .add(at(i + 2))
+      .divideScalar(3);
+    sample(toWorld(center), color);
+  }
+}
+
+const keyColor = (key: Key) =>
+  key.black ? [76, 89, 108, 255] : [222, 213, 189, 255];
+
+function sampleKeys(
+  keys: readonly Key[],
+  sample: (p: Joint, color: number[]) => void,
+) {
+  for (const key of keys) {
+    const color = keyColor(key);
+    for (const patch of keyPatches(key))
+      for (let z = patch.near; z > patch.far; z -= 1.5)
+        for (let x = patch.left; x < patch.right; x += 1.5)
+          sample(patch.point(x, z), color);
   }
 }

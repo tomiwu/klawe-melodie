@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
-import { expect, test, type Page } from "@playwright/test";
+import { join } from "node:path";
+import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import { KEYBOARD_BACK_Z } from "../src/play3d/camera";
 import { depthPixels } from "../src/play3d/depth-map";
 import { pl } from "../src/i18n/pl";
@@ -12,12 +13,15 @@ const LABELS = {
   player: "Od gracza",
   side: "Z boku",
   front: "Z przodu",
+  cloud: pl.play3d.viewpoints.cloud,
+  realistic: pl.play3d.viewpoints.realistic,
 } as const;
 type Name = keyof typeof LABELS;
 
 declare global {
   interface Window {
     __cloudPoints: () => number;
+    __generatedPoints: () => number;
     __playKeyAngle: (pitch: number) => number | undefined;
   }
 }
@@ -45,17 +49,96 @@ const button = (page: Page, name: Name) =>
   page.locator(TOOLBAR).getByRole("button", { name: LABELS[name] });
 
 async function shot(page: Page, path: string): Promise<Buffer> {
-  await page.waitForTimeout(400);
+  await page.evaluate(
+    () =>
+      new Promise<number>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      ),
+  );
   return page.screenshot({ path });
 }
 
 async function expectPressed(page: Page, active: Name | null): Promise<void> {
-  for (const name of Object.keys(LABELS) as Name[])
-    await expect(button(page, name)).toHaveAttribute(
-      "aria-pressed",
-      String(name === active),
+  const options = page
+    .locator(TOOLBAR)
+    .getByRole("button")
+    .and(page.locator('[data-id^="viewpoint-"]'));
+  await expect
+    .poll(() =>
+      options.evaluateAll((items) =>
+        items.map((item) => [
+          item.textContent,
+          item.getAttribute("aria-pressed"),
+        ]),
+      ),
+    )
+    .toEqual(
+      Object.entries(LABELS).map(([name, label]) => [
+        label,
+        String(name === active),
+      ]),
     );
 }
+
+function preview(info: TestInfo, file: string) {
+  return join(process.env["VIEWPOINT_SHOTS"] ?? info.outputDir, `${file}.png`);
+}
+
+test("cloud and realistic presets restore the overlay and fit a narrow screen", async ({
+  page,
+}, info) => {
+  await openReady(page, "&cloud=fixture");
+  const toolbar = page.locator(TOOLBAR);
+  const overlay = toolbar.getByRole("button", { name: pl.play3d.cloud });
+  await expect(toolbar.locator('[data-id="complete"]')).toHaveCount(0);
+  for (const name of ["cloud", "realistic"] as const) {
+    await overlay.click();
+    await expect
+      .poll(() => page.evaluate(() => window.__cloudPoints()))
+      .toBe(0);
+    await button(page, name).click();
+    await expectPressed(page, name);
+    await expect(overlay).toHaveAttribute("aria-pressed", "true");
+    await expect
+      .poll(() => page.evaluate(() => window.__cloudPoints()))
+      .toBeGreaterThan(8000);
+    await shot(page, preview(info, `viewpoint-${name}`));
+  }
+  await page.setViewportSize({ width: 360, height: 740 });
+  await expect(toolbar).toBeInViewport({ ratio: 1 });
+  await button(page, "cloud").click();
+  await expectPressed(page, "cloud");
+});
+
+test("debug completion changes the cloud without changing the observed count or depth map", async ({
+  page,
+}, info) => {
+  await openReady(page, "&debug=1&cloud=fixture&complete=1&depth=1");
+  await page.keyboard.press("Control+Shift+m");
+  await expect(page.locator("#monitor")).toBeHidden();
+  await button(page, "realistic").click();
+  const complete = page
+    .locator(TOOLBAR)
+    .getByRole("button", { name: pl.play3d.complete });
+  const map = page.locator("#hand .depth-map canvas");
+  const count = () => page.evaluate(() => window.__generatedPoints());
+  await expect(complete).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(count).toBeGreaterThan(0);
+  await expect(map).toBeVisible();
+  await shot(page, preview(info, "generative-completion"));
+  const observed = await page.evaluate(() => window.__cloudPoints());
+  const region = { x: 320, y: 250, width: 640, height: 230 };
+  const before = await page.screenshot({ clip: region });
+  await complete.click();
+  await expect(complete).toHaveAttribute("aria-pressed", "false");
+  await expect.poll(count).toBe(0);
+  await shot(page, preview(info, "generative-off"));
+  expect((await page.screenshot({ clip: region })).equals(before)).toBe(false);
+  expect(await page.evaluate(() => window.__cloudPoints())).toBe(observed);
+  await expect(map).toBeVisible();
+  await complete.click();
+  await expect.poll(count).toBeGreaterThan(0);
+});
 
 test("review shows and releases an unassigned MIDI key without render frames", async ({
   page,

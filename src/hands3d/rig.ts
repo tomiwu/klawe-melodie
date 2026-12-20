@@ -510,6 +510,10 @@ export function bind(model: Object3D) {
     onFade(next: (visibility: number) => void) {
       fade = next;
     },
+    landmarks: () =>
+      bones
+        .filter((_, index) => index === 0 || index % 5 !== 0)
+        .map((bone) => bone.getWorldPosition(new Vector3())),
     geometrySnapshot: (): RigGeometrySnapshot => ({
       side,
       scale: root.scale.x,

@@ -45,13 +45,19 @@ export function fitCamera(aspect: number): CameraFit {
   };
 }
 
-export type Viewpoint = "top" | "player" | "side" | "front";
-export const VIEWPOINTS: readonly Viewpoint[] = [
+export const VIEWPOINTS = [
   "top",
   "player",
   "side",
   "front",
-];
+  "cloud",
+  "realistic",
+] as const;
+export type Viewpoint = (typeof VIEWPOINTS)[number];
+
+export function isCloudView(name: Viewpoint | "free") {
+  return name === "cloud" || name === "realistic";
+}
 
 export interface CameraPose extends CameraFit {
   fov: number;
@@ -74,7 +80,18 @@ const MIN_DISTANCE = 8;
 const KEYBOARD_X: Range = [CENTRE_X - HALF_WIDTH, CENTRE_X + HALF_WIDTH];
 const HAND_Y: Range = [-1, 4.5];
 
+const keyboardSpace: Preset = {
+  fov: 32,
+  elevation: 49,
+  azimuth: -14,
+  x: KEYBOARD_X,
+  y: [-1.8, 4.5],
+  z: [KEYBOARD_BACK_Z - 1, KEYBOARD_FRONT_Z + 3],
+};
+
 const PRESETS: Record<Exclude<Viewpoint, "top">, Preset> = {
+  cloud: keyboardSpace,
+  realistic: keyboardSpace,
   player: {
     fov: 38,
     elevation: 30,

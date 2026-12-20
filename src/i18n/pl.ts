@@ -282,6 +282,8 @@ export const pl = {
   },
   play3d: {
     cloud: "Chmura punktów",
+    complete: "Uzupełnij punkty",
+    generated: "Turkusowe punkty są wygenerowane.",
     depth: "Mapa głębokości",
     depthModel: "Depth Anything V2 Small",
     depthExample: "Przykład",
@@ -300,6 +302,8 @@ export const pl = {
       player: "Od gracza",
       side: "Z boku",
       front: "Z przodu",
+      cloud: "Chmura 3D",
+      realistic: "Realistyczny",
     },
     orbitHint:
       "Przeciągnij, aby obrócić widok. Użyj kółka, aby zmienić powiększenie.",

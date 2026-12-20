@@ -53,7 +53,11 @@ function registeredFrame(frame: HandFrame, camera?: Camera) {
   return { ...frame, hands };
 }
 
-export function videoObservations(infer?: typeof inferDepth, debug = false) {
+export function videoObservations(
+  infer?: typeof inferDepth,
+  debug = false,
+  nowMs = () => performance.now(),
+) {
   const colors = new Map<Side, number>();
   let busy = false;
   let due = 0;
@@ -74,7 +78,7 @@ export function videoObservations(infer?: typeof inferDepth, debug = false) {
       const inverse = await infer(raster);
       const { width, height } = raster;
       if (inverse.length !== width * height) return;
-      if (debug) raw = { inverse, width, height, atMs: frame.atMs };
+      if (debug) raw = { inverse, width, height, atMs: nowMs() };
       if (!camera) return;
       const cloud = pointCloud(camera, { ...raster, inverse });
       if (cloud) latest = { cloud, frame, camera };

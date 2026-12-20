@@ -107,6 +107,11 @@ it.each(["left", "right"])(
       const { joints } = rig.geometrySnapshot();
       const at = (n: number) =>
         new Vector3().fromArray(joints[n]?.position ?? []);
+      const landmarks = rig.landmarks();
+      expect(landmarks).toHaveLength(21);
+      expect(landmarks[0]).toEqual(at(0));
+      expect(landmarks[5]).toEqual(at(6));
+      expect(landmarks[20]).toEqual(at(24));
       const mm = (a: number, b: number) => at(a).distanceTo(at(b)) * pitchMm;
       expect(mm(6, 21)).toBeCloseTo(profile.widthMm);
       expect(mm(0, 11)).toBeCloseTo(profile.lengthMm);

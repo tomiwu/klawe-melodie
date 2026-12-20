@@ -34,7 +34,9 @@ import {
   fixtureDepth,
 } from "./play3d/depth-map";
 import { alignDepth } from "./world/alignment";
+import { board } from "./world/keys";
 import type { PointCloud } from "./world/point-cloud";
+import type { AlignedHand } from "./play3d/skeleton";
 import {
   alignment,
   recorder,
@@ -366,6 +368,18 @@ async function loadPlayView(
     const scene = createPlayScene({
       makeCanvas: () => sourceOf(document.createElement("canvas")),
     });
+    const gl = renderer.getContext();
+    const info = gl.getExtension("WEBGL_debug_renderer_info");
+    if (
+      info &&
+      /swiftshader|llvmpipe/i.test(
+        String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)),
+      )
+    ) {
+      for (const light of scene.scene.children)
+        if (light instanceof three.DirectionalLight)
+          light.shadow.mapSize.set(512, 512);
+    }
     exposeForTests(scene);
     const { loadPair } = await import("./hands3d/rig");
     const { setVideoSkinTint } = await import("./hands3d/skin");
@@ -376,15 +390,18 @@ async function loadPlayView(
     for (const rig of rigs) {
       rig.root.visible = false;
       rig.onFade(scene.opacity.add(rig.root));
-      scene.scene.add(rig.root);
+      scene.models.add(rig.root);
     }
-    const { cloudLayer } = await import("./play3d/cloud");
+    const { cloudLayer, completionLayer } = await import("./play3d/cloud");
     const { cloudFixture } = await import("./play3d/cloud-fixture");
     const layer = cloudLayer();
-    scene.scene.add(layer.points);
+    const generated = completionLayer(debug);
+    scene.scene.add(layer.points, generated.points);
     let fixture: PointCloud | undefined;
-    let cloudVisible = demoCloud || localCloud;
-    const canShowFixture = synthetic && (demoCloud || debug);
+    let sampled: AlignedHand[] = [];
+    let sampledKeys = "";
+    let complete = query.get("complete") === "1";
+    let cloudVisible = demoCloud || localCloud || (synthetic && complete);
     let poses: Pose[] = [];
     const { handPipeline } = await import("./signal/pipeline");
     const { createReplay3d } = await import("./play3d/replay3d");
@@ -397,6 +414,10 @@ async function loadPlayView(
       __cloudPoints: () =>
         layer.points.visible
           ? layer.points.geometry.getAttribute("position").count
+          : 0,
+      __generatedPoints: () =>
+        generated.points.visible
+          ? generated.points.geometry.getAttribute("position").count
           : 0,
       __replay3d: replay3d,
       __skinOpacity: () =>
@@ -419,6 +440,58 @@ async function loadPlayView(
         return guide.visible && !container.hidden ? [...poses, ghost] : poses;
       },
     });
+    function updateCloud(cloud: PointCloud | undefined) {
+      const realistic = scene.viewpoint() === "realistic";
+      const visible = rigs.filter((rig) => rig.root.visible);
+      const hands =
+        realistic || (cloudVisible && (synthetic || complete))
+          ? visible.map((rig) => ({
+              side: rig.side,
+              joints: rig.landmarks(),
+            }))
+          : [];
+      scene.skeleton.update(realistic ? hands : []);
+      const pressed =
+        cloudVisible && (synthetic || complete)
+          ? [...scene.keys]
+              .filter(([, mesh]) => mesh.rotation.x > 0)
+              .map(([pitch]) => pitch)
+          : [];
+      const keys = () => board(new Map(pressed.map((pitch) => [pitch, 1])));
+      if (synthetic && cloudVisible) {
+        const moved = hands.some((hand, i) =>
+          hand.joints.some((point, j) => {
+            const last = sampled[i]?.joints[j];
+            return !last || point.distanceTo(last) > 0.1;
+          }),
+        );
+        if (
+          !fixture ||
+          moved ||
+          hands.length !== sampled.length ||
+          pressed.join() !== sampledKeys
+        ) {
+          fixture = cloudFixture(
+            visible.map((rig) => rig.root),
+            keys(),
+          );
+          sampled = hands;
+          sampledKeys = pressed.join();
+        }
+        cloud = fixture;
+      }
+      layer.update(cloud, cloudVisible);
+      layer.points.material.depthTest = !realistic;
+      layer.points.material.opacity = realistic ? 0.5 : 0.86;
+      layer.points.renderOrder = realistic ? 4 : 0;
+      scene.models.visible =
+        scene.viewpoint() !== "cloud" || !layer.points.visible;
+      generated.update(
+        cloudVisible && complete ? cloud : undefined,
+        hands,
+        cloudVisible && complete ? keys() : [],
+      );
+    }
     function updateHands(now: number) {
       scene.opacity.set(opacity);
       const live = !replay3d.active() && !playbackOutput && lab !== "review";
@@ -428,6 +501,9 @@ async function loadPlayView(
         scene.setContacts([], { L: 0, R: 0 }, opacity);
         calm.reset();
         layer.update(undefined, false);
+        generated.update(undefined, [], []);
+        scene.models.visible = true;
+        scene.skeleton.update([]);
         return;
       }
       const source =
@@ -456,15 +532,7 @@ async function loadPlayView(
           rig.root,
           live ? observations.color(rig.side) : undefined,
         );
-      if (
-        canShowFixture &&
-        cloudVisible &&
-        !fixture &&
-        rigs.length === 2 &&
-        rigs.every((rig) => rig.root.visible)
-      )
-        fixture = cloudFixture(rigs.map((rig) => rig.root));
-      layer.update(fixture ?? cloud, cloudVisible);
+      updateCloud(cloud);
       poses = rigs.map(({ side, root, directions }) => {
         const press = output?.held.findLast((d) => d.chosen?.side === side);
         const { x, y, z } = root.position;
@@ -562,7 +630,7 @@ async function loadPlayView(
     });
     const pointer = createPointerKeys({ pick: view.pick, input });
     const { createOrbit } = await import("./play3d/orbit");
-    const { VIEWPOINTS } = await import("./play3d/camera");
+    const { VIEWPOINTS, isCloudView } = await import("./play3d/camera");
     for (const pitch of liveTargets) scene.mark(pitch, "target", true);
     for (const pitch of reviewed) scene.mark(pitch, "pressed", true);
     const buttons = new Map<string, HTMLElement>();
@@ -583,6 +651,20 @@ async function loadPlayView(
     toolbar.className = "viewpoints";
     toolbar.setAttribute("role", "toolbar");
     toolbar.setAttribute("aria-label", pl.play3d.viewpointsLabel);
+    const presets = document.createElement("div");
+    const overlays = document.createElement("div");
+    toolbar.append(presets, overlays);
+    const cloudButton = makeText("button", "cloud", pl.play3d.cloud);
+    const completion = makeText("button", "complete", pl.play3d.complete);
+    const hint = makeText("p", "orbit-hint", pl.play3d.orbitHint);
+    const available = localCloud || synthetic;
+    function showCloud(on: boolean) {
+      cloudVisible = on;
+      cloudButton.setAttribute("aria-pressed", String(on));
+      completion.setAttribute("aria-pressed", String(complete && on));
+      hint.textContent =
+        debug && complete && on ? pl.play3d.generated : pl.play3d.orbitHint;
+    }
     for (const name of VIEWPOINTS) {
       const button = makeText(
         "button",
@@ -594,22 +676,31 @@ async function loadPlayView(
           name,
           canvas.clientWidth / Math.max(canvas.clientHeight, 1),
         );
+        if (isCloudView(name)) {
+          if (available) showCloud(true);
+          else hint.textContent = pl.play3d.depthSetup;
+        } else showCloud(cloudVisible);
         showPressed(name);
       });
       buttons.set(name, button);
-      toolbar.append(button);
+      presets.append(button);
     }
-    if (localCloud || canShowFixture) {
-      const button = makeText("button", "cloud", pl.play3d.cloud);
-      button.setAttribute("aria-pressed", String(cloudVisible));
-      button.addEventListener("click", () => {
-        cloudVisible = !cloudVisible;
-        button.setAttribute("aria-pressed", String(cloudVisible));
+    if (available) {
+      cloudButton.addEventListener("click", () => {
+        showCloud(!cloudVisible);
       });
-      toolbar.append(button);
+      overlays.append(cloudButton);
+      if (debug) {
+        completion.addEventListener("click", () => {
+          complete = !cloudVisible || !complete;
+          showCloud(true);
+        });
+        overlays.append(completion);
+      }
     }
-    const updateDepth = debug ? depthPanel(container, toolbar) : undefined;
-    toolbar.append(makeText("p", "orbit-hint", pl.play3d.orbitHint));
+    const updateDepth = debug ? depthPanel(container, overlays) : undefined;
+    toolbar.append(hint);
+    showCloud(cloudVisible);
     showPressed("top");
     container.append(toolbar);
     const locate = (event: PointerEvent): { x: number; y: number } =>

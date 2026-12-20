@@ -46,10 +46,12 @@ import {
   FRONT_TIME_SCALE,
   KEYBOARD_BACK_Z,
   fitViewpoint,
+  isCloudView,
   type Viewpoint,
 } from "./camera";
 import { HIT_Z } from "./timing";
 import { buildRoom } from "./room";
+import { skeletonOverlay } from "./skeleton";
 import { contactShadows } from "./contact-shadows";
 import { barFrameOf } from "./frame";
 import type { CanvasSource } from "./canvas-source";
@@ -89,6 +91,8 @@ export interface PlayScene {
   opacity: ReturnType<typeof handOpacity>;
   setContacts: ReturnType<typeof contactShadows>["update"];
   scene: Scene;
+  models: Group;
+  skeleton: ReturnType<typeof skeletonOverlay>;
   camera: PerspectiveCamera;
   keys: ReadonlyMap<number, Mesh>;
   lanes: ReadonlyMap<number, Mesh>;
@@ -421,17 +425,13 @@ export function createPlayScene(options: PlayOptions = {}): PlayScene {
   const opacity = handOpacity();
   opacity.add(hand.group);
   const room = buildRoom();
+  const skeleton = skeletonOverlay();
+  skeleton.group.visible = false;
+  const models = new Group();
+  models.add(keyboard.group, buildBody(), hand.group);
   const notes = new Group();
   notes.add(shared.track.hitLine, pool.group);
-  scene.add(
-    room,
-    keyboard.group,
-    buildBody(),
-    lanes.group,
-    notes,
-    hand.group,
-    ...buildLights(),
-  );
+  scene.add(room, models, skeleton.group, lanes.group, notes, ...buildLights());
   const camera = new PerspectiveCamera(FOV, 1, 1, 600);
   const raycaster = new Raycaster();
   let current: Viewpoint | "free" = "top";
@@ -452,7 +452,11 @@ export function createPlayScene(options: PlayOptions = {}): PlayScene {
   fit(1);
 
   function standTrack(upright: boolean) {
-    lanes.group.visible = !upright;
+    notes.visible = !isCloudView(current);
+    lanes.group.visible = !upright && notes.visible;
+    skeleton.group.visible = current === "realistic";
+    models.visible = true;
+    room.visible = current !== "top" && notes.visible;
     notes.rotation.x = upright ? Math.PI / 2 : 0;
     notes.scale.set(1, upright ? -1 : 1, upright ? FRONT_TIME_SCALE : 1);
     notes.position.set(
@@ -465,13 +469,11 @@ export function createPlayScene(options: PlayOptions = {}): PlayScene {
 
   const setViewpoint = (next: Viewpoint): void => {
     current = next;
-    room.visible = next !== "top";
     standTrack(next === "front");
     fit(camera.aspect);
   };
   const setFreeCamera = (): void => {
     current = "free";
-    room.visible = true;
     standTrack(false);
   };
 
@@ -535,6 +537,8 @@ export function createPlayScene(options: PlayOptions = {}): PlayScene {
     opacity,
     setContacts: shadows.update,
     scene,
+    models,
+    skeleton,
     camera,
     keys: keyboard.keys,
     lanes: lanes.lanes,

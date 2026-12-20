@@ -51,7 +51,8 @@ it("loads the local inference fixture and rejects missing or truncated data", as
 it("shows raw local output before registration and when the metric fit fails", async () => {
   const inverse = new Float32Array([1, 2, 3, 4]);
   const infer = vi.fn().mockResolvedValue(inverse);
-  const store = videoObservations(infer, true);
+  let now = 100;
+  const store = videoObservations(infer, true, () => now);
   const raster = { width: 2, height: 2, rgba: new Uint8ClampedArray(16) };
   const frame = { atMs: 100, hands: [] };
   expect(store.depth(100)).toBeUndefined();
@@ -59,6 +60,7 @@ it("shows raw local output before registration and when the metric fit fails", a
   expect(store.depth(99)).toBeUndefined();
   expect(store.depth(350)?.inverse).toBe(inverse);
   const camera = nominal();
+  now = 500;
   await store.submit(raster, { ...frame, atMs: 500 }, camera);
   expect(store.read(camera, 600)).toBeUndefined();
   expect(store.depth(600)?.inverse).toBe(inverse);
@@ -66,6 +68,11 @@ it("shows raw local output before registration and when the metric fit fails", a
   await store.submit(raster, { ...frame, atMs: 800 }, camera);
   expect(store.depth(900)?.inverse).toBe(inverse);
   expect(store.depth(2001)).toBeUndefined();
+  now = 4000;
+  await store.submit(raster, { ...frame, atMs: 1200 });
+  expect(store.depth(3999)).toBeUndefined();
+  expect(store.depth(4001)?.inverse).toBe(inverse);
+  expect(store.depth(5501)).toBeUndefined();
   const normal = videoObservations(infer);
   await normal.submit(raster, frame, camera);
   expect(normal.depth(100)).toBeUndefined();

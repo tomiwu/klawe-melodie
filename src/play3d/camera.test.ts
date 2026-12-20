@@ -100,9 +100,39 @@ describe("camera distance", () => {
 describe("viewpoints", () => {
   const ASPECTS = [LANDSCAPE, PORTRAIT, 1, 4] as const;
 
-  it("lists four viewpoints with top first", () => {
-    expect(VIEWPOINTS).toEqual(["top", "player", "side", "front"]);
+  it("lists the four play angles followed by both keyboard space views", () => {
+    expect(VIEWPOINTS).toEqual([
+      "top",
+      "player",
+      "side",
+      "front",
+      "cloud",
+      "realistic",
+    ]);
   });
+
+  it.each(ASPECTS)(
+    "matches the cloud and model framing at aspect %s",
+    (aspect) => {
+      const pose = fitViewpoint("cloud", aspect);
+      expect(fitViewpoint("realistic", aspect)).toEqual(pose);
+      expect(elevationOf(pose)).toBeGreaterThan(40);
+      expect(pose.position.z).toBeGreaterThan(pose.target.z);
+      expect(pose.position.x).toBeLessThan(pose.target.x);
+      const camera = new PerspectiveCamera(pose.fov, aspect, 1, 600);
+      camera.position.copy(pose.position);
+      camera.lookAt(new Vector3().copy(pose.target));
+      camera.updateMatrixWorld();
+      for (const x of [-15, 23])
+        for (const z of [KEYBOARD_BACK_Z, KEYBOARD_FRONT_Z + 3])
+          for (const y of [-1.8, 4.5]) {
+            const point = ndc(camera, x, y, z);
+            expect(Math.max(Math.abs(point.x), Math.abs(point.y))).toBeLessThan(
+              1,
+            );
+          }
+    },
+  );
 
   it.each(ASPECTS)("keeps the top view equal to the fitted camera, %s", (a) => {
     const pose = fitViewpoint("top", a);
