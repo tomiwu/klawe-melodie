@@ -1,6 +1,6 @@
 import type { Point, TrackedHand } from "../camera/types";
 import type { Hand, Id } from "../tracking/session";
-import { backProject, type Camera } from "./camera";
+import { backProject, ray, type Camera } from "./camera";
 import { board, keyContact, pitchMm, toStage } from "./keys";
 import { pixel } from "./registration";
 
@@ -24,9 +24,13 @@ function floor(camera: Camera, p: Point) {
 }
 
 function heights(camera: Camera, h: TrackedHand) {
-  const { x } = camera.angles;
+  const { x, z } = camera.angles;
   const relative =
-    h.world?.map((p) => -1000 * (p.y * Math.cos(x) + p.z * Math.sin(x))) ?? [];
+    h.world?.map((p) => {
+      const across = camera.mirrored ? p.x : -p.x;
+      const up = across * Math.sin(z) - p.y * Math.cos(z);
+      return 1000 * (up * Math.cos(x) - p.z * Math.sin(x));
+    }) ?? [];
   const tips = relative.filter((_, i) => i > 0 && i % 4 === 0);
   const base = Math.min(...tips);
   return relative.map((v) => Math.max(0, Math.min(130, v - base)));
@@ -37,13 +41,23 @@ function sideOf(joints: Point[], fallback: Hand["side"]) {
   return Math.abs(span) < 0.35 ? fallback : span > 0 ? "R" : "L";
 }
 
+export function liftJoint(
+  camera: Camera,
+  uv: Point,
+  heightMm: number,
+  insetMm = 0,
+) {
+  const y = insetMm ? heightMm + ray(camera, uv).y * insetMm : heightMm;
+  return toStage(backProject(camera, uv, Math.max(0, y)));
+}
+
 export function lift(camera: Camera, h: TrackedHand): Hand {
   const height = heights(camera, h);
   const at = (p: Point, i: number) => {
     const uv = pixel(camera, p);
     const base = floor(camera, uv);
     const y = Math.max(base.height, height[i] ?? 0);
-    return { measured: toStage(backProject(camera, uv, y)), under: base.midi };
+    return { measured: liftJoint(camera, uv, y), under: base.midi };
   };
   const joints = (h.image ?? []).map((p, i) => at(p, i).measured);
   const side = sideOf(joints, h.side);

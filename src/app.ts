@@ -99,7 +99,7 @@ interface AppDeps {
 export type AppAction = Action | MonitorAction | "toggleMonitor" | "finish";
 
 export interface App {
-  start: () => Promise<void>;
+  start: (song3d?: string) => Promise<void>;
   dispatch: (action: AppAction) => void;
   tick: () => void;
   frame: (nowMs: number) => GameScene | null;
@@ -535,8 +535,12 @@ export function createApp(deps: AppDeps): App {
   };
 
   return {
-    start: async () => {
-      draw();
+    start: async (song3d) => {
+      const song = deps.songs.find((item) => item.id === song3d);
+      if (song) {
+        ui = setHandView(setSong(ui, song.id), true);
+        go("play");
+      } else draw();
       drawMonitor();
       if (deps.requestMidi) await connect(deps.requestMidi);
     },

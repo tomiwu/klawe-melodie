@@ -80,6 +80,25 @@ it("keeps the strike distinct from a contact loss after a long frame gap", () =>
   ]);
 });
 
+it("keeps held pitches and valid contacts when a calibration key goes down", () => {
+  const outputs = run([
+    note(72),
+    index(0.1),
+    note(62),
+    note(60),
+    note(72, 11, 0),
+  ]);
+  expect(outputs[0]?.held).toMatchObject([
+    { pitch: 72, chosen: null, contact: null, reason: "missing" },
+  ]);
+  expect(outputs[3]?.held).toMatchObject([
+    { pitch: 72, chosen: null, contact: null },
+    { pitch: 62, chosen: { side: "R", finger: 2 } },
+    { pitch: 60, chosen: { side: "R", finger: 1 } },
+  ]);
+  expect(outputs[4]?.held).toEqual(outputs[3]?.held.slice(1));
+});
+
 it("detaches a moving or missing finger until a new strike", () => {
   const first = camera(fixtureFrame(10, 3000));
   for (const away of [

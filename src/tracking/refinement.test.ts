@@ -128,7 +128,7 @@ it("moves a black-key contact toward its front edge without pulling an interior 
   expect(held).toBeCloseTo(Number(inside), 8);
 });
 
-it("adapts only the hand that holds a known span and preserves the estimate after release", () => {
+it("does not resize either hand to fit a held chord", () => {
   const tips = [tip(3.7), tip(4.6), tip(5.5), tip(6.4), tip(7.3)];
   const both: Input = {
     kind: "camera",
@@ -145,7 +145,7 @@ it("adapts only the hand that holds a known span and preserves the estimate afte
   expect(outputs[1]?.hands[1]?.scale).toBe(4);
   expect(outputs.at(-1)?.hands[0]?.scale).toBe(4);
   const hand = outputs[2]?.hands[1];
-  expect(hand?.scale).toBeGreaterThan(4);
+  expect(hand?.scale).toBe(4);
   expect(outputs.at(-1)?.hands[1]?.scale).toBe(hand?.scale);
   expect(outputs[2]?.refinement?.scale).toBe(hand?.scale);
 });

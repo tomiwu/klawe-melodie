@@ -1,4 +1,5 @@
 import {
+  Box3,
   CircleGeometry,
   Group,
   Mesh,
@@ -293,7 +294,12 @@ export function createBarPool(
   };
 
   const snapshot = (): BarInfo[] =>
-    slots.slice(0, shown).map((slot) => ({ ...slot.info }));
+    slots.slice(0, shown).map(({ info, body }) => {
+      if (!group.parent?.rotation.x) return { ...info };
+      body.updateWorldMatrix(true, false);
+      const bounds = new Box3().setFromObject(body);
+      return { ...info, frontZ: bounds.max.z, backZ: bounds.min.z };
+    });
 
   return { group, update, snapshot };
 }

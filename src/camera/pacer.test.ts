@@ -7,9 +7,9 @@ function feed(pacer: ReturnType<typeof createPacer>, ms: number, n: number) {
 }
 
 describe("createPacer", () => {
-  it("starts at about 10 frames per second", () => {
+  it("starts at 25 frames per second", () => {
     expect(createPacer().interval()).toBe(TARGET_INTERVAL_MS);
-    expect(TARGET_INTERVAL_MS).toBe(100);
+    expect(TARGET_INTERVAL_MS).toBe(40);
   });
 
   it("keeps the rate on a fast device", () => {

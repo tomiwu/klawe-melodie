@@ -249,12 +249,13 @@ export const pl = {
     adjust:
       "Sprawdź ustawienie kamery. Ustaw klawiaturę tak jak podczas kalibracji.",
     track: "Śledź dłonie w 3D",
+    scan: "Pokaż obie otwarte dłonie nad klawiszami przez 2–3 sekundy.",
     setup: "Ustaw kamerę",
     skip: "Pomiń",
     next: "Dalej",
     guidance: {
       missing:
-        "Nie widzę klawiatury. Ustaw kamerę tak, żeby było widać klawisze.",
+        "Nie rozpoznaję klawiatury. Pokaż klawisze, naklejki lub znaczniki ArUco.",
       raise: "Podnieś kamerę wyżej",
       lower: "Obniż kamerę",
       left: "Przesuń kamerę w lewo",
@@ -280,6 +281,37 @@ export const pl = {
     },
   },
   play3d: {
+    cloud: "Chmura punktów",
+    complete: "Uzupełnij punkty",
+    generated:
+      "Turkusowe punkty to lokalne uzupełnienie geometryczne, nie pomiar.",
+    cloudStatus: {
+      setup:
+        "Uruchom z parametrem cloud=local (kamera na żywo) lub cloud=fixture (przykład).",
+      local:
+        "Aby użyć lokalnego serwera głębi, otwórz aplikację na localhost lub 127.0.0.1.",
+      camera: "Chmura punktów wymaga aktywnej kamery i śledzenia dłoni.",
+      unregistered:
+        "Chmura punktów wymaga rejestracji klawiatury. Pokaż znaczniki ArUco lub skalibruj klawisze.",
+      unavailable:
+        "Brak połączenia z lokalnym serwerem głębi (127.0.0.1:8765).",
+      waiting: "Czekam na dane głębi z lokalnego serwera…",
+      calibrating:
+        "Dopasowuję mapę głębi do klawiatury. Na chwilę odsłoń klawisze.",
+      fixture: "Przygotowuję przykładową chmurę punktów…",
+    },
+    depth: "Mapa głębokości",
+    depthRefresh: "Odświeżanie głębi",
+    refresh: { auto: "Auto (dłonie)", full: "Pełna klatka" },
+    depthModel: "Depth Anything V2 Small",
+    depthExample: "Przykład",
+    depthLive: "Na żywo",
+    depthFar: "Daleko",
+    depthNear: "Blisko",
+    depthWaiting: "Oczekiwanie na mapę z lokalnego modelu…",
+    depthUnavailable: "Nie udało się wczytać przykładowej mapy.",
+    depthSetup:
+      "Uruchom lokalny model i otwórz widok z parametrem cloud=local.",
     teacher: "Pokaż dłonie nauczyciela",
     label: "Klawiatura 3D z torami",
     viewpointsLabel: "Widok kamery 3D",
@@ -288,6 +320,8 @@ export const pl = {
       player: "Od gracza",
       side: "Z boku",
       front: "Z przodu",
+      cloud: "Chmura 3D",
+      realistic: "Realistyczny",
     },
     orbitHint:
       "Przeciągnij, aby obrócić widok. Użyj kółka, aby zmienić powiększenie.",

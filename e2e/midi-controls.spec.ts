@@ -94,6 +94,8 @@ test("C2 and D2 switch the carol and show a toast", async ({ page }) => {
 test("E2 starts play, a brush keeps it and a hold stops it", async ({
   page,
 }) => {
+  await page.clock.install({ time: 0 });
+  await page.clock.pauseAt(1000);
   await open(page);
   await tap(page, PLAY_STOP);
   await expect(page.locator(TOAST)).toHaveText("MIDI: Graj");
@@ -101,15 +103,19 @@ test("E2 starts play, a brush keeps it and a hold stops it", async ({
     "data-note-index",
     "0",
   );
-  await page.waitForTimeout(300);
-  await holdKey(page, PLAY_STOP, BRUSH_MS);
+  await page.clock.fastForward(300);
+  await send(page, NOTE_ON, PLAY_STOP);
+  await page.clock.fastForward(BRUSH_MS);
+  await send(page, NOTE_OFF, PLAY_STOP);
   await tap(page, PREV);
   await tap(page, NEXT);
-  await page.waitForTimeout(HOLD_WAIT_MS);
+  await page.clock.fastForward(HOLD_WAIT_MS);
   await expect(page.locator("#app")).toHaveAttribute("data-note-index", "0");
   await expect(page.getByRole("button", { name: "Wróć" })).toBeVisible();
   await expect(page.getByText("Brawo!")).toHaveCount(0);
-  await holdKey(page, PLAY_STOP);
+  await send(page, NOTE_ON, PLAY_STOP);
+  await page.clock.fastForward(HOLD_WAIT_MS);
+  await send(page, NOTE_OFF, PLAY_STOP);
   await expect(page.locator(TOAST)).toHaveText("MIDI: Stop");
   await expect(page.locator(SELECTED)).toBeVisible();
 });

@@ -4,14 +4,11 @@ import type { Decision, Hand, Id, Output, Tip } from "../tracking/session";
 import { keyAt, keyContact, pitchMm } from "../world/keys";
 import {
   ATTACK_SECONDS,
-  REACH,
   RELEASE_SECONDS,
   exact,
-  grounded,
   keyOf,
   midiFusion,
   mix,
-  nearest,
 } from "./midi-fusion";
 
 const stage = (pitch: number): Joint => ({
@@ -70,42 +67,36 @@ it("collects exact matches and skips open decisions", () => {
   expect([...map.keys()]).toEqual(["R2"]);
 });
 
-it("finds the closest tip inside reach", () => {
+it.each([
+  "ambiguous",
+  "busy",
+  "confidence",
+  "missing",
+  "moved",
+  "outOfView",
+  "range",
+  "stale",
+])("keeps a nearby finger free when the decision is %s", (reason) => {
   const near = tip("R", 2, stage(60));
-  const far = tip("R", 3, { ...stage(60), x: stage(60).x + 3 });
-  expect(nearest(60, [far, near])?.tip).toBe(near);
-  expect(nearest(60, [near, far])?.tip).toBe(near);
-  expect(nearest(60, [far])).toBeUndefined();
-  expect(nearest(60, [])).toBeUndefined();
-  expect(REACH).toBe(0.85);
+  const frame = output([hand("R", [near])], [decision(60, { reason })]);
+  const fusion = midiFusion();
+  expect(fusion.update(frame, 0).contact(R2)).toBeUndefined();
+  expect(fusion.update(frame, 16).contact(R2)).toBeUndefined();
 });
 
-it("grounds an unmatched held note on the nearest free finger", () => {
-  const near = tip("R", 2, stage(60));
-  const other = tip("R", 3, { ...stage(60), x: stage(60).x + 0.7 });
-  const map = grounded(output([hand("R", [near, other])], [decision(60)]));
-  expect([...map.keys()]).toEqual(["R2"]);
-});
-
-it("does not take a finger that already has a match", () => {
+it("drops a lost contact at once and keeps the other chord contact", () => {
+  const fusion = midiFusion();
   const first = tip("R", 2, stage(60));
-  const second = tip("R", 3, { ...stage(60), x: stage(60).x + 0.5 });
-  const held = [matched(60, R2), decision(60)];
-  const map = grounded(output([hand("R", [first, second])], held));
-  expect([...map.keys()].sort()).toEqual(["R2", "R3"]);
-});
-
-it("does not ground a finger for a note it left or that is out of view", () => {
-  const near = tip("R", 2, stage(60));
-  for (const reason of ["moved", "outOfView", "matched"]) {
-    const held = [decision(60, { reason })];
-    expect(grounded(output([hand("R", [near])], held)).size).toBe(0);
-  }
-});
-
-it("does not ground when no finger is close", () => {
-  const far = tip("R", 2, stage(84));
-  expect(grounded(output([hand("R", [far])], [decision(60)])).size).toBe(0);
+  const second = tip("R", 3, stage(62));
+  const hands = [hand("R", [first, second])];
+  const known = matched(62, second);
+  const down = output(hands, [matched(60, first), known]);
+  fusion.update(down, 0);
+  expect(fusion.update(down, 16).contact(first)).toBeDefined();
+  const lost = output(hands, [decision(60, { reason: "missing" }), known]);
+  const result = fusion.update(lost, 32);
+  expect(result.contact(first)).toBeUndefined();
+  expect(result.contact(second)?.point).toEqual(known.contact);
 });
 
 it("attacks fast on note on and holds the exact key point", () => {
@@ -152,12 +143,15 @@ it("keeps one envelope per finger and leaves other fingers free", () => {
   expect(result.contact({ side: "L", finger: 2 })).toBeUndefined();
 });
 
-it("grounds a late match and then follows the exact match", () => {
+it("waits for a match even if a finger appears above the held key", () => {
   const fusion = midiFusion();
   const finger = tip("R", 2, stage(60));
-  const open = output([hand("R", [finger])], [decision(60)]);
-  fusion.update(open, 0);
-  expect(fusion.update(open, 16).contact(R2)?.weight).toBeGreaterThan(0);
+  const held = [decision(60, { reason: "missing" })];
+  const hands = [hand("R", [finger])];
+  fusion.update(output([], held), 0);
+  expect(fusion.update(output(hands, held), 16).contact(R2)).toBeUndefined();
+  const known = output(hands, [matched(60, R2)]);
+  expect(fusion.update(known, 32).contact(R2)?.weight).toBeGreaterThan(0);
 });
 
 it("releases when the output goes away and on reset", () => {

@@ -99,12 +99,12 @@ test("synthetic tracking runs without the model or remote requests", async ({
     .toBe(21);
   await expect
     .poll(() =>
-      page.evaluate(
-        () => window.__trackedHands().filter((p) => p.visible).length,
-      ),
+      page.evaluate(() => ({
+        tracked: window.__trackedHands().filter((p) => p.visible).length,
+        teacher: window.__playHand?.().visible,
+      })),
     )
-    .toBe(2);
-  expect(await page.evaluate(() => window.__playHand?.().visible)).toBe(false);
+    .toEqual({ tracked: 2, teacher: false });
   await expect
     .poll(() => page.evaluate(() => window.__trackedHands()[2]))
     .toMatchObject({ state: "ghost", finger: 3 });

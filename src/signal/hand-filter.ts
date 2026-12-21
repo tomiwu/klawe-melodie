@@ -7,6 +7,7 @@ export const MIN_STEP = 0.35;
 export const RISE_SECONDS = 0.06;
 export const COAST_MS = 400;
 export const FADE_MS = 350;
+export const HAND_LAG_MS = 40;
 
 export const MIN_Z = -0.5;
 export const MAX_Z = 3.4;
@@ -47,7 +48,10 @@ export function bound(point: Joint): Joint {
 }
 
 function channel() {
-  const filter = oneEuro3();
+  const filter = oneEuro3({
+    minCutoff: 1000 / (2 * Math.PI * HAND_LAG_MS),
+    beta: 0.08,
+  });
   let last: Joint | undefined;
   return (point: Joint, dt: number, step: number) => {
     last = filter.next(last ? limit(last, point, step) : point, dt);
@@ -128,10 +132,16 @@ function translation(last: Hand | undefined, hand: Hand, dt: number) {
 }
 
 function follow(track: Track, hand: Hand, dt: number): Hand {
+  if (hand.cloudAnchored !== track.last?.cloudAnchored) {
+    track.joints = bank();
+    track.tips = bank();
+  }
   track.origin += translation(track.last, hand, dt);
   const step = Math.max(MIN_STEP, MAX_SPEED * dt);
   const measured = track.tips(
-    hand.tips.map((tip) => bound(tip.measured)),
+    hand.tips.map((tip) =>
+      hand.cloudAnchored ? tip.measured : bound(tip.measured),
+    ),
     dt,
     step,
     track.origin,
@@ -139,7 +149,12 @@ function follow(track: Track, hand: Hand, dt: number): Hand {
   return {
     ...hand,
     scale: track.scale.next(hand.scale, dt),
-    joints: track.joints(hand.joints.map(boundJoint), dt, step, track.origin),
+    joints: track.joints(
+      hand.cloudAnchored ? hand.joints : hand.joints.map(boundJoint),
+      dt,
+      step,
+      track.origin,
+    ),
     tips: hand.tips.map((tip, i) => ({
       ...tip,
       measured: measured[i] as Joint,

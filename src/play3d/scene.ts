@@ -40,8 +40,19 @@ import type { HandCue } from "../hand/guide";
 import type { HandPose } from "../hand/motion";
 import { NO_BADGES, createBadges, type BadgeSet } from "./badges";
 import { createBarPool, type BarInfo, type BarPoolOptions } from "./bars";
-import { FOV, KEYBOARD_BACK_Z, fitViewpoint, type Viewpoint } from "./camera";
+import {
+  FOV,
+  FRONT_HIT_Y,
+  FRONT_TIME_SCALE,
+  KEYBOARD_BACK_Z,
+  fitViewpoint,
+  isCloudView,
+  type Viewpoint,
+} from "./camera";
+import { HIT_Z } from "./timing";
 import { buildRoom } from "./room";
+import { cloudLayer } from "./cloud";
+import { skeletonOverlay } from "./skeleton";
 import { contactShadows } from "./contact-shadows";
 import { barFrameOf } from "./frame";
 import type { CanvasSource } from "./canvas-source";
@@ -81,6 +92,10 @@ export interface PlayScene {
   opacity: ReturnType<typeof handOpacity>;
   setContacts: ReturnType<typeof contactShadows>["update"];
   scene: Scene;
+  models: Group;
+  handModels: Group;
+  cloud: ReturnType<typeof cloudLayer>;
+  skeleton: ReturnType<typeof skeletonOverlay>;
   camera: PerspectiveCamera;
   keys: ReadonlyMap<number, Mesh>;
   lanes: ReadonlyMap<number, Mesh>;
@@ -413,16 +428,17 @@ export function createPlayScene(options: PlayOptions = {}): PlayScene {
   const opacity = handOpacity();
   opacity.add(hand.group);
   const room = buildRoom();
-  scene.add(
-    room,
-    keyboard.group,
-    buildBody(),
-    lanes.group,
-    shared.track.hitLine,
-    pool.group,
-    hand.group,
-    ...buildLights(),
-  );
+  const skeleton = skeletonOverlay();
+  skeleton.group.visible = false;
+  const models = new Group();
+  const handModels = new Group();
+  handModels.add(hand.group);
+  models.add(keyboard.group, buildBody(), handModels);
+  const layer = cloudLayer();
+  scene.add(room, models, layer.points, skeleton.group);
+  const notes = new Group();
+  notes.add(shared.track.hitLine, pool.group);
+  scene.add(lanes.group, notes, ...buildLights());
   const camera = new PerspectiveCamera(FOV, 1, 1, 600);
   const raycaster = new Raycaster();
   let current: Viewpoint | "free" = "top";
@@ -442,14 +458,46 @@ export function createPlayScene(options: PlayOptions = {}): PlayScene {
   };
   fit(1);
 
+  function showSurfaces() {
+    const overlay = isCloudView(current) && layer.points.visible;
+    models.visible = !overlay || current !== "cloud";
+    handModels.visible = models.visible;
+    layer.points.material.depthTest = !overlay;
+    layer.points.renderOrder = overlay ? 4 : 0;
+  }
+
+  const cloud: ReturnType<typeof cloudLayer> = {
+    points: layer.points,
+    update(samples, visible) {
+      layer.update(samples, visible);
+      showSurfaces();
+    },
+  };
+
+  function standTrack(upright: boolean) {
+    notes.visible = !isCloudView(current);
+    lanes.group.visible = !upright && notes.visible;
+    skeleton.group.visible = current === "realistic";
+    showSurfaces();
+    room.visible = current !== "top" && notes.visible;
+    notes.rotation.x = upright ? Math.PI / 2 : 0;
+    notes.scale.set(1, upright ? -1 : 1, upright ? FRONT_TIME_SCALE : 1);
+    notes.position.set(
+      0,
+      upright ? FRONT_HIT_Y + HIT_Z * FRONT_TIME_SCALE : 0,
+      upright ? KEYBOARD_BACK_Z - 0.1 : 0,
+    );
+    for (const slot of pool.group.children) slot.scale.x = upright ? -1 : 1;
+  }
+
   const setViewpoint = (next: Viewpoint): void => {
     current = next;
-    room.visible = next !== "top";
+    standTrack(next === "front");
     fit(camera.aspect);
   };
   const setFreeCamera = (): void => {
     current = "free";
-    room.visible = true;
+    standTrack(false);
   };
 
   const target = new MeshBasicMaterial({ color: "#ffcb19", toneMapped: false });
@@ -512,6 +560,10 @@ export function createPlayScene(options: PlayOptions = {}): PlayScene {
     opacity,
     setContacts: shadows.update,
     scene,
+    models,
+    handModels,
+    cloud,
+    skeleton,
     camera,
     keys: keyboard.keys,
     lanes: lanes.lanes,

@@ -90,7 +90,8 @@ it("rejects nonfinite pixels, points behind the lens and invalid camera position
   ).toBe(start);
   for (const center of [
     { x: 0, y: -50, z: -350 },
-    { x: 0, y: 340, z: 40 },
+    { x: 0, y: 40, z: 350 },
+    { x: 0, y: 340, z: 3000 },
   ]) {
     const camera = { ...start, center };
     expect(fitPose(camera, pairs)).toBe(camera);

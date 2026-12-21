@@ -4,6 +4,7 @@ import type { HandFrame, Point, Side } from "./types";
 
 export const MIN_SCORE = 0.5;
 const MAX_DISTANCE = 0.12;
+const MIN_LEAD = 0.005;
 
 export interface Expected {
   readonly hand: Hand | null;
@@ -30,7 +31,7 @@ function distance(a: Point, b: Point): number {
 }
 
 export function nearestTip(frame: HandFrame, target: Point): NearestTip | null {
-  const tips = frame.hands
+  const [best, next] = frame.hands
     .filter((hand) => hand.score >= MIN_SCORE)
     .flatMap((hand) =>
       hand.tips.map((tip, index) => ({
@@ -38,11 +39,16 @@ export function nearestTip(frame: HandFrame, target: Point): NearestTip | null {
         finger: index + 1,
         distance: distance(tip, target),
       })),
-    );
-  return tips.reduce<NearestTip | null>(
-    (best, tip) => (best === null || tip.distance < best.distance ? tip : best),
-    null,
-  );
+    )
+    .sort((a, b) => a.distance - b.distance);
+  if (!best) return null;
+  if (
+    next &&
+    next.distance <= MAX_DISTANCE &&
+    next.distance - best.distance < MIN_LEAD
+  )
+    return null;
+  return best;
 }
 
 export function sameFinger(expected: Expected, found: Found): boolean {

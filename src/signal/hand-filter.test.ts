@@ -182,6 +182,21 @@ it("damps small jitter on a still hand", () => {
   expect(x).toBeLessThan(5.025);
 });
 
+it("lags steady finger motion by 30 to 50 ms without delaying a key", () => {
+  const filter = handFilter();
+  for (let t = 0; t < 1000; t += 10)
+    filter.update(output(hand("R", 5 + t / 1000)), t);
+  const frame = output(hand("R", 6));
+  frame.held = [
+    { pitch: 60, chosen: null, contact: null } as Output["held"][number],
+  ];
+  const current = filter.update(frame, 1000).output;
+  const lag = 1000 * (7 - (current?.hands[0]?.tips[0]?.measured.x ?? 0));
+  expect(lag).toBeGreaterThan(30);
+  expect(lag).toBeLessThan(50);
+  expect(current?.held).toBe(frame.held);
+});
+
 it("smooths the hand scale", () => {
   const filter = handFilter();
   settle(filter, output(hand("R")), 0, 5);

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { detectKeyboard } from "./detect";
+import { detectKeyboard, hasKeyboard } from "./detect";
 import { detectStickers } from "./stickers";
 
 function scene() {
@@ -31,11 +31,24 @@ test("finds mirrored sticker centres without black-key tracks", () => {
   });
   const d = detectKeyboard(image);
   expect(d.found).toBe(false);
+  expect(hasKeyboard(d)).toBe(true);
   expect(d.stickers.map((s) => s.pitchClass)).toEqual([0, 2, 4, 5, 7, 9, 11]);
   d.stickers.forEach((s, i) => {
     expect(s.x).toBeCloseTo((98 + 20 * i) / 320, 6);
     expect(s.y).toBe(0.5);
   });
+});
+
+test("accepts a vertical sticker row in a side view", () => {
+  const image = scene();
+  image.paint(150, 20, 8, 16, [240, 30, 30]);
+  image.paint(150, 40, 8, 16, [255, 135, 0]);
+  image.paint(150, 60, 8, 16, [240, 220, 35]);
+  image.paint(150, 80, 8, 16, [20, 140, 80]);
+  const d = detectKeyboard(image);
+  expect(d.stickers.map((s) => s.pitchClass)).toEqual([0, 2, 4, 5]);
+  expect(hasKeyboard(d)).toBe(true);
+  expect(hasKeyboard({ ...d, stickers: [] })).toBe(false);
 });
 
 test("ignores a red case, isolated colour, thin stripes and noise", () => {
