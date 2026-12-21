@@ -7,6 +7,7 @@ export const pl = {
       off: "Wył.",
       local: "Lokalny :8765",
       browser: "Przeglądarka (WebGPU)",
+      wasm: "Przeglądarka (WASM)",
     },
     pointCloud: "Chmura RGB",
     rgbMesh: "Siatka RGB",

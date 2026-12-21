@@ -9,7 +9,7 @@ function setup(initial: DepthSource) {
   const inverse = Float32Array.of(1);
   const local = vi.fn().mockResolvedValue(inverse);
   const client = { infer: vi.fn().mockResolvedValue(inverse), close: vi.fn() };
-  const browser = vi.fn(() => client);
+  const browser = vi.fn<(...args: unknown[]) => typeof client>(() => client);
   const report = vi.fn();
   let clock = 0;
   const now = () => (clock += 25);
@@ -88,4 +88,15 @@ it("measures local latency with the performance clock by default", async () => {
   expect(report).toHaveBeenCalledWith(
     expect.objectContaining({ state: "ready", backend: "local" }),
   );
+});
+
+it("opens a new browser client when the browser source changes to WASM", async () => {
+  const s = setup("browser");
+  await s.infer(raster);
+  expect(s.browser).toHaveBeenLastCalledWith(s.report, "browser");
+  s.pick("wasm");
+  await s.infer(raster);
+  expect(s.client.close).toHaveBeenCalledOnce();
+  expect(s.browser).toHaveBeenCalledTimes(2);
+  expect(s.browser).toHaveBeenLastCalledWith(s.report, "wasm");
 });

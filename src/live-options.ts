@@ -2,8 +2,9 @@ import type { StorageLike } from "./settings";
 
 export const LIVE_OPTIONS_KEY = "klawe-melodie.liveOptions";
 
-export const DEPTH_SOURCES = ["off", "local", "browser"] as const;
+export const DEPTH_SOURCES = ["off", "local", "browser", "wasm"] as const;
 export type DepthSource = (typeof DEPTH_SOURCES)[number];
+export type BrowserSource = Extract<DepthSource, "browser" | "wasm">;
 
 export interface LiveOptions {
   depthSource: DepthSource;

@@ -122,3 +122,8 @@ it("persists changes, mirrors them to the URL and notifies listeners", () => {
   expect(listener).toHaveBeenCalledTimes(3);
   expect(LIVE_OPTIONS_KEY).toContain("liveOptions");
 });
+
+it("accepts the WASM depth source from the URL", () => {
+  const query = new URLSearchParams("depth=wasm");
+  expect(resolveLiveOptions(query, memory(), false).depthSource).toBe("wasm");
+});

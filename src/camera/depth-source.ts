@@ -1,4 +1,4 @@
-import type { DepthSource } from "../live-options";
+import type { BrowserSource, DepthSource } from "../live-options";
 import type { Raster } from "../world/point-cloud";
 import type { BrowserDepth } from "./browser-depth-client";
 import type { DepthStatus } from "./browser-depth-protocol";
@@ -7,7 +7,10 @@ import type { InferDepth } from "./depth";
 export interface DepthSourceDeps {
   source: () => DepthSource;
   local: InferDepth;
-  browser: (report: (status: DepthStatus) => void) => BrowserDepth;
+  browser: (
+    report: (status: DepthStatus) => void,
+    source: BrowserSource,
+  ) => BrowserDepth;
   report: (status: DepthStatus) => void;
   now?: () => number;
 }
@@ -20,10 +23,12 @@ export function depthSource({
   now = () => performance.now(),
 }: DepthSourceDeps) {
   let client: BrowserDepth | undefined;
+  let clientSource: BrowserSource | undefined;
 
   function release() {
     client?.close();
     client = undefined;
+    clientSource = undefined;
   }
 
   async function measured(raster: Raster) {
@@ -40,10 +45,12 @@ export function depthSource({
 
   function infer(raster: Raster) {
     const selected = source();
-    if (selected !== "browser") release();
+    if (selected === "off" || selected === "local") release();
     if (selected === "off") return Promise.reject(new Error("Depth is off"));
     if (selected === "local") return measured(raster);
-    client ??= browser(report);
+    if (clientSource !== selected) release();
+    client ??= browser(report, selected);
+    clientSource = selected;
     return client.infer(raster);
   }
 

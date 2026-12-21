@@ -137,3 +137,18 @@ it("reports an error for a failed frame and stops after close", async () => {
   port.onmessage({ data: frame(3) });
   expect(estimator).toHaveBeenCalledOnce();
 });
+
+it("never reads WebGPU when the open request has WebGPU off", async () => {
+  vi.stubGlobal("navigator", {
+    get gpu() {
+      throw new Error("WebGPU must not be read");
+    },
+  });
+  expect(await start(false)).toEqual({ kind: "ready", backend: "wasm" });
+  expect(library.pipeline).toHaveBeenCalledOnce();
+  expect(library.pipeline).toHaveBeenCalledWith(
+    "depth-estimation",
+    "onnx-community/depth-anything-v2-small",
+    { device: "wasm", dtype: "q8" },
+  );
+});

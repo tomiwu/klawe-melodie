@@ -221,7 +221,7 @@ const liveDepth = depthSource({
   local: loopback
     ? inferDepth
     : () => Promise.reject(new Error("Local depth unavailable")),
-  browser: (status) => browserDepth(status),
+  browser: (status, source) => browserDepth(status, source),
   report: setDepthStatus,
 });
 const instantDepth = () =>

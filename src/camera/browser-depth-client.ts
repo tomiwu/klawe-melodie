@@ -5,6 +5,7 @@ import type {
   DepthStatus,
 } from "./browser-depth-protocol";
 import workerUrl from "./browser-depth-worker.ts?worker&url";
+import type { BrowserSource } from "../live-options";
 import type { Raster } from "../world/point-cloud";
 
 export const MIN_GAP_MS = 85;
@@ -23,6 +24,7 @@ const sleep = (ms: number) =>
 
 export function browserDepth(
   report: (status: DepthStatus) => void,
+  source: BrowserSource,
   now: () => number = () => performance.now(),
 ) {
   let worker: Worker | undefined;
@@ -72,7 +74,7 @@ export function browserDepth(
     report({ state: "loading" });
     worker.postMessage({
       kind: "open",
-      webgpu: webgpuAvailable(),
+      webgpu: source === "browser" && webgpuAvailable(),
     } satisfies DepthRequest);
   }
 

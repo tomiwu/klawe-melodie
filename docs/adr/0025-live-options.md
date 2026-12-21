@@ -6,7 +6,7 @@ Show a closed strip of six live options in the 3D play view when the hand is tra
 
 | Option | URL parameter | Values | Fast default |
 | --- | --- | --- | --- |
-| Depth source | `depth` | `off`, `local`, `browser` | `off` |
+| Depth source | `depth` | `off`, `local`, `browser`, `wasm` | `off` |
 | RGB cloud | `cloud` | `0`, `1` | `1` |
 | RGB mesh | `mesh` | `0`, `1` | `0` |
 | Cloud filter | `filter` | `0`, `1` | `1` |
@@ -17,7 +17,7 @@ Outside fast mode, the One-Euro default is `0`. The old `depth=1` and `cloud=loc
 
 ## Depth
 
-Depth runs after the hand pose. It never blocks the 60 Hz hand loop. The local source uses the existing request to port 8765. The browser source runs `onnx-community/depth-anything-v2-small` in a dedicated worker. It uses `q4f16` on WebGPU. It uses `q8` on WASM when WebGPU is not available or fails to load. The worker loads `@huggingface/transformers` with a dynamic import. The main bundle does not contain the library. The client starts the worker at the first request. The client sends at most one frame in each 85 ms and keeps one frame in flight. The model files come from the model host. This is the only network access of the browser source.
+Depth runs after the hand pose. It never blocks the 60 Hz hand loop. The local source uses the existing request to port 8765. The `browser` and `wasm` sources run `onnx-community/depth-anything-v2-small` in a dedicated worker. The `browser` source uses `q4f16` on WebGPU. It uses `q8` on WASM when WebGPU is not available or fails to load. The `wasm` source always uses `q8` on pure CPU WASM. It never reads `navigator.gpu` and never requests the `webgpu` device, because WebGPU can crash the GPU driver on some machines. A change between the two sources closes the worker and starts a new one. The worker loads `@huggingface/transformers` with a dynamic import. The main bundle does not contain the library. The client starts the worker at the first request. The client sends at most one frame in each 85 ms and keeps one frame in flight. The model files come from the model host. This is the only network access of the browser source.
 
 ## Cloud filter
 

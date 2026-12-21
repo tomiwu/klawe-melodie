@@ -4,6 +4,7 @@ import {
   MIN_GAP_MS,
   webgpuAvailable,
 } from "./browser-depth-client";
+import type { BrowserSource } from "../live-options";
 import type {
   DepthReply,
   DepthRequest,
@@ -31,8 +32,10 @@ const raster = {
 const report = vi.fn<(status: DepthStatus) => void>();
 let clock = 0;
 
+let source: BrowserSource = "browser";
+
 function client() {
-  return browserDepth(report, () => clock);
+  return browserDepth(report, source, () => clock);
 }
 
 function reply(data: DepthReply) {
@@ -168,4 +171,19 @@ it("reports the WASM backend", async () => {
     backend: "wasm",
     ms: 300,
   });
+});
+
+it("never reads WebGPU for the WASM source", async () => {
+  source = "wasm";
+  vi.stubGlobal("navigator", {
+    get gpu() {
+      throw new Error("WebGPU must not be read");
+    },
+  });
+  await opened();
+  expect(Port.current.postMessage).toHaveBeenCalledWith({
+    kind: "open",
+    webgpu: false,
+  });
+  source = "browser";
 });

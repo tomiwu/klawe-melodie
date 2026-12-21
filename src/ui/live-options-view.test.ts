@@ -10,6 +10,7 @@ it("labels the depth source choices and the five toggles in Polish", () => {
     "Wył.",
     "Lokalny :8765",
     "Przeglądarka (WebGPU)",
+    "Przeglądarka (WASM)",
   ]);
   expect(view.toggles.map((t) => [t.key, t.label, t.state])).toEqual([
     ["pointCloud", "Chmura RGB", "Wł."],

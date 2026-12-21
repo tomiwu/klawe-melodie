@@ -44,6 +44,7 @@ test("the live option strip is closed by default and persists every choice", asy
     labels.depthChoices.off,
     labels.depthChoices.local,
     labels.depthChoices.browser,
+    labels.depthChoices.wasm,
   ]);
   for (const [key, on] of [
     ["pointCloud", true],
