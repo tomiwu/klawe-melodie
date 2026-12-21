@@ -33,6 +33,21 @@ function room() {
   return environment;
 }
 
+it("densifies stable surfaces without crossing depth or color edges or drawing new occluders", () => {
+  const environment = environmentCloud(true);
+  const frame = pixels(0, 2, 2, 2);
+  frame.positionsMm[3] = 8;
+  frame.rgb[9] = 230;
+  for (let i = 0; i < 3; i++) environment.update(camera, frame);
+  const background = environment.background();
+  expect(background?.positionsMm).toHaveLength(5 * 3);
+  expect(background?.positionsMm.slice(3, 6)).toEqual(
+    new Float32Array([4, 1, -55]),
+  );
+  const occluded = environment.update(camera, pixels(51, 53, 60, 65));
+  expect(occluded.positionsMm).toEqual(background?.positionsMm);
+});
+
 it("reuses the learned room and drops live points outside a new crop", () => {
   const environment = environmentCloud();
   for (let i = 0; i < 2; i++) environment.update(camera, pixels(0, -50));

@@ -30,21 +30,20 @@ function disc() {
 }
 
 const pointMap = disc();
+const linear = Float32Array.from(
+  { length: 256 },
+  (_, i) => new Color().setRGB(i / 255, 0, 0, SRGBColorSpace).r,
+);
 
 function geometry({ positionsMm, rgb }: PointSamples, tint: boolean) {
   const g = new BufferGeometry();
   const colors = new Float32Array(rgb.length);
-  const color = new Color();
-  for (let i = 0; i < rgb.length; i += 3) {
-    color
-      .setRGB(
-        (rgb[i] as number) / 255,
-        (rgb[i + 1] as number) / 255,
-        (rgb[i + 2] as number) / 255,
-        SRGBColorSpace,
-      )
-      .lerp(highlight, tint ? 0.86 : 0)
-      .toArray(colors, i);
+  for (let i = 0; i < rgb.length; i++)
+    colors[i] = linear[rgb[i] as number] as number;
+  if (tint) {
+    const color = new Color();
+    for (let i = 0; i < rgb.length; i += 3)
+      color.fromArray(colors, i).lerp(highlight, 0.86).toArray(colors, i);
   }
   const positions = new BufferAttribute(positionsMm, 3);
   const lowToHigh = Array.from({ length: positions.count }, (_, i) => i);

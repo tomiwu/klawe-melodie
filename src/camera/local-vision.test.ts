@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { nominal } from "../world/camera";
 import { fixtureFrame } from "./fixture";
 import { visionClient, type Fetcher } from "./local-vision-client";
@@ -18,6 +18,28 @@ const health = {
   wilor: { available: true },
 };
 
+const wilorReply = {
+  hands: [
+    {
+      handedness: "Left",
+      confidence: 0.9,
+      joints: Array.from({ length: 21 }, () => [10, 20, 30]),
+      betas: Array.from({ length: 10 }, (_, i) => i),
+    },
+  ],
+};
+
+const mirageReply = {
+  hands: [{ box: [0, 0, 1, 1], confidence: 1 }],
+  handCount: 1,
+  keyboardOcclusion: 0,
+  activeZoneConfidence: 1,
+};
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
 function setup(replies: Record<string, unknown> = {}) {
   const calls: { path: string; body: unknown }[] = [];
   const fetcher: Fetcher = (input, init) => {
@@ -36,6 +58,9 @@ function setup(replies: Record<string, unknown> = {}) {
     now: () => clock,
   });
   const vision = localVision(client, () => clock);
+  onTestFinished(() => {
+    vision.sync(off);
+  });
   return { vision, calls, tick: (ms: number) => (clock += ms) };
 }
 
@@ -92,14 +117,134 @@ it("reports status changes to subscribers", async () => {
   expect(listener).toHaveBeenCalled();
 });
 
-it("never submits a frame without a real hand", async () => {
-  const { vision, calls } = setup();
+it("offers frames even on a tracking miss but never invents hands", async () => {
+  const { vision, calls } = setup({
+    "/mirage": mirageReply,
+    "/wilor": wilorReply,
+  });
   vision.sync(on);
   await settled();
   const empty = { atMs: 0, hands: [] };
   expect(vision.process(raster, empty, camera)).toBe(empty);
   await settled();
-  expect(calls.map((c) => c.path)).toEqual(["/health", "/health"]);
+  expect(calls.map((c) => c.path)).toEqual([
+    "/health",
+    "/health",
+    "/mirage",
+    "/wilor",
+  ]);
+  expect(vision.process(undefined, empty, camera)).toBe(empty);
+});
+
+it("encodes only once for ready channels and never while connecting, busy or throttled", async () => {
+  const encode = vi.spyOn(globalThis, "btoa");
+  const pending = Promise.withResolvers<unknown>();
+  const { vision, tick } = setup({
+    "/mirage": pending.promise.then(() => mirageReply),
+    "/wilor": pending.promise,
+  });
+  vision.sync(on);
+  vision.process(raster, frame, camera);
+  expect(encode).not.toHaveBeenCalled();
+  await settled();
+  vision.process(raster, frame, camera);
+  tick(200);
+  vision.process(raster, frame, camera);
+  expect(encode).toHaveBeenCalledTimes(1);
+  pending.resolve(wilorReply);
+  await settled();
+  vision.process(raster, frame, camera);
+  await settled();
+  vision.process(raster, frame, camera);
+  expect(encode).toHaveBeenCalledTimes(2);
+});
+
+it("uses capture time when processing a delayed frame", async () => {
+  const { vision, tick } = setup({ "/wilor": wilorReply });
+  vision.sync({ ...off, wilorModel: true });
+  await settled();
+  tick(500);
+  vision.process(raster, frame, camera);
+  await settled();
+  tick(1001);
+  expect(
+    vision.process(undefined, { ...frame, atMs: 1501 }, camera).hands,
+  ).toBe(frame.hands);
+});
+
+it("continues Mirage in paired mode without offering or applying WiLoR", async () => {
+  const { vision, tick, calls } = setup({
+    "/mirage": mirageReply,
+    "/wilor": wilorReply,
+  });
+  vision.sync(on);
+  await settled();
+  vision.process(raster, frame, camera);
+  await settled();
+  tick(200);
+  const refined = vision.process(raster, frame, camera, true);
+  expect(refined.hands[0]?.score).toBe(1);
+  expect(refined.hands[0]?.cue?.pose).toBeUndefined();
+  expect(calls.filter((c) => c.path === "/mirage")).toHaveLength(2);
+  expect(calls.filter((c) => c.path === "/wilor")).toHaveLength(1);
+});
+
+it("delivers delayed uncropped refinement exactly once, never as a live pose", async () => {
+  const pending = Promise.withResolvers<unknown>();
+  const { vision, calls, tick } = setup({ "/wilor": pending.promise });
+  const receive = vi.fn();
+  const skipped = vi.fn();
+  const encode = vi.spyOn(globalThis, "btoa");
+  vision.sync({ ...off, wilorModel: true });
+  expect(vision.refine(raster, 0, skipped)).toBe(false);
+  await settled();
+  expect(vision.refine(raster, NaN, skipped)).toBe(false);
+  expect(vision.refine(raster, 1, skipped)).toBe(false);
+  tick(2000);
+  expect(vision.refine(raster, 0, receive)).toBe(true);
+  tick(2000);
+  expect(vision.refine(raster, 2000, skipped)).toBe(false);
+  expect(encode).toHaveBeenCalledTimes(1);
+  pending.resolve(wilorReply);
+  await settled();
+  expect(receive).toHaveBeenCalledExactlyOnceWith({
+    hands: [
+      expect.objectContaining({ side: "L", betas: wilorReply.hands[0]?.betas }),
+    ],
+  });
+  expect(skipped).not.toHaveBeenCalled();
+  expect(calls.map((c) => c.path)).toEqual(["/health", "/wilor"]);
+  expect(bodyOf(calls[1])).not.toHaveProperty("roi");
+  expect(vision.refine(raster, 4000, receive)).toBe(true);
+  await settled();
+  const live = { ...frame, atMs: 4000 };
+  expect(vision.process(undefined, live)).toBe(live);
+});
+
+it("discards refinement replies after reset or disable, including after re-enabling", async () => {
+  const { vision } = setup({ "/wilor": wilorReply });
+  const receive = vi.fn();
+  vision.sync(on);
+  await settled();
+  expect(vision.refine(raster, 0, receive)).toBe(true);
+  vision.reset();
+  expect(vision.refine(raster, 0, receive)).toBe(true);
+  vision.sync(off);
+  vision.sync(on);
+  await settled();
+  expect(receive).not.toHaveBeenCalled();
+  expect(vision.status("wilor")).toBe("active");
+});
+
+it("fails a malformed refinement without invoking the receiver", async () => {
+  const { vision } = setup({ "/wilor": { hands: [{ vertices: [] }] } });
+  const receive = vi.fn();
+  vision.sync(on);
+  await settled();
+  vision.refine(raster, 0, receive);
+  await settled();
+  expect(receive).not.toHaveBeenCalled();
+  expect(vision.status("wilor")).toBe("offline");
 });
 
 it("posts to both models and applies their results", async () => {
@@ -166,7 +311,7 @@ it("sends frames without a region while the camera is unregistered", async () =>
 });
 
 it("reuses the region for the same camera", async () => {
-  const { vision, calls, tick } = setup();
+  const { vision, calls, tick } = setup({ "/mirage": mirageReply });
   vision.sync({ mirageModel: true, wilorModel: false });
   await settled();
   vision.process(raster, frame, camera);

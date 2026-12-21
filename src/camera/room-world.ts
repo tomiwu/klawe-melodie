@@ -20,7 +20,7 @@ export interface SharpOptions {
 }
 
 const HEALTH_TIMEOUT_MS = 5000;
-const ROOM_TIMEOUT_MS = 120000;
+const ROOM_TIMEOUT_MS = 300000;
 const DEFAULT_PAD = 0.5;
 const LOOPBACK = /^http:\/\/(127\.0\.0\.1|localhost):\d{1,5}$/;
 const SECURE = {

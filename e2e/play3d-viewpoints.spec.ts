@@ -152,6 +152,57 @@ test("a cloud preset without a source shows setup instructions", async ({
   await expect(status).toBeVisible();
 });
 
+test("loads the rig only when switching from MANO or cloud to procedural hands", async ({
+  page,
+}) => {
+  const models: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().endsWith(".glb")) models.push(request.url());
+  });
+  await page.route("http://127.0.0.1:8767/**", (route) => route.abort());
+  await page.goto("./?view=realistic&hands=mano&offline=1");
+  const ui = pl.play3d;
+  const mano = page.getByRole("button", { name: ui.hands.mano });
+  const cloud = page.getByRole("button", { name: ui.hands.cloud });
+  await expect(mano).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByText(ui.wilorOffline)).toBeVisible();
+  await expect(page.getByText(ui.refining(0, 0, 0))).toBeVisible();
+  await cloud.click();
+  await expect(cloud).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByText(ui.wilorOffline)).toBeHidden();
+  await expect(page.locator('[data-id="cloud"]')).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await mano.click();
+  await expect(page.getByText(ui.wilorOffline)).toBeVisible();
+  expect(models).toEqual([]);
+  const procedural = page.getByRole("button", { name: ui.hands.procedural });
+  await procedural.click();
+  await expect(procedural).toHaveAttribute("aria-pressed", "true");
+  await expect(mano).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByText(ui.wilorOffline)).toBeHidden();
+  await expect
+    .poll(() => page.evaluate(() => window.__skinOpacity?.().length))
+    .toBe(2);
+  await cloud.click();
+  await expect(procedural).toHaveAttribute("aria-pressed", "false");
+  await procedural.click();
+  expect(models).toHaveLength(2);
+});
+
+for (const mode of ["procedural", "cloud"] as const) {
+  test(`selects ${mode} hands from the URL`, async ({ page }) => {
+    await page.goto(`./?view=realistic&hands=${mode}&offline=1`);
+    await expect(
+      page.getByRole("button", { name: pl.play3d.hands[mode] }),
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(await page.evaluate(() => window.__skinOpacity?.().length)).toBe(
+      mode === "procedural" ? 2 : 0,
+    );
+  });
+}
+
 test("cloud and realistic presets restore the overlay and fit a narrow screen", async ({
   page,
 }, info) => {

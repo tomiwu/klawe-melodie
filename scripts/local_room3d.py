@@ -3,21 +3,28 @@ import base64
 import binascii
 import importlib.util
 import json
+import platform
 import re
 import shutil
 import struct
 import subprocess
 import sys
 import tempfile
+import time
 from dataclasses import dataclass
 from email import policy
 from email.parser import BytesParser
-from functools import cache
+from functools import cache, partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Lock
 from typing import Callable, Optional
 from urllib.parse import parse_qs, urlsplit
+
+if __package__:
+    from .local_model_runtime import DEVICES, detect_device, log_failure
+else:
+    from local_model_runtime import DEVICES, detect_device, log_failure
 
 
 HOST_NAME = "127.0.0.1"
@@ -92,50 +99,54 @@ def module_available(name):
 
 
 def detect_sharp():
-    return shutil.which("sharp") is not None or module_available("sharp")
+    return sharp_executable() is not None or module_available("sharp")
 
 
 def detect_da3():
     return module_available("depth_anything_3")
 
 
-def detect_device():
-    if not module_available("torch"):
-        return "cpu"
-    try:
-        import torch
-
-        return "mps" if torch.backends.mps.is_available() else "cpu"
-    except Exception:
-        return "cpu"
+def sharp_executable():
+    return shutil.which("sharp", path=str(Path(sys.executable).parent)) or shutil.which("sharp")
 
 
 def sharp_command():
-    found = shutil.which("sharp")
+    found = sharp_executable()
     if found:
         return [found]
-    sibling = Path(sys.executable).parent / "sharp"
-    if sibling.exists():
-        return [str(sibling)]
     return [sys.executable, "-c", "from sharp.cli import main_cli; main_cli()"]
+
+
+@cache
+def sharp_supports_device(command):
+    help_text = subprocess.run(
+        [*command, "predict", "--help"], capture_output=True, check=True, timeout=30
+    )
+    return re.search(rb"(?<!\S)--device(?:\s|=|$)", help_text.stdout + b"\n" + help_text.stderr) is not None
 
 
 def image_extension(image):
     return ".png" if image.startswith(PNG_SIGNATURE) else ".jpg"
 
 
-def run_sharp(image):
+def run_sharp(image, device="cpu"):
+    command = sharp_command()
+    supports_device = sharp_supports_device(tuple(command))
+    if not supports_device and platform.system() == "Darwin":
+        raise RuntimeError("This SHARP CLI cannot enforce the selected device on macOS; install a version with --device")
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
         source = root / f"room{image_extension(image)}"
         source.write_bytes(image)
         output = root / "out"
         output.mkdir()
-        command = sharp_command() + ["predict", "-i", str(source), "-o", str(output)]
-        subprocess.run(command, check=True, cwd=root, capture_output=True)
+        command.extend(["predict", "-i", str(source), "-o", str(output)])
+        if supports_device:
+            command.extend(["--device", device])
+        done = subprocess.run(command, check=True, cwd=root, capture_output=True)
         found = sorted(output.rglob("*.ply"))
         if not found:
-            raise RuntimeError("sharp wrote no .ply file")
+            raise RuntimeError(f"sharp wrote no .ply file; stderr={done.stderr!r}")
         return found[0].read_bytes()
 
 
@@ -176,9 +187,15 @@ def fuse_frames(depth, intrinsics, extrinsics, images, limit=MAX_POINTS):
 
 @cache
 def load_da3(device):
+    import torch
     from depth_anything_3.api import DepthAnything3
 
-    return DepthAnything3.from_pretrained(DA3_MODEL).to(device=device)
+    class FullPrecisionDepthAnything3(DepthAnything3):
+        @torch.inference_mode()
+        def forward(self, *args, **kwargs):
+            return self.model(*args, **kwargs)
+
+    return FullPrecisionDepthAnything3.from_pretrained(DA3_MODEL).to(device=device, dtype=torch.float32).eval()
 
 
 def run_da3_on(device):
@@ -198,10 +215,10 @@ def run_da3_on(device):
     return run
 
 
-def detect_engines():
-    device = detect_device()
+def detect_engines(requested="auto"):
+    device = detect_device(requested)
     return Engines(
-        sharp=run_sharp if detect_sharp() else None,
+        sharp=partial(run_sharp, device=device) if detect_sharp() else None,
         da3=run_da3_on(device) if detect_da3() else None,
         outpaint=None,
         device=device,
@@ -361,11 +378,13 @@ class RoomHandler(BaseHTTPRequestHandler):
             body = multipart_image(self.headers["Content-Type"], body)
         return (400, None) if not body else (200, body)
 
-    def run_locked(self, runner, *args):
+    def run_locked(self, engine, runner, *args):
         with self.server.lock:
+            started = time.monotonic_ns()
             try:
                 return runner(*args)
-            except Exception:
+            except Exception as error:
+                log_failure(engine, self.server.engines.device, started, error)
                 return None
 
     def handle_sharp(self):
@@ -383,8 +402,8 @@ class RoomHandler(BaseHTTPRequestHandler):
             return
         source = image
         if outpaint and engines.outpaint is not None:
-            source = self.run_locked(engines.outpaint, image, pad)
-        ply = source and self.run_locked(engines.sharp, source)
+            source = self.run_locked("outpaint", engines.outpaint, image, pad)
+        ply = source and self.run_locked("sharp", engines.sharp, source)
         self.reply_room(ply, "splat-ply", image_size(image))
 
     def handle_multiview(self):
@@ -400,7 +419,7 @@ class RoomHandler(BaseHTTPRequestHandler):
         if runner is None:
             self.reply_json(503, {"error": "da3 engine unavailable"})
             return
-        self.reply_room(self.run_locked(runner, frames), "points-ply", image_size(frames[0]))
+        self.reply_room(self.run_locked("da3", runner, frames), "points-ply", image_size(frames[0]))
 
     def reply_room(self, ply, room_format, size):
         if ply is None:
@@ -423,8 +442,9 @@ def make_server(engines, port=DEFAULT_PORT):
 def main():
     parser = argparse.ArgumentParser(description="Run local 3D room models on this computer.")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="Specify the loopback port.")
+    parser.add_argument("--device", choices=DEVICES, default="auto", help="Select the SHARP and DA3 device.")
     args = parser.parse_args()
-    with make_server(detect_engines(), args.port) as server:
+    with make_server(detect_engines(args.device), args.port) as server:
         try:
             server.serve_forever()
         except KeyboardInterrupt:

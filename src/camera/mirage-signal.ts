@@ -102,12 +102,14 @@ function boosted(hand: TrackedHand, confidence: number): TrackedHand {
 export function refineWithMirage(
   hands: readonly TrackedHand[],
   result: MirageResult | undefined,
+  boostOnly = false,
 ): readonly TrackedHand[] {
   const boxes = trusted(result);
   if (boxes.length === 0) return hands;
   return hands.flatMap((hand) => {
     const confidence = support(hand, boxes);
-    return confidence > 0 ? [boosted(hand, confidence)] : [];
+    if (confidence > 0) return [boosted(hand, confidence)];
+    return boostOnly ? [hand] : [];
   });
 }
 

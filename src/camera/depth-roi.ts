@@ -95,20 +95,23 @@ function select(raster: Raster, box: Bounds, adaptive: boolean) {
 
 export function depthScheduler(initialMode: RefreshMode = "auto") {
   let mode = initialMode;
+  let supportsCrop = true;
   let last = -Infinity;
   let full = -Infinity;
   let previous: Uint8Array | undefined;
   let active = bounds();
   function reset() {
+    supportsCrop = true;
     last = full = -Infinity;
     previous = undefined;
     active = bounds();
   }
   function observe(raster: Raster) {
-    if (mode === "auto") previous = motion(active, raster, previous);
+    if (mode === "auto" && supportsCrop)
+      previous = motion(active, raster, previous);
   }
   function adaptive(atMs: number, learned: boolean) {
-    return mode === "auto" && learned && atMs - full < 5000;
+    return mode === "auto" && supportsCrop && learned && atMs - full < 5000;
   }
   function next(
     raster: Raster,
@@ -129,7 +132,18 @@ export function depthScheduler(initialMode: RefreshMode = "auto") {
     mode = next;
     reset();
   }
-  return { reset, observe, next, setRefreshMode, refreshMode: () => mode };
+  function rejectCrop() {
+    supportsCrop = false;
+    full = last;
+  }
+  return {
+    reset,
+    observe,
+    next,
+    rejectCrop,
+    setRefreshMode,
+    refreshMode: () => mode,
+  };
 }
 
 export function cropRaster(frame: Raster, rect: PixelRect): Raster {

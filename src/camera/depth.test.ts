@@ -35,3 +35,31 @@ it("drops the current depth data and cloud when paused", async () => {
   expect(observations.depth(100)).toBeUndefined();
   expect(observations.read(camera, 100)).toBeUndefined();
 });
+
+it.each(["short", "nonfinite"])(
+  "backs off from failure time for a %s response",
+  async (kind) => {
+    const good = new Float32Array(depthWidth * depthHeight).fill(0.5);
+    const malformed = kind === "short" ? good.slice(1) : good.with(7, NaN);
+    const pending = Promise.withResolvers<typeof good>();
+    const infer = vi
+      .fn(() => Promise.resolve(good))
+      .mockReturnValueOnce(pending.promise);
+    let now = 100;
+    const store = videoObservations(infer, false, () => now);
+    const camera = nominal();
+    const request = store.submit(raster, frame(now), camera);
+    now = 1050;
+    pending.resolve(malformed);
+    await request;
+    expect(store.status(camera, now)).toBe("unavailable");
+    expect(store.depth(now)).toBeUndefined();
+    now += 2999;
+    await store.submit(raster, frame(now), camera);
+    expect(infer).toHaveBeenCalledOnce();
+    now++;
+    await store.submit(raster, frame(now), camera);
+    expect(infer).toHaveBeenCalledTimes(2);
+    expect(store.status(camera, now)).toBe("calibrating");
+  },
+);

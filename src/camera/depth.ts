@@ -2,6 +2,7 @@ import {
   palmColor,
   pointCloud,
   type DepthFrame,
+  type PixelCloud,
   type PixelRect,
   type PointCloud,
   type Raster,
@@ -9,7 +10,13 @@ import {
 import type { Camera } from "../world/camera";
 import type { Output } from "../tracking/session";
 import { handScan } from "../hands3d/scan";
-import { alignDepth, handSizes } from "../world/alignment";
+import {
+  alignDepth,
+  depthAnchors,
+  depthTimeoutMs,
+  handSizes,
+  liveDepth,
+} from "../world/alignment";
 import { cameraMoved, environmentCloud } from "../world/environment-cloud";
 import { lift } from "../world/lift";
 import {
@@ -25,6 +32,38 @@ import type { HandFrame, TrackedHand } from "./types";
 
 export const depthWidth = 259;
 export const depthHeight = 147;
+
+type Submission = {
+  captureId: number;
+  capturedAtMs: number;
+  raster: Raster;
+  frame: HandFrame;
+  camera?: Camera;
+  pose?: Output;
+};
+
+export type DepthPair = Required<Submission> & {
+  data: DepthFrame;
+  aligned: Output;
+  pixels: PixelCloud;
+  mask: Uint8Array;
+};
+
+export type PublishDepth = (pair: DepthPair, cloud: PointCloud) => void;
+
+type DepthEnvironment = Omit<ReturnType<typeof environmentCloud>, "update"> & {
+  submit: (pair: DepthPair, publish: PublishDepth) => void;
+};
+
+function immediateEnvironment(): DepthEnvironment {
+  const scene = environmentCloud();
+  return {
+    ...scene,
+    submit(pair, publish) {
+      publish(pair, scene.update(pair.camera, pair.pixels, pair.mask));
+    },
+  };
+}
 
 export type DepthMap = {
   width: number;
@@ -70,22 +109,35 @@ export async function inferDepth(frame: Raster) {
   return new Float32Array(await result.arrayBuffer());
 }
 
-function cropRejected(error: unknown) {
-  return error instanceof UnsupportedCrop || error instanceof TypeError;
+type InferDepth = (input: Raster) => Promise<DepthFrame["inverse"]>;
+
+async function predict(infer: InferDepth, input: Raster) {
+  const inverse = await infer(input);
+  if (
+    inverse.length !== input.width * input.height ||
+    !inverse.every(Number.isFinite)
+  )
+    throw new Error("Invalid depth response");
+  return inverse;
 }
 
 async function captureDepth(
-  infer: typeof inferDepth,
+  infer: InferDepth,
   raster: Raster,
+  rejectCrop: () => boolean,
   rect?: PixelRect,
 ) {
   const input = rect ? cropRaster(raster, rect) : raster;
   try {
-    const inverse = await infer(input);
+    const inverse = await predict(infer, input);
     return { input, inverse, rect };
   } catch (error) {
-    if (!rect || !cropRejected(error)) throw error;
-    return { input: raster, inverse: await infer(raster), rect: undefined };
+    if (!(error instanceof UnsupportedCrop) || !rejectCrop()) throw error;
+    return {
+      input: raster,
+      inverse: await predict(infer, raster),
+      rect: undefined,
+    };
   }
 }
 
@@ -108,40 +160,83 @@ function registeredFrame(frame: HandFrame, camera?: Camera) {
   return { ...frame, hands };
 }
 
+function liftedPose(frame: HandFrame, camera: Camera): Output {
+  return {
+    camera,
+    registered: true,
+    t: frame.atMs,
+    hands: frame.hands.map((hand) => lift(camera, hand)),
+    held: [],
+    changes: [],
+    calibration: null,
+    drift: false,
+  };
+}
+
+function registrationChanged(previous: Camera, next: Camera) {
+  return (
+    previous.width !== next.width ||
+    previous.height !== next.height ||
+    previous.halfFov !== next.halfFov ||
+    cameraMoved(previous, next)
+  );
+}
+
+function pendingChanged(
+  token: Submission | undefined,
+  camera: Camera,
+  raster: Raster,
+) {
+  if (!token?.camera) return false;
+  return (
+    registrationChanged(token.camera, camera) ||
+    token.raster.width !== raster.width ||
+    token.raster.height !== raster.height
+  );
+}
+
+function mismatched(camera?: Camera, pose?: Output) {
+  if (!camera || !pose) return false;
+  return !pose.registered || pose.camera !== camera;
+}
+
 export function videoObservations(
-  infer?: typeof inferDepth,
+  infer?: InferDepth,
   debug = false,
   nowMs = () => performance.now(),
   initialMode: RefreshMode = "auto",
   sharedScan?: ReturnType<typeof handScan>,
+  environment: DepthEnvironment = immediateEnvironment(),
 ) {
   const scan = sharedScan ?? handScan();
   let preview = false;
   let refreshes: number[] = [];
-  const environment = environmentCloud();
   const scheduler = depthScheduler(initialMode);
-  let supportsCrop = true;
+  const anchors = depthAnchors();
   let baseline: Baseline | undefined;
   const sizes = handSizes();
-  let pending: { camera?: Camera } | undefined;
+  let captureId = 0;
+  let pending: Submission | undefined;
   let current: Camera | undefined;
   let due = 0;
+  let lastResponseMs: number | undefined;
   let raw: (DepthMap & { atMs: number }) | undefined;
-  let latest:
-    { cloud: PointCloud; frame: HandFrame; readyAtMs: number } | undefined;
+  let latest: { cloud: PointCloud; readyAtMs: number } | undefined;
   let unavailable = false;
   let active = true;
-  let unaligned: Camera | undefined;
+  let unaligned = false;
   function reset() {
     environment.reset();
     scheduler.reset();
+    anchors.clear();
     baseline = undefined;
     refreshes = [];
     pending = undefined;
     current = undefined;
     latest = undefined;
+    lastResponseMs = undefined;
     raw = undefined;
-    unaligned = undefined;
+    unaligned = false;
     unavailable = false;
     due = 0;
   }
@@ -150,43 +245,66 @@ export function videoObservations(
     baseline = undefined;
     latest = undefined;
   }
+  function publish(
+    { pose, aligned, capturedAtMs }: DepthPair,
+    cloud: PointCloud,
+  ) {
+    const readyAtMs = nowMs();
+    if (!liveDepth(capturedAtMs, readyAtMs)) return;
+    anchors.update(pose, aligned, capturedAtMs, readyAtMs);
+    latest = { cloud, readyAtMs };
+  }
+  function fit(
+    token: Submission,
+    camera: Camera,
+    data: DepthFrame,
+    pixels: PixelCloud,
+    mask: Uint8Array,
+  ) {
+    const { frame } = token;
+    const pose = token.pose ?? liftedPose(frame, camera);
+    const aligned = alignDepth(
+      pose,
+      pixels,
+      frame,
+      sizes,
+      token.pose ? undefined : scan,
+    ) as Output;
+    environment.submit(
+      { ...token, camera, pose, aligned, data, pixels, mask },
+      publish,
+    );
+  }
   function calibrate(
+    token: Submission,
     data: DepthFrame,
     mask: Uint8Array,
-    frame: HandFrame,
-    camera: Camera,
     rect?: PixelRect,
   ) {
+    const { camera } = token;
+    if (!camera) return;
     const crop =
       rect && baseline ? { rect, depthOf: baseline.depthOf } : undefined;
     const pixels = pointCloud(camera, data, mask, crop);
     if (!pixels?.positionsMm.length) {
-      unaligned = camera;
+      unaligned = true;
       miss();
       return;
     }
     baseline = { data, depthOf: pixels.depthOf };
-    const cloud = environment.update(camera, pixels, mask);
-    unaligned = undefined;
-    latest = { cloud, frame, readyAtMs: nowMs() };
+    unaligned = false;
+    fit(token, camera, data, pixels, mask);
   }
-  function receive(
-    raster: Raster,
-    sample: Capture,
-    frame: HandFrame,
-    camera?: Camera,
-  ) {
+  function receive(token: Submission, sample: Capture) {
+    const { raster, frame } = token;
     const { width, height } = raster;
-    const { input, inverse, rect } = sample;
-    unavailable = inverse.length !== input.width * input.height;
-    if (unavailable) {
-      miss();
-      return;
-    }
+    const { rect } = sample;
+    unavailable = false;
     const mask = handMask(raster, frame.hands);
     const data = restore(sample, mask, baseline);
     const roi = rect && normalizedRoi(rect, raster);
     const atMs = nowMs();
+    lastResponseMs = atMs;
     refreshes = refreshes.filter((t) => atMs - t < 1000);
     refreshes.push(atMs);
     raw = {
@@ -197,48 +315,56 @@ export function videoObservations(
       atMs,
       hz: refreshes.length,
     };
-    if (camera) calibrate(data, mask, frame, camera, rect);
+    calibrate(token, data, mask, rect);
   }
   function adaptive(camera?: Camera) {
-    return !!camera && !!baseline && environment.learned() && supportsCrop;
+    return !!camera && !!baseline && environment.learned();
   }
   function plan(raster: Raster, frame: HandFrame, camera?: Camera) {
     scheduler.observe(raster);
-    if (pending || frame.atMs < due) return;
+    if (pending || nowMs() < due) return;
     return scheduler.next(raster, frame, adaptive(camera));
   }
-  function accept(sample: Capture, requested?: PixelRect) {
-    if (requested && !sample.rect) supportsCrop = false;
-    return !sample.rect || scheduler.refreshMode() === "auto";
-  }
-  function fail(token: { camera?: Camera }, atMs: number) {
+  function fail(token: Submission) {
     if (token !== pending) return;
     miss();
+    if (!debug) raw = undefined;
     unavailable = true;
-    due = atMs + 3000;
+    due = nowMs() + 3000;
   }
   async function request(
-    infer: typeof inferDepth,
-    raster: Raster,
-    frame: HandFrame,
+    infer: InferDepth,
+    token: Submission,
     rect?: PixelRect,
-    camera?: Camera,
   ) {
-    const token = (pending = { camera });
+    pending = token;
+    lastResponseMs ??= nowMs();
+    function valid() {
+      return token === pending && liveDepth(token.capturedAtMs, nowMs());
+    }
+    function rejectCrop() {
+      if (!rect || !valid()) return false;
+      scheduler.rejectCrop();
+      return true;
+    }
     try {
-      const result = await captureDepth(infer, raster, rect);
-      if (token === pending && accept(result, rect))
-        receive(raster, result, frame, camera);
+      const result = await captureDepth(infer, token.raster, rejectCrop, rect);
+      if (valid()) receive(token, result);
     } catch {
-      fail(token, frame.atMs);
+      fail(token);
     } finally {
       if (token === pending) pending = undefined;
     }
   }
+  function changed(camera: Camera, raster: Raster) {
+    if (environment.changed(camera, raster)) return true;
+    if (current && registrationChanged(current, camera)) return true;
+    if (!current && pending) return true;
+    return pendingChanged(pending, camera, raster);
+  }
   function register(camera: Camera | undefined, raster: Raster) {
-    if (camera && environment.changed(camera, raster)) reset();
-    if (camera && pending?.camera && cameraMoved(pending.camera, camera))
-      reset();
+    if (current && !camera) reset();
+    if (camera && changed(camera, raster)) reset();
     current = camera;
   }
   function sample(raster: Raster, hand: TrackedHand, ms: number) {
@@ -249,53 +375,83 @@ export function videoObservations(
     if (color !== undefined) scan.tint(id, color, hand.playerId);
   }
   function rescan() {
+    reset();
     sizes.clear();
     scan.rescan();
   }
   function canCapture(camera?: Camera) {
     return active && (camera !== undefined || preview || debug);
   }
-  async function submit(raster: Raster, source: HandFrame, camera?: Camera) {
+  function observe(raster: Raster, source: HandFrame, camera?: Camera) {
     register(camera, raster);
     const frame = registeredFrame(source, camera);
     if (scan.scanning())
       for (const hand of frame.hands) sample(raster, hand, frame.atMs);
+    return frame;
+  }
+  async function submit(
+    raster: Raster,
+    source: HandFrame,
+    camera?: Camera,
+    pose?: Output,
+  ) {
+    if (mismatched(camera, pose)) return;
+    if (infer && !liveDepth(source.atMs, nowMs())) return;
+    const frame = observe(raster, source, camera);
     if (!infer || !canCapture(camera)) return;
     const pass = plan(raster, frame, camera);
-    if (pass) await request(infer, raster, frame, pass.rect, camera);
+    if (!pass) return;
+    const token = structuredClone({
+      captureId: ++captureId,
+      capturedAtMs: frame.atMs,
+      raster,
+      frame,
+      camera,
+      pose,
+    });
+    await request(infer, token, pass.rect);
   }
   function setActive(on: boolean) {
+    if (on === active) return;
     active = on;
-    if (on) return;
-    pending = undefined;
-    refreshes = [];
-    raw = undefined;
-    latest = undefined;
+    if (!on) reset();
+  }
+  function dynamic(now: number) {
+    if (latest && liveDepth(latest.readyAtMs, now)) return latest;
   }
   function read(camera: Camera | undefined, now: number) {
     if (!active || !camera || camera !== current) return;
-    if (!latest) return environment.background();
-    const age = now - latest.readyAtMs;
-    if (age < 0) return;
-    return age <= 3000 ? latest.cloud : environment.background();
+    if (latest && now < latest.readyAtMs) return;
+    return dynamic(now)?.cloud ?? environment.background();
   }
   function status(camera: Camera | undefined, now: number) {
-    if (read(camera, now)) return "ready";
     if (unavailable) return "unavailable";
     if (!camera) return "unregistered";
-    return unaligned === camera ? "calibrating" : "waiting";
+    if (!active || camera !== current) return "waiting";
+    return liveStatus(now);
+  }
+  function liveStatus(now: number) {
+    if (lastResponseMs !== undefined && now - lastResponseMs > depthTimeoutMs)
+      return "delayed";
+    if (dynamic(now)) return "ready";
+    return unaligned ? "calibrating" : "waiting";
   }
   function align(output: Output | undefined, now: number) {
-    const cloud = read(output?.camera, now);
-    const frame = latest?.frame;
-    const age = now - (frame?.atMs ?? -Infinity);
-    const fresh = age >= 0 && age <= 500;
-    return alignDepth(output, fresh ? cloud : undefined, frame, sizes, scan);
+    const live = alignDepth(
+      output,
+      undefined,
+      undefined,
+      pending ? new Map(sizes) : sizes,
+      scan,
+    );
+    if (!live?.registered || live.camera !== current) return live;
+    return anchors.apply(live, now);
   }
   function depth(now: number) {
-    if (raw && now >= raw.atMs && now - raw.atMs <= 1500) return raw;
+    if (raw && liveDepth(raw.atMs, now)) return raw;
   }
   function setRefreshMode(next: RefreshMode) {
+    if (scheduler.refreshMode() !== next) pending = undefined;
     scheduler.setRefreshMode(next);
     if (next === "full" && raw?.roi) raw = { ...raw, roi: undefined };
   }

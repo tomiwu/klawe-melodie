@@ -4,7 +4,7 @@ import type { InputSignals } from "../signal/input-signals";
 import type { VisionClient, VisionModel } from "./local-vision-client";
 import { keyBoxes } from "./visual-cues";
 import { keyboardRoi, refineWithMirage, type Box } from "./mirage-signal";
-import { withPose } from "./wilor-signal";
+import { withPose, type WilorResult } from "./wilor-signal";
 import type { HandFrame } from "./types";
 
 const CHUNK = 0x8000;
@@ -33,27 +33,49 @@ export function localVision(
       known = { camera, roi: keyboardRoi(keyBoxes(camera)) };
     return known.roi;
   }
-  function offer(raster: Raster, camera: Camera | undefined) {
-    if (client.mirage.status() === "off" && client.wilor.status() === "off")
-      return;
-    const body = encodeFrame(raster, roiFor(camera));
-    client.mirage.submit(body);
-    client.wilor.submit(body);
+  function offer(
+    raster: Raster,
+    camera: Camera | undefined,
+    capturedAtMs: number,
+    paired: boolean,
+  ) {
+    let body: string | undefined;
+    const encode = () => (body ??= encodeFrame(raster, roiFor(camera)));
+    client.mirage.submit(encode, capturedAtMs);
+    if (!paired) client.wilor.submit(encode, capturedAtMs);
   }
   function process(
     raster: Raster | undefined,
     frame: HandFrame,
     camera?: Camera,
+    paired = false,
   ): HandFrame {
+    if (raster) offer(raster, camera, frame.atMs, paired);
     if (frame.hands.length === 0) return frame;
-    if (raster) offer(raster, camera);
     const at = now();
-    const refined = refineWithMirage(frame.hands, client.mirage.read(at));
-    const posed = withPose(refined, client.wilor.read(at));
+    const refined = refineWithMirage(
+      frame.hands,
+      client.mirage.read(at, frame.atMs),
+      paired,
+    );
+    const posed = paired
+      ? refined
+      : withPose(refined, client.wilor.read(at, frame.atMs));
     return posed === frame.hands ? frame : { ...frame, hands: posed };
   }
   return {
     process,
+    refine(
+      raster: Raster,
+      capturedAtMs: number,
+      receive: (result: WilorResult) => void,
+    ) {
+      return client.wilor.submit(
+        () => encodeFrame(raster, undefined),
+        capturedAtMs,
+        receive,
+      );
+    },
     sync(state: Pick<InputSignals, "mirageModel" | "wilorModel">) {
       client.mirage.setEnabled(state.mirageModel);
       client.wilor.setEnabled(state.wilorModel);

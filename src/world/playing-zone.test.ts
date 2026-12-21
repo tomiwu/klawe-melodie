@@ -30,7 +30,7 @@ function hand(
 it.each([
   { x: -459, y: 0, z: -136 },
   { x: 459, y: 240, z: 140 },
-  { x: 0, y: 60, z: 130 },
+  { x: 0, y: 60, z: 167.31230907683042 },
 ])("admits a palm at $x, $y, $z mm", (p) => {
   expect(overKeys(p, false)).toBe(true);
 });
@@ -40,23 +40,24 @@ it.each([
   { x: -470 },
   { y: -10 },
   { y: 250 },
-  { z: 150 },
+  { z: 215 },
   { z: -145 },
 ])("applies hysteresis at %o", (p) => {
   const border = hand(p);
   const entered = playingZone(new Map(), [hand()], 0);
   expect(playingZone(new Map(), [border], 0).size).toBe(0);
   expect(playingZone(entered, [border], 200).size).toBe(1);
-  expect(playingZone(entered, [border], 221).size).toBe(0);
+  expect(playingZone(entered, [border], 699).size).toBe(1);
+  expect(playingZone(entered, [border], 700).size).toBe(0);
 });
 
 it.each([
-  { x: 490 },
-  { x: -490 },
+  { x: 510 },
+  { x: -510 },
   { y: -220 },
-  { y: 270 },
-  { z: 175 },
-  { z: -165 },
+  { y: 290 },
+  { z: 225 },
+  { z: -185 },
   { x: NaN },
 ])(
   "removes a detected hand outside the playing area immediately at %o",
@@ -84,10 +85,10 @@ it("keeps independent grace timers for multiple hands and players", () => {
   const back = playingZone(lost, [a, { ...c, state: "stale" }], 270);
   expect(back.size).toBe(3);
   expect(back.get(handKey(a))?.hand).toBe(a);
-  const after = playingZone(back, [], 271);
+  const after = playingZone(back, [], 750);
   expect(after.has(handKey(c))).toBe(false);
   expect(after.size).toBe(2);
-  expect(playingZone(after, [], 341).size).toBe(1);
+  expect(playingZone(after, [], 820).size).toBe(1);
   expect(playingZone(after, [], 0).size).toBe(0);
 });
 
@@ -108,18 +109,18 @@ it("gates before the filter bounds or coasts an off-keyboard pose", () => {
   expect(render(20, hand()).visibility.R).toBeGreaterThan(0);
   expect(pipeline.update(undefined, 60).output?.hands).toHaveLength(1);
   expect(render(100).output?.hands).toHaveLength(1);
-  expect(render(241).output?.hands).toHaveLength(0);
-  expect(render(250, hand()).visibility.R).toBeGreaterThan(0);
-  expect(render(260, hand({ y: -100 })).visibility.R).toBe(0);
-  expect(render(280).output?.hands).toHaveLength(0);
+  expect(render(720).output?.hands).toHaveLength(0);
+  expect(render(750, hand()).visibility.R).toBeGreaterThan(0);
+  expect(render(760, hand({ y: -100 })).visibility.R).toBe(0);
+  expect(render(780).output?.hands).toHaveLength(0);
   const group = [
     hand(),
     hand({ x: 100 }, "two"),
     hand({ x: 200 }, "two", "extra"),
   ];
-  expect(render(300, ...group).output?.hands).toHaveLength(3);
+  expect(render(800, ...group).output?.hands).toHaveLength(3);
   expect(
-    render(320, hand({ y: -100 })).output?.hands.map((h) => h.playerId),
+    render(820, hand({ y: -100 })).output?.hands.map((h) => h.playerId),
   ).toEqual(["two", "two"]);
-  expect(pipeline.update(undefined, 550).output).toBeUndefined();
+  expect(pipeline.update(undefined, 1500).output).toBeUndefined();
 });

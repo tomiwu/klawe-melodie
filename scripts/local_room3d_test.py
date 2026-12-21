@@ -2,10 +2,13 @@ import base64
 import http.client
 import json
 import struct
+import subprocess
 import sys
 import unittest
 from pathlib import Path
 from threading import Thread
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -218,23 +221,22 @@ class SharpTest(ServerCase):
         self.assertEqual(self.post_image("/room/sharp?pad=9", kind="text/plain")[0], 415)
 
     def test_reports_runner_failure(self):
-        server_engines = self.server.engines
-        self.server.engines = room.Engines(failing_runner, None, None, "cpu")
-        try:
+        error = subprocess.CalledProcessError(1, ["sharp"], stderr=b"model failure\n\x1b")
+        engines = room.Engines(sharp=Mock(side_effect=error))
+        with patch.object(self.server, "engines", engines), self.assertLogs(level="ERROR") as logs:
             status, _, body = self.post_image()
-        finally:
-            self.server.engines = server_engines
         self.assertEqual(status, 500)
         self.assertEqual(json.loads(body), {"error": "inference failed"})
+        self.assertIn("engine=sharp device=cpu", logs.output[0])
+        self.assertIn("Traceback", logs.output[0])
+        self.assertIn(r"model failure\n\x1b", logs.output[0])
 
     def test_reports_outpaint_failure(self):
-        server_engines = self.server.engines
-        self.server.engines = room.Engines(sharp_runner, None, failing_runner, "cpu")
-        try:
+        engines = room.Engines(sharp=sharp_runner, outpaint=failing_runner)
+        with patch.object(self.server, "engines", engines), self.assertLogs(level="ERROR") as logs:
             status, _, _ = self.post_image("/room/sharp?outpaint=1")
-        finally:
-            self.server.engines = server_engines
         self.assertEqual(status, 500)
+        self.assertIn("engine=outpaint", logs.output[0])
 
 
 class MissingSharpTest(ServerCase):
@@ -278,13 +280,12 @@ class MultiviewTest(ServerCase):
         self.assertEqual(self.call("POST", "/room/multiview", b"{}", {"Content-Type": "text/plain"})[0], 415)
 
     def test_reports_runner_failure(self):
-        server_engines = self.server.engines
-        self.server.engines = room.Engines(None, failing_runner, None, "cpu")
-        try:
+        engines = room.Engines(da3=failing_runner)
+        with patch.object(self.server, "engines", engines), self.assertLogs(level="ERROR") as logs:
             status, _, _ = self.post_frames(self.encode(2))
-        finally:
-            self.server.engines = server_engines
         self.assertEqual(status, 500)
+        self.assertIn("engine=da3", logs.output[0])
+        self.assertIn("RuntimeError: boom", logs.output[0])
 
 
 class MissingDa3Test(ServerCase):
@@ -306,6 +307,97 @@ class PlyWriterTest(unittest.TestCase):
 
     def test_writes_empty_cloud(self):
         self.assertTrue(room.write_binary_rgb_ply([], []).endswith(b"end_header\n"))
+
+
+class DeviceTest(unittest.TestCase):
+    def test_mps_requires_native_apple_silicon_even_if_explicit(self):
+        torch = Mock()
+        torch.backends.mps.is_available.return_value = True
+        with patch.dict(sys.modules, {"torch": torch}):
+            for system, machine in [("Darwin", "x86_64"), ("Linux", "arm64"), ("Linux", "x86_64")]:
+                with patch("platform.system", return_value=system), patch("platform.machine", return_value=machine):
+                    self.assertEqual(room.detect_device(), "cpu")
+                    with self.assertLogs(level="WARNING"):
+                        self.assertEqual(room.detect_device("mps"), "cpu")
+        torch.backends.mps.is_available.assert_not_called()
+
+    @patch("platform.system", return_value="Darwin")
+    @patch("platform.machine", return_value="arm64")
+    def test_apple_silicon_requires_available_mps_backend(self, machine, system):
+        torch = Mock()
+        with patch.dict(sys.modules, {"torch": torch}):
+            self.assertEqual(room.detect_device("cpu"), "cpu")
+            torch.backends.mps.is_available.assert_not_called()
+            torch.backends.mps.is_available.return_value = True
+            self.assertEqual(room.detect_device(), "mps")
+            self.assertEqual(room.detect_device("mps"), "mps")
+            torch.backends.mps.is_available.return_value = False
+            self.assertEqual(room.detect_device(), "cpu")
+            with self.assertLogs(level="WARNING"):
+                self.assertEqual(room.detect_device("mps"), "cpu")
+            torch.backends.mps.is_available.side_effect = RuntimeError("broken backend")
+            with self.assertLogs(level="ERROR"):
+                self.assertEqual(room.detect_device(), "cpu")
+        with patch.dict(sys.modules, {"torch": None}):
+            self.assertEqual(room.detect_device(), "cpu")
+
+    def test_sharp_predict_forwards_selected_device_and_probes_only_once(self):
+        def run(command, **kwargs):
+            if "--help" in command:
+                return subprocess.CompletedProcess(command, 0, b"  --device TEXT  Device to run on.", b"")
+            (Path(command[command.index("-o") + 1]) / "room.ply").write_bytes(PLY)
+            return subprocess.CompletedProcess(command, 0, b"", b"")
+
+        self.addCleanup(room.sharp_supports_device.cache_clear)
+        with patch.object(room, "sharp_executable", return_value="/venv/bin/sharp"), patch(
+            "subprocess.run", side_effect=run
+        ) as invoke:
+            for device in ["cpu", "mps"]:
+                with patch.object(room, "detect_device", return_value=device):
+                    engines = room.detect_engines(device)
+                self.assertEqual(engines.sharp(PNG), PLY)
+                self.assertEqual(invoke.call_args.args[0][-2:], ["--device", device])
+            self.assertEqual(invoke.call_args_list[0].args[0], ["/venv/bin/sharp", "predict", "--help"])
+            self.assertEqual(invoke.call_count, 3)
+
+    def test_legacy_sharp_cannot_auto_select_mps_on_mac(self):
+        with patch("platform.system", return_value="Darwin"), patch.object(
+            room, "sharp_supports_device", return_value=False
+        ), patch("subprocess.run") as run:
+            with self.assertRaisesRegex(RuntimeError, "--device"):
+                room.run_sharp(PNG)
+            run.assert_not_called()
+
+    def test_da3_bypasses_cuda_probe_and_autocast_without_patching_torch(self):
+        class DepthAnything3:
+            @classmethod
+            def from_pretrained(cls, name):
+                return cls()
+
+            def to(self, **kwargs):
+                self.options = kwargs
+                return self
+
+            def eval(self):
+                return self
+
+            def forward(self, *args, **kwargs):
+                raise AssertionError("CUDA precision probe on CPU")
+
+            def model(self, image, **kwargs):
+                return image, kwargs
+
+        torch = Mock()
+        torch.inference_mode.return_value = lambda function: function
+        api = SimpleNamespace(DepthAnything3=DepthAnything3)
+        self.addCleanup(room.load_da3.cache_clear)
+        with patch.dict(sys.modules, {"torch": torch, "depth_anything_3.api": api}):
+            model = room.load_da3("cpu")
+            self.assertEqual(model.options, {"device": "cpu", "dtype": torch.float32})
+            self.assertEqual(model.forward("image", infer_gs=False), ("image", {"infer_gs": False}))
+        torch.inference_mode.assert_called_once()
+        torch.autocast.assert_not_called()
+        torch.cuda.is_bf16_supported.assert_not_called()
 
 
 class HelperTest(unittest.TestCase):

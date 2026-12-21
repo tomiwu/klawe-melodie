@@ -117,7 +117,8 @@ it("includes the nearby room but clips distant points and uses only clear key an
 it("shows only the environment if a live depth request fails or expires", async () => {
   const raster = scene();
   const infer = vi.fn().mockResolvedValue(raster.inverse);
-  const store = videoObservations(infer, false, () => 1000);
+  let now = 1000;
+  const store = videoObservations(infer, false, () => now);
   for (const atMs of [100, 300, 500])
     await store.submit(raster, { atMs, hands: [] }, camera);
   raster.rgba[4 * middle] = 222;
@@ -127,14 +128,17 @@ it("shows only the environment if a live depth request fails or expires", async 
   expect(cloud?.rgb.includes(222)).toBe(true);
   expect(cloud?.rgb.includes(180)).toBe(true);
   expect(store.read(camera, 4001)?.rgb.includes(222)).toBe(false);
+  expect(store.status(camera, 4001)).toBe("delayed");
   infer.mockRejectedValueOnce(Error());
   await store.submit(raster, { ...frame, atMs: 900 }, camera);
   const saved = store.read(camera, 1100);
   expect(saved?.rgb.includes(180)).toBe(true);
   expect(saved?.rgb.includes(222)).toBe(false);
   expect(saved?.heightAt(center)).toBeUndefined();
+  expect(store.status(camera, 1100)).toBe("unavailable");
   const next = { ...camera, center: { ...camera.center, z: -470 } };
   infer.mockResolvedValueOnce(new Float32Array(width * height));
+  now = 1100;
   await store.submit(raster, { ...frame, atMs: 1100 }, next);
   expect(store.read(next, 1200)).toBeUndefined();
   expect(store.read(camera, 1200)).toBeUndefined();
@@ -202,6 +206,28 @@ it.each([400, 404])(
   },
 );
 
+it("retries adaptive crops after a transient fetch error and a new baseline", async () => {
+  const raster = scene();
+  const infer = vi.fn().mockResolvedValue(raster.inverse);
+  let now = 360;
+  const store = videoObservations(infer, false, () => now);
+  for (const atMs of [0, 180, 360])
+    await store.submit(raster, { atMs, hands: [] }, camera);
+  now = 420;
+  infer.mockRejectedValueOnce(new TypeError("Offline"));
+  await store.submit(raster, { ...frame, atMs: now }, camera);
+  expect(infer).toHaveBeenCalledTimes(4);
+  expect(store.status(camera, now)).toBe("unavailable");
+  expect(store.read(camera, now)?.rgb.includes(180)).toBe(true);
+  now += 3000;
+  await store.submit(raster, { ...frame, atMs: now }, camera);
+  expect(store.status(camera, now)).toBe("ready");
+  now += 60;
+  infer.mockResolvedValueOnce(centerCrop(raster.inverse));
+  await store.submit(raster, { ...frame, atMs: now }, camera);
+  expect(store.depth(now)?.roi?.width).toBeCloseTo(42 / width);
+});
+
 it("discards an in-flight result on reset and permits immediate capture", async () => {
   const raster = scene();
   const infer = vi.fn().mockResolvedValue(raster.inverse);
@@ -221,7 +247,8 @@ it("discards an in-flight result on reset and permits immediate capture", async 
 it("keeps the latest hands across small registered adjustments but rejects a pending frame after a move", async () => {
   const raster = scene();
   const infer = vi.fn().mockResolvedValue(raster.inverse);
-  const store = videoObservations(infer, false, () => 3200);
+  let now = 100;
+  const store = videoObservations(infer, false, () => now);
   const pending = store.submit(raster, frame, camera);
   const next = { ...camera, center: { ...camera.center, x: 17 } };
   infer.mockRejectedValueOnce(Error());
@@ -229,10 +256,12 @@ it("keeps the latest hands across small registered adjustments but rejects a pen
   await pending;
   expect(store.read(next, 100)).toBeUndefined();
   expect(store.status(next, 100)).toBe("unavailable");
+  now = 3200;
   await store.submit(raster, { ...frame, atMs: 3200 }, next);
   const latest = store.read(next, 3200);
   expect(latest).toBeDefined();
   const adjusted = { ...next, center: { ...next.center, x: 18 } };
+  now = 3210;
   await store.submit(raster, { ...frame, atMs: 3210 }, adjusted);
   expect(store.read(adjusted, 3200)).toBe(latest);
 });
@@ -268,7 +297,7 @@ it("rejects a single foreground pixel and keeps MIDI intact", () => {
   expect(next).toBe(output);
 });
 
-it("keeps a slow result for three seconds after inference for the same camera", async () => {
+it("expires slow dynamic depth by response time for the same camera", async () => {
   const raster = scene();
   const infer = vi.fn().mockResolvedValue(raster.inverse);
   let now = 100;
@@ -283,29 +312,35 @@ it("keeps a slow result for three seconds after inference for the same camera", 
   await store.submit(raster, frame, camera);
   expect(infer).toHaveBeenCalledTimes(1);
   expect(store.read(camera, 1300)?.heightAt(center)).toBeCloseTo(40, 0);
-  expect(store.status(camera, 4300)).toBe("ready");
-  expect(store.status(camera, 4301)).toBe("waiting");
+  expect(store.status(camera, 3500)).toBe("ready");
+  expect(store.status(camera, 3501)).toBe("delayed");
   expect(store.color()).toBeUndefined();
   expect(store.read({ ...camera }, now)).toBeUndefined();
   expect(store.read(camera, 1299)).toBeUndefined();
-  expect(store.read(camera, 4301)).toBeUndefined();
+  expect(store.read(camera, 3501)).toBeUndefined();
 });
 
 it("reports a failed request, retries and clears the error after calibration", async () => {
   const raster = scene();
   const infer = vi.fn().mockResolvedValue(raster.inverse);
-  const store = videoObservations(infer, false, () => 4000);
+  let now = 1000;
+  const store = videoObservations(infer, false, () => now);
   infer.mockRejectedValueOnce(Error());
   await store.submit(raster, { atMs: 700, hands: [] }, camera);
   await store.submit(raster, { atMs: 1000, hands: [] }, camera);
   expect(infer).toHaveBeenCalledTimes(1);
   expect(store.status(camera, 1000)).toBe("unavailable");
   infer.mockResolvedValueOnce(new Float32Array(width * height));
+  now = 3999;
   await store.submit(raster, { ...frame, atMs: 3700 }, camera);
-  expect(store.status(camera, 3800)).toBe("calibrating");
-  expect(store.status({ ...camera }, 3800)).toBe("waiting");
-  await store.submit(raster, { ...frame, atMs: 3900 }, camera);
-  expect(store.status(camera, 4000)).toBe("ready");
+  expect(store.status(camera, now)).toBe("unavailable");
+  now = 4000;
+  await store.submit(raster, { ...frame, atMs: now }, camera);
+  expect(store.status(camera, now)).toBe("calibrating");
+  expect(store.status({ ...camera }, now)).toBe("waiting");
+  now = 4200;
+  await store.submit(raster, { ...frame, atMs: now }, camera);
+  expect(store.status(camera, now)).toBe("ready");
 });
 
 it("locks one player tone even when the camera label is reversed", async () => {

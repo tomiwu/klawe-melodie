@@ -123,6 +123,7 @@ it("drops a hand that lies outside every confident box", () => {
     hands: [{ box: [0.9, 0.9, 0.05, 0.05], confidence: 0.9 }],
   });
   expect(refineWithMirage([hand], far)).toEqual([]);
+  expect(refineWithMirage([hand], far, true)).toEqual([hand]);
 });
 
 it("uses the fingertips when a hand has no image joints", () => {

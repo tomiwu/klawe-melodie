@@ -8,7 +8,9 @@ export type Fetcher = (input: string, init: RequestInit) => Promise<Response>;
 
 export const DEFAULT_VISION_URL = "http://127.0.0.1:8767";
 const HOSTS = ["localhost", "127.0.0.1"];
-const TIMEOUT_MS = 1200;
+const HEALTH_MS = 2000;
+const COLD_MS = 20_000;
+const WARM_MS = 10_000;
 const RETRY_MS = 3000;
 const GAP_MS = 120;
 const FRESH_MS = 1500;
@@ -27,33 +29,51 @@ export function visionUrl(query: URLSearchParams) {
   return allowed(url) ? url.origin : DEFAULT_VISION_URL;
 }
 
-function requestInit(body: string | undefined): RequestInit {
+function requestInit(
+  signal: AbortSignal,
+  body: string | undefined,
+): RequestInit {
   const common: RequestInit = {
     redirect: "error",
     credentials: "omit",
     referrerPolicy: "no-referrer",
-    signal: AbortSignal.timeout(TIMEOUT_MS),
+    signal,
   };
   if (body === undefined) return { ...common, method: "GET" };
   const headers = { "Content-Type": "application/json" };
   return { ...common, method: "POST", headers, body };
 }
 
-type Call = (path: string, body?: string) => Promise<unknown>;
+type Call = (
+  path: string,
+  signal: AbortSignal,
+  body?: string,
+) => Promise<unknown>;
 
 function caller(origin: string, fetcher: Fetcher): Call {
-  return async (path, body) => {
-    const response = await fetcher(origin + path, requestInit(body));
+  return async (path, signal, body) => {
+    const response = await fetcher(origin + path, requestInit(signal, body));
     if (!response.ok) throw new Error("Local vision unavailable");
     const data: unknown = await response.json();
+    signal.throwIfAborted();
     return data;
   };
 }
 
-function healthy(value: unknown, model: VisionModel) {
-  if (!isRecord(value) || value["status"] !== "ok") return false;
+function health(value: unknown, model: VisionModel) {
+  if (!isRecord(value) || value["status"] !== "ok") return undefined;
   const entry = value[model];
-  return isRecord(entry) && entry["available"] === true;
+  if (!isRecord(entry) || entry["available"] !== true) return undefined;
+  return { warm: entry["ready"] === true };
+}
+
+function deadline(request: AbortController, ms: number) {
+  return AbortSignal.any([request.signal, AbortSignal.timeout(ms)]);
+}
+
+function usableAge(age: number, shapeOnly = false) {
+  if (!Number.isFinite(age) || age < 0) return false;
+  return shapeOnly || age <= FRESH_MS;
 }
 
 interface Latest<T> {
@@ -71,87 +91,117 @@ interface Deps<T> {
 
 function channel<T>(deps: Deps<T>) {
   let status: VisionStatus = "off";
-  let busy = false;
-  let epoch = 0;
-  let retryAt = 0;
+  let pending: AbortController | undefined;
+  let checking: AbortController | undefined;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let retryAt = Infinity;
+  let warm = false;
   let due = 0;
   let latest: Latest<T> | undefined;
+
   function set(next: VisionStatus) {
     if (status === next) return;
     status = next;
     deps.notify();
   }
+  function cancelRetry() {
+    clearTimeout(retry);
+    retry = undefined;
+    retryAt = Infinity;
+  }
   function fail() {
+    latest = undefined;
     retryAt = deps.now() + RETRY_MS;
+    retry = setTimeout(() => void probe(), RETRY_MS);
     set("offline");
   }
-  function settle(mine: number, ok: boolean) {
-    if (mine !== epoch) return;
-    if (ok) set("active");
-    else fail();
-  }
   async function probe() {
-    const mine = epoch;
-    const ok = await deps
-      .call("/health")
-      .then((value) => healthy(value, deps.model))
-      .catch(() => false);
-    settle(mine, ok);
-  }
-  function keep(parsed: T | undefined) {
-    latest =
-      parsed === undefined ? undefined : { value: parsed, atMs: deps.now() };
-  }
-  function apply(reply: { value: unknown } | undefined) {
-    keep(reply && deps.parse(reply.value));
-    if (!reply || unavailable(reply.value)) fail();
-    else set("active");
-  }
-  async function post(body: string) {
-    const mine = epoch;
-    busy = true;
-    const reply = await deps
-      .call(`/${deps.model}`, body)
-      .then((value) => ({ value }))
+    cancelRetry();
+    const request = new AbortController();
+    checking = request;
+    const model = await deps
+      .call("/health", deadline(request, HEALTH_MS))
+      .then((value) => health(value, deps.model))
       .catch(() => undefined);
-    if (mine !== epoch) return;
-    busy = false;
-    apply(reply);
+    if (request.signal.aborted) return;
+    checking = undefined;
+    if (!model) {
+      fail();
+      return;
+    }
+    warm = model.warm;
+    set("active");
+  }
+  function clear() {
+    pending?.abort();
+    pending = undefined;
+    due = 0;
+    latest = undefined;
+  }
+  function deliver(result: Latest<T>, receive?: (value: T) => void) {
+    const age = deps.now() - result.atMs;
+    latest = undefined;
+    if (!usableAge(age, !!receive)) return;
+    if (receive) receive(result.value);
+    else latest = result;
+  }
+  async function post(
+    body: string,
+    atMs: number,
+    receive?: (value: T) => void,
+  ) {
+    const request = new AbortController();
+    pending = request;
+    const signal = deadline(request, warm ? WARM_MS : COLD_MS);
+    const value = await deps
+      .call(`/${deps.model}`, signal, body)
+      .then((raw) => (unavailable(raw) ? undefined : deps.parse(raw)))
+      .catch(() => undefined);
+    if (request.signal.aborted) return;
+    pending = undefined;
+    if (value === undefined) {
+      fail();
+      return;
+    }
+    warm = true;
+    deliver({ value, atMs }, receive);
   }
   function ready(at: number) {
-    return status === "active" && !busy && at >= due;
-  }
-  function retrying(at: number) {
-    return status === "offline" && at >= retryAt;
+    if (at >= retryAt) void probe();
+    return status === "active" && !pending && at >= due;
   }
   return {
+    clear,
     status: () => status,
     setEnabled(on: boolean) {
       if (on === (status !== "off")) return;
-      epoch += 1;
-      busy = false;
-      latest = undefined;
+      clear();
+      checking?.abort();
+      cancelRetry();
       if (on) {
         set("connecting");
         void probe();
       } else set("off");
     },
-    submit(body: string) {
+    submit(
+      body: string | (() => string),
+      capturedAtMs = deps.now(),
+      receive?: (value: T) => void,
+    ) {
       const at = deps.now();
-      if (ready(at)) {
-        due = at + GAP_MS;
-        void post(body);
-      } else if (retrying(at)) {
-        retryAt = at + RETRY_MS;
-        void probe();
-      }
+      if (!ready(at)) return false;
+      if (!usableAge(at - capturedAtMs, !!receive)) return false;
+      due = at + GAP_MS;
+      void post(
+        typeof body === "string" ? body : body(),
+        capturedAtMs,
+        receive,
+      );
+      return true;
     },
-    read(at: number) {
-      const fresh = latest && at - latest.atMs <= FRESH_MS;
-      return status === "active" && fresh ? latest?.value : undefined;
-    },
-    clear() {
-      latest = undefined;
+    read(at: number, frameAt = at) {
+      if (!latest || !usableAge(frameAt - latest.atMs)) return undefined;
+      return usableAge(at - latest.atMs) ? latest.value : undefined;
     },
   };
 }
