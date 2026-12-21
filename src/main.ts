@@ -19,6 +19,12 @@ import {
 import { drawFrame, drawGame, type GameScene } from "./render/blocks";
 import { toHandFrame, type RawResult } from "./camera/landmarks";
 import { visualCues } from "./camera/visual-cues";
+import {
+  visionClient,
+  visionUrl,
+  type VisionModel,
+} from "./camera/local-vision-client";
+import { localVision } from "./camera/local-vision";
 import { parseMessage } from "./midi/parse";
 import type { HandFrame } from "./camera/types";
 import { fixtureFrame } from "./camera/fixture";
@@ -139,6 +145,8 @@ const localCloud =
 const parsedSignals = parseSignals(query);
 const signals = signalController(parsedSignals.signals);
 const cues = visualCues(signals.isOn);
+const vision = localVision(visionClient({ origin: visionUrl(query) }));
+vision.sync(signals.state());
 function makeObservations(
   infer?: Parameters<typeof videoObservations>[0],
   debugFlag?: boolean,
@@ -150,6 +158,7 @@ function makeObservations(
 let observations = makeObservations();
 signals.subscribe((state) => {
   observations.setActive(state.depthModel);
+  vision.sync(state);
 });
 const offline = query.get("offline") === "1";
 const trackKey = "klawe-melodie.track";
@@ -310,6 +319,7 @@ function signalPanel(
   group.setAttribute("role", "group");
   group.setAttribute("aria-label", ui.label);
   const buttons = new Map<SignalKey, HTMLElement>();
+  const badges = new Map<VisionModel, HTMLElement>();
   for (const key of SIGNAL_KEYS) {
     const item = ui.items[key];
     const button = makeText("button", `signal-${key}`, item.label);
@@ -319,7 +329,16 @@ function signalPanel(
       signals.toggle(key);
     });
     buttons.set(key, button);
-    group.append(button);
+    if (key === "mirageModel" || key === "wilorModel") {
+      const model: VisionModel = key === "mirageModel" ? "mirage" : "wilor";
+      const badge = makeText("span", "signal-status", "");
+      badge.dataset["signalStatus"] = key;
+      badges.set(model, badge);
+      const wrap = document.createElement("span");
+      wrap.className = "signal-item";
+      wrap.append(button, badge);
+      group.append(wrap);
+    } else group.append(button);
   }
   function show(on: boolean) {
     toggle.setAttribute("aria-pressed", String(on));
@@ -329,11 +348,17 @@ function signalPanel(
   function sync() {
     for (const [key, button] of buttons)
       button.setAttribute("aria-pressed", String(signals.isOn(key)));
+    for (const [model, badge] of badges) {
+      const status = vision.status(model);
+      badge.dataset["state"] = status;
+      badge.textContent = ui.status[status];
+    }
   }
   toggle.addEventListener("click", () => {
     show(group.hidden !== false);
   });
   signals.subscribe(sync);
+  vision.subscribe(sync);
   sync();
   show(open);
   overlays.append(toggle);
@@ -2575,10 +2600,11 @@ async function openSource(
         if (log.active())
           log.session().imageSize = [video.videoWidth, video.videoHeight];
         const raster = capture(video);
-        const refined = cues.process(
+        const camera = detected?.registered ? detected.camera : undefined;
+        const refined = vision.process(
           raster,
-          frame,
-          detected?.registered ? detected.camera : undefined,
+          cues.process(raster, frame, camera),
+          camera,
         );
         publish({
           kind: "camera",
@@ -2602,6 +2628,7 @@ async function openSource(
       },
       close: () => {
         cues.reset();
+        vision.reset();
         observations = makeObservations();
         landmarker.close();
         release();

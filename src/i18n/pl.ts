@@ -329,6 +329,22 @@ export const pl = {
         detail:
           "Wygładza ruch punktów dłoni i na 2 klatki zastępuje zgubiony punkt.",
       },
+      mirageModel: {
+        label: "Mirage (lokalny)",
+        detail:
+          "Lokalny model tylko do pianina: sprawdza dłonie nad klawiaturą i obszar gry. Nie tworzy dłoni ani dotyku.",
+      },
+      wilorModel: {
+        label: "WiLoR-mini (3D dłonie)",
+        detail:
+          "Lokalny model pozy 3D z 21 punktami dłoni. Lekko koryguje wysokość istniejącej dłoni.",
+      },
+    },
+    status: {
+      off: "wył.",
+      connecting: "łączę…",
+      active: "aktywny",
+      offline: "brak serwera",
     },
   },
   play3d: {

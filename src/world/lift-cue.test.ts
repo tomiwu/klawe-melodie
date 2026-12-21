@@ -32,3 +32,33 @@ it("skips fingers without an estimate", () => {
   expect(partial[0]).toBe(plain[0]);
   expect(partial[1]).toBeGreaterThan(plain[1] ?? 0);
 });
+
+const raised = (hand: TrackedHand, mm: number) =>
+  (hand.world ?? []).map((p, i) => ({
+    ...p,
+    y: p.y - (i > 0 && i % 4 === 0 ? mm / 1000 : 0),
+  }));
+
+it("moves fingertip heights toward the WiLoR-mini pose", () => {
+  const joints = raised(base, 20);
+  const posed = tipHeights({ ...base, cue: { pose: { joints, weight: 0.4 } } });
+  const plain = tipHeights(base);
+  expect(posed.some((v, i) => v > (plain[i] ?? 0))).toBe(true);
+});
+
+it("ignores a pose cue when the hand has no world joints", () => {
+  const flat: TrackedHand = {
+    side: base.side,
+    score: base.score,
+    tips: base.tips,
+  };
+  const pose = { joints: raised(base, 20), weight: 0.4 };
+  expect(tipHeights({ ...flat, cue: { pose } })).toEqual(tipHeights(flat));
+});
+
+it("keeps the hand count and tips of the observation with a pose cue", () => {
+  const pose = { joints: raised(base, 20), weight: 0.4 };
+  const hand = lift(camera, { ...base, cue: { pose } });
+  expect(hand.tips).toHaveLength(base.tips.length);
+  expect(hand.side).toBe(lift(camera, base).side);
+});

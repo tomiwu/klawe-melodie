@@ -74,6 +74,35 @@
         border-color: #9bd05a;
         color: #d9f5b0;
       }
+      #hand .viewpoints .signal-item {
+        display: flex;
+        flex: auto;
+        align-items: center;
+        gap: 4px;
+      }
+      #hand .viewpoints .signal-status {
+        padding: 3px 8px;
+        border-radius: 999px;
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        background: rgba(255, 255, 255, 0.06);
+        color: #c8d0d8;
+        font-size: 12px;
+        white-space: nowrap;
+      }
+      #hand .viewpoints .signal-status[data-state="connecting"] {
+        border-color: #e0c060;
+        color: #f2dc9a;
+      }
+      #hand .viewpoints .signal-status[data-state="active"] {
+        background: #2d3f1f;
+        border-color: #9bd05a;
+        color: #d9f5b0;
+      }
+      #hand .viewpoints .signal-status[data-state="offline"] {
+        background: #3f2222;
+        border-color: #d07070;
+        color: #f5c0c0;
+      }
       #hand .viewpoints div:empty {
         display: none;
       }

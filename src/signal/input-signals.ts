@@ -19,6 +19,8 @@ export const SIGNALS = [
   { key: "fingertipShadow", step: 2, on: () => true },
   { key: "keyShading", step: 2, on: () => true },
   { key: "opticalFlow", step: 2, on: () => true },
+  { key: "mirageModel", step: 3, on: () => false },
+  { key: "wilorModel", step: 3, on: () => false },
 ] as const satisfies readonly SignalDefinition[];
 
 export type SignalKey = (typeof SIGNALS)[number]["key"];

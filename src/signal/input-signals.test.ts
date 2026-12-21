@@ -12,7 +12,7 @@ import {
 
 const query = (text: string) => new URLSearchParams(text);
 
-it("lists the nine signals in order with Polish labels", () => {
+it("lists the eleven signals in order with Polish labels", () => {
   expect(SIGNAL_KEYS).toEqual([
     "midiPhysics",
     "anatomicalSpan",
@@ -23,8 +23,10 @@ it("lists the nine signals in order with Polish labels", () => {
     "fingertipShadow",
     "keyShading",
     "opticalFlow",
+    "mirageModel",
+    "wilorModel",
   ]);
-  expect(SIGNALS.map((s) => s.step)).toEqual([1, 1, 1, 1, 1, 2, 2, 2, 2]);
+  expect(SIGNALS.map((s) => s.step)).toEqual([1, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3]);
   expect(SIGNAL_KEYS.map((k) => pl.signals.items[k].label)).toEqual([
     "Fizyka MIDI",
     "Rozstaw dłoni",
@@ -35,6 +37,8 @@ it("lists the nine signals in order with Polish labels", () => {
     "Cień opuszka",
     "Ruch klawisza",
     "Przepływ optyczny",
+    "Mirage (lokalny)",
+    "WiLoR-mini (3D dłonie)",
   ]);
 });
 
@@ -49,6 +53,8 @@ it("sets the documented defaults", () => {
     fingertipShadow: true,
     keyShading: true,
     opticalFlow: true,
+    mirageModel: false,
+    wilorModel: false,
   });
   expect(Object.values(BASELINE_SIGNALS).some(Boolean)).toBe(false);
 });
@@ -110,6 +116,15 @@ it("parses the step two flags and list entries", () => {
     opticalFlow: false,
     fingertipShadow: false,
   });
+});
+
+it("keeps the step three models off until asked", () => {
+  const off = parseSignals(query("cloud=local&depth=1")).signals;
+  expect(off).toMatchObject({ mirageModel: false, wilorModel: false });
+  const on = parseSignals(query("mirageModel=1&signals=wilorModel")).signals;
+  expect(on).toMatchObject({ mirageModel: true, wilorModel: true });
+  const mixed = parseSignals(query("signals=+mirageModel,-wilorModel")).signals;
+  expect(mixed).toMatchObject({ mirageModel: true, wilorModel: false });
 });
 
 it("gives every signal a Polish detail text", () => {

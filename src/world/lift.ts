@@ -4,6 +4,7 @@ import type { Hand, Id } from "../tracking/session";
 import { foreshorten } from "./bone-perspective";
 import { backProject, type Camera } from "./camera";
 import { board, keyContact, pitchMm, toStage } from "./keys";
+import { blendPose } from "./pose-blend";
 import { pixel } from "./registration";
 
 const keys = board();
@@ -37,10 +38,15 @@ function cued(values: number[], cue?: HandCue) {
   });
 }
 
+function worldOf(h: TrackedHand) {
+  return h.world && blendPose(h.world, h.cue?.pose);
+}
+
 function heights(camera: Camera, h: TrackedHand) {
   const { x } = camera.angles;
   const relative =
-    h.world?.map((p) => -1000 * (p.y * Math.cos(x) + p.z * Math.sin(x))) ?? [];
+    worldOf(h)?.map((p) => -1000 * (p.y * Math.cos(x) + p.z * Math.sin(x))) ??
+    [];
   const tips = relative.filter((_, i) => i > 0 && i % 4 === 0);
   const base = Math.min(...tips);
   return cued(
