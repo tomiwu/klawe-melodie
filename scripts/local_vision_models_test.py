@@ -1,13 +1,17 @@
 import base64
 import http.client
+import importlib.util
 import json
 import struct
+import subprocess
 import sys
 import tempfile
 import threading
 import unittest
 import zlib
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -281,10 +285,21 @@ class MirageFailureTest(ServerCase):
     wilor = FakeWilor(fail=True)
 
     def test_reports_a_failed_backend_as_unavailable(self):
-        body = json.loads(self.post_json("/mirage", frame_payload())[1])
+        with self.assertLogs(level="ERROR") as logs:
+            body = json.loads(self.post_json("/mirage", frame_payload())[1])
         self.assertEqual(body, {"available": False, "reason": "mirage failed to run"})
-        body = json.loads(self.post_json("/wilor", frame_payload())[1])
+        self.assertIn("Traceback", logs.output[0])
+        with self.assertLogs(level="ERROR") as logs:
+            body = json.loads(self.post_json("/wilor", frame_payload())[1])
         self.assertEqual(body, {"available": False, "reason": "wilor-mini failed to run"})
+        self.assertIn("RuntimeError: boom", logs.output[0])
+
+    def test_logs_mirage_stderr_only_on_server(self):
+        error = subprocess.CalledProcessError(1, ["mirage-lens"], stderr=b"internal\nfailure")
+        with patch.object(self.mirage, "analyze", side_effect=error), self.assertLogs(level="ERROR") as logs:
+            _, data = self.post_json("/mirage", frame_payload())
+        self.assertIn(r"internal\nfailure", logs.output[0])
+        self.assertNotIn(b"internal", data)
 
 
 class WilorTest(ServerCase):
@@ -302,8 +317,80 @@ class WilorTest(ServerCase):
         self.assertEqual(len(hand["joints"]), 21)
         self.assertEqual(hand["joints"][2], [2.0, 4.0, -2.0])
 
+    @unittest.skipUnless(importlib.util.find_spec("numpy"), "numpy is not installed")
+    def test_pipeline_mesh_uses_millimeters_and_per_hand_mano_winding(self):
+        import numpy as np
+
+        backend = server_module.WilorMini("cpu")
+        backend.available = True
+        backend.pipeline = Mock()
+        faces = np.tile([0, 1, 777], (1538, 1)).astype(np.int32)
+        backend.pipeline.wilor_model.mano.faces = faces
+        predictions = {
+            "pred_keypoints_3d": np.tile([0.001, 0.002, -0.003], (1, 21, 1)),
+            "pred_vertices": np.tile([0.008, 0.005, -0.002], (1, 778, 1)),
+        }
+        betas = np.arange(10)[None, :]
+        left = {
+            "pred_keypoints_3d": predictions["pred_keypoints_3d"] * [-1, 1, 1],
+            "pred_vertices": predictions["pred_vertices"] * [-1, 1, 1],
+            "betas": betas,
+        }
+        backend.pipeline.predict.return_value = [
+            {"is_right": 0.0, "wilor_preds": left},
+            {"is_right": 1.0, "wilor_preds": {**predictions, "pred_mano_params": {"betas": -betas}}},
+        ]
+        with patch.object(self.server, "wilor", backend):
+            response, data = self.post_json("/wilor", frame_payload())
+        self.assertEqual(response.status, 200)
+        for hand, sign in zip(json.loads(data)["hands"], [-1, 1], strict=True):
+            self.assertEqual(hand["handedness"], "Left" if sign == -1 else "Right")
+            self.assertEqual(hand["confidence"], 0.6)
+            self.assertEqual(hand["joints"], [[sign, 2, -3]] * 21)
+            self.assertEqual(hand["vertices"], [[sign * 8, 5, -2]] * 778)
+            self.assertEqual(hand["faces"], [[0, 1, 777][::sign]] * 1538)
+            self.assertEqual(hand["betas"], [-sign * i for i in range(10)])
+
 
 class HelperTest(unittest.TestCase):
+    def test_wilor_cpu_on_intel_never_probes_mps_and_passes_fp32_to_pipeline(self):
+        pipeline = Mock()
+        module = "wilor_mini.pipelines.wilor_hand_pose3d_estimation_pipeline"
+        torch = Mock()
+        modules = {"torch": torch, module: SimpleNamespace(WiLorHandPose3dEstimationPipeline=pipeline)}
+        with patch.dict(sys.modules, modules), patch("platform.system", return_value="Darwin"), patch(
+            "platform.machine", return_value="x86_64"
+        ):
+            backend = server_module.WilorMini()
+            backend.load()
+        torch.backends.mps.is_available.assert_not_called()
+        torch.device.assert_called_once_with("cpu")
+        pipeline.assert_called_once_with(device=torch.device.return_value, dtype=torch.float32, verbose=False)
+
+    def test_wilor_rejects_invalid_meshes_and_shape_parameters(self):
+        hand = {
+            "handedness": "Left",
+            "confidence": 0.7,
+            "joints": [[0, 1, 2]] * 21,
+            "vertices": [[0, 1, 2]] * 778,
+            "faces": [[0, 1, 777]] * 1538,
+        }
+        self.assertEqual(server_module.restrict_wilor([hand])["hands"], [hand])
+        for invalid in [
+            {"vertices": None},
+            {"vertices": hand["vertices"][1:]},
+            {"vertices": [[1, 2]] * 778},
+            {"vertices": [[1, 2, float("inf")]] * 778},
+            {"joints": [[1, 2, float("nan")]] * 21},
+            {"faces": None},
+            {"faces": hand["faces"][1:]},
+            {"faces": [[1, 2, 3, 4]] * 1538},
+            *({"faces": [[1, 2, index]] * 1538} for index in [-1, 778, 0.0, True]),
+            {"betas": [1] * 9},
+            {"betas": [float("nan")] * 10},
+        ]:
+            self.assertEqual(server_module.restrict_wilor([None, {**hand, **invalid}])["hands"], [])
+
     def test_png_has_a_valid_header_and_pixels(self):
         data = server_module.png_bytes(Image(2, 1, bytes(range(8))))
         self.assertTrue(data.startswith(b"\x89PNG\r\n\x1a\n"))

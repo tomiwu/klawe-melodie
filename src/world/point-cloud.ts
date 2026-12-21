@@ -175,7 +175,7 @@ function handSurface(
   };
 }
 
-function handPoints() {
+export function handPoints() {
   const radius = 32;
   const stride = 128;
   const cells = new Map<number, Joint[]>();

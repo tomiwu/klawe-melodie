@@ -97,11 +97,12 @@ it("shows raw local output before registration and when the metric fit fails", a
   expect(store.read(camera, 600)).toBeUndefined();
   expect(store.depth(600)?.inverse).toBe(inverse);
   infer.mockResolvedValueOnce(new Float32Array(3));
+  now = 800;
   await store.submit(raster, { ...frame, atMs: 800 }, camera);
   expect(store.depth(900)?.inverse).toBe(inverse);
   expect(store.depth(2001)).toBeUndefined();
   now = 4000;
-  await store.submit(raster, { ...frame, atMs: 1200 });
+  await store.submit(raster, { ...frame, atMs: now });
   expect(store.depth(3999)).toBeUndefined();
   expect(store.depth(4001)?.inverse).toBe(inverse);
   expect(store.depth(5501)).toBeUndefined();

@@ -337,7 +337,7 @@ export const pl = {
       wilorModel: {
         label: "WiLoR-mini (3D dłonie)",
         detail:
-          "Lokalny model pozy 3D z 21 punktami dłoni. Lekko koryguje wysokość istniejącej dłoni.",
+          "Lokalny model WiLoR odtwarza siatkę MANO i dopasowuje ją do 21 punktów dłoni.",
       },
     },
     status: {
@@ -348,11 +348,21 @@ export const pl = {
     },
   },
   play3d: {
+    representation: "Widok dłoni",
+    hands: {
+      mano: "Z siatką (MANO / WiLoR)",
+      cloud: "Bez siatki (sama chmura)",
+    },
+    refining: (scene: number, hand: number, model: number) =>
+      `Doskonalenie: scena ${String(scene)} kl. · dłoń ${String(hand)} kl. · MANO ${String(model)} kl.`,
+    wilorOffline: "WiLoR (:8767) niedostępny — wyświetlam chmurę",
+    wilorWaiting: "Czekam na dopasowanie siatki WiLoR (:8767)…",
     cloud: "Chmura punktów",
     complete: "Uzupełnij punkty",
     generated:
       "Turkusowe punkty to lokalne uzupełnienie geometryczne, nie pomiar.",
     cloudStatus: {
+      delayed: "Opóźniona głębia — pozycja dłoni jest szacowana na żywo.",
       setup:
         "Uruchom z parametrem cloud=local (kamera na żywo) lub cloud=fixture (przykład).",
       local:

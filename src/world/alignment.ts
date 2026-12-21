@@ -77,3 +77,104 @@ export function alignDepth(
     hands,
   };
 }
+
+export function liveDepth(capturedAtMs: number, now: number) {
+  const age = now - capturedAtMs;
+  return age >= 0 && age <= 1500;
+}
+
+type Correction = {
+  capturedAtMs: number;
+  source: Hand;
+  delta: Joint[];
+};
+
+function difference(a: Joint, b: Joint) {
+  return { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z };
+}
+
+function lengthMm(p: Joint) {
+  return pitchMm * Math.hypot(p.x, p.y, p.z);
+}
+
+function shift(p: Joint, delta: Joint, gain = 1): Joint {
+  return {
+    x: p.x + delta.x * gain,
+    y: p.y + delta.y * gain,
+    z: p.z + delta.z * gain,
+  };
+}
+
+function smoothDelta(next: Joint, previous?: Joint) {
+  if (!previous) return next;
+  const change = difference(next, previous);
+  return shift(previous, change, Math.min(0.5, 8 / lengthMm(change)));
+}
+
+function compatible(hand: Hand, source: Hand) {
+  if (source.side !== hand.side || hand.state !== "tracked") return false;
+  if (hand.joints.length !== 21) return false;
+  return hand.joints.every(
+    (p, i) => lengthMm(difference(p, source.joints[i] as Joint)) <= 300,
+  );
+}
+
+function offsets(source: Hand, fitted: Hand) {
+  if (
+    !fitted.cloudAnchored ||
+    fitted.joints.length !== 21 ||
+    source.joints.length !== 21
+  )
+    return;
+  const delta = fitted.joints.map((p, i) =>
+    difference(p, source.joints[i] as Joint),
+  );
+  if (delta.every((p) => lengthMm(p) <= 250)) return delta;
+}
+
+export function depthAnchors() {
+  const corrections = new Map<string, Correction>();
+  function lookup(hand: Hand, now: number) {
+    const saved = corrections.get(handKey(hand));
+    if (!saved || !liveDepth(saved.capturedAtMs, now)) return;
+    if (compatible(hand, saved.source)) return saved;
+  }
+  function update(
+    pose: Output,
+    aligned: Output,
+    capturedAtMs: number,
+    now: number,
+  ) {
+    if (!liveDepth(capturedAtMs, now)) return;
+    const present = new Set<string>();
+    pose.hands.forEach((source, i) => {
+      if (source.state !== "tracked") return;
+      const key = handKey(source);
+      present.add(key);
+      const fitted = aligned.hands[i];
+      if (!fitted || handKey(fitted) !== key) return;
+      const raw = offsets(source, fitted);
+      if (!raw) return;
+      const previous = lookup(source, now);
+      const delta = raw.map((p, j) => smoothDelta(p, previous?.delta[j]));
+      corrections.set(key, { capturedAtMs, source, delta });
+    });
+    for (const key of corrections.keys())
+      if (!present.has(key)) corrections.delete(key);
+  }
+  function apply(output: Output, now: number) {
+    const hands = output.hands.map((hand) => {
+      const saved = lookup(hand, now);
+      if (!saved) return hand;
+      const joints = hand.joints.map((p, i) =>
+        shift(p, saved.delta[i] as Joint),
+      );
+      return anchor(hand, joints, hand.profile);
+    });
+    return { ...output, hands };
+  }
+  function clear() {
+    corrections.clear();
+  }
+  return { update, apply, clear };
+}

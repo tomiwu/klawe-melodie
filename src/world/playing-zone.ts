@@ -31,6 +31,13 @@ function palm(hand: Hand) {
 
 export type ZoneState = Map<string, { hand: Hand; atMs: number }>;
 
+export function zoneOpacity(zone: ZoneState, hand: Hand, now: number) {
+  const last = zone.get(handKey(hand));
+  if (!last) return 0;
+  const t = Math.min(1, Math.max(0, (now - last.atMs) / graceMs));
+  return 1 - t * t * (3 - 2 * t);
+}
+
 function recent(previous: ZoneState, now: number) {
   const next: ZoneState = new Map();
   for (const [key, { hand, atMs }] of previous) {
@@ -40,17 +47,22 @@ function recent(previous: ZoneState, now: number) {
   return next;
 }
 
+function tracked(hand: Hand) {
+  return hand.state === "tracked" && hand.joints.length === 21;
+}
+
 export function playingZone(
   previous: ZoneState,
   hands: readonly Hand[],
   now: number,
+  coast = false,
 ) {
   const next = recent(previous, now);
   for (const hand of hands) {
-    if (hand.state !== "tracked" || hand.joints.length !== 21) continue;
+    if (!tracked(hand)) continue;
     const key = handKey(hand);
     if (overKeys(palm(hand), next.has(key))) next.set(key, { hand, atMs: now });
-    else next.delete(key);
+    else if (!coast) next.delete(key);
   }
   return next;
 }

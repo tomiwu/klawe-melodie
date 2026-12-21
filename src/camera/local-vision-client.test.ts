@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import {
   DEFAULT_VISION_URL,
   visionClient,
@@ -41,6 +41,10 @@ function setup(routes: Record<string, () => Promise<Response>>) {
   };
   let clock = 0;
   const client = visionClient({ origin: ORIGIN, fetcher, now: () => clock });
+  onTestFinished(() => {
+    client.wilor.setEnabled(false);
+    client.mirage.setEnabled(false);
+  });
   return {
     client,
     calls,
@@ -54,6 +58,7 @@ const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 it.each([
@@ -155,6 +160,126 @@ it("posts a frame and caches a fresh result", async () => {
   tick(1);
 });
 
+it("uses separate health, cold and warm deadlines", async () => {
+  const timeout = vi.spyOn(AbortSignal, "timeout");
+  const { client, tick } = setup({
+    "/health": () => reply(health()),
+    "/wilor": () => reply(wilorReply),
+  });
+  client.wilor.setEnabled(true);
+  await settled();
+  client.wilor.submit("{}");
+  await settled();
+  tick(120);
+  client.wilor.submit("{}");
+  await settled();
+  expect(timeout.mock.calls).toEqual([[2000], [20_000], [10_000]]);
+});
+
+it("uses the warm deadline immediately for a preloaded model", async () => {
+  const timeout = vi.spyOn(AbortSignal, "timeout");
+  const { client } = setup({
+    "/health": () =>
+      reply({ ...health(), wilor: { available: true, ready: true } }),
+    "/wilor": () => reply(wilorReply),
+  });
+  client.wilor.setEnabled(true);
+  await settled();
+  client.wilor.submit("{}");
+  await settled();
+  expect(timeout).toHaveBeenLastCalledWith(10_000);
+});
+
+it("rejects a late inference after its deadline and probes again from failure time", async () => {
+  vi.useFakeTimers();
+  const { client, calls } = setup({
+    "/health": () => reply(health()),
+    "/wilor": () => reply(wilorReply),
+  });
+  client.wilor.setEnabled(true);
+  await vi.advanceTimersByTimeAsync(0);
+  const deadline = new AbortController();
+  vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(deadline.signal);
+  const receive = vi.fn();
+  client.wilor.submit("{}", 0, receive);
+  deadline.abort();
+  await vi.advanceTimersByTimeAsync(2999);
+  expect(receive).not.toHaveBeenCalled();
+  expect(client.wilor.status()).toBe("offline");
+  expect(calls).toHaveLength(2);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(client.wilor.status()).toBe("active");
+  expect(calls.map((call) => call.path)).toEqual([
+    "/health",
+    "/wilor",
+    "/health",
+  ]);
+});
+
+it("measures freshness from capture, including time waiting before submission", async () => {
+  const { client, tick } = setup({
+    "/health": () => reply(health()),
+    "/wilor": () => reply(wilorReply),
+  });
+  client.wilor.setEnabled(true);
+  await settled();
+  tick(500);
+  expect(client.wilor.submit("{}", 501)).toBe(false);
+  expect(client.wilor.submit("{}", 100)).toBe(true);
+  tick(900);
+  await settled();
+  expect(client.wilor.read(99)).toBeUndefined();
+  expect(client.wilor.read(1400, 99)).toBeUndefined();
+  expect(client.wilor.read(1600)?.hands).toHaveLength(1);
+  expect(client.wilor.read(1601)).toBeUndefined();
+});
+
+it("drops expired and future replies without marking a working model offline", async () => {
+  const { client, tick } = setup({
+    "/health": () => reply(health()),
+    "/mirage": () => reply(mirageReply),
+  });
+  client.mirage.setEnabled(true);
+  await settled();
+  client.mirage.submit("{}", 0);
+  tick(1501);
+  await settled();
+  expect(client.mirage.read(0)).toBeUndefined();
+  expect(client.mirage.submit("{}", 0)).toBe(false);
+  client.mirage.submit("{}", 1501);
+  tick(-1);
+  await settled();
+  expect(client.mirage.read(1501)).toBeUndefined();
+  expect(client.mirage.status()).toBe("active");
+});
+
+it("invalidates a cleared request without disturbing the next stream", async () => {
+  const first = Promise.withResolvers<Response>();
+  const second = Promise.withResolvers<Response>();
+  const route = vi
+    .fn()
+    .mockReturnValueOnce(first.promise)
+    .mockReturnValueOnce(second.promise);
+  const { client, calls, tick } = setup({
+    "/health": () => reply(health()),
+    "/mirage": route,
+  });
+  client.mirage.setEnabled(true);
+  await settled();
+  client.mirage.submit("{}");
+  client.mirage.clear();
+  expect(calls[1]?.init.signal?.aborted).toBe(true);
+  expect(client.mirage.submit("{}")).toBe(true);
+  first.resolve(await reply(mirageReply));
+  await settled();
+  tick(200);
+  expect(client.mirage.read(200)).toBeUndefined();
+  expect(client.mirage.submit("{}")).toBe(false);
+  second.resolve(await reply(mirageReply));
+  await settled();
+  expect(client.mirage.read(200)?.handCount).toBe(1);
+});
+
 it("keeps one request in flight and skips frames in between", async () => {
   let release: (response: Response) => void = () => undefined;
   const pending = new Promise<Response>((resolve) => {
@@ -194,7 +319,7 @@ it("spaces posts by a minimum gap", async () => {
   client.wilor.submit("{}");
   expect(calls.filter((c) => c.path === "/wilor")).toHaveLength(2);
   await settled();
-  expect(client.wilor.read(tick.length)?.hands).toHaveLength(1);
+  expect(client.wilor.read(150)?.hands).toHaveLength(1);
 });
 
 it("goes offline and clears the result when a post fails or reports unavailable", async () => {
@@ -219,7 +344,7 @@ it("goes offline and clears the result when a post fails or reports unavailable"
   expect(broken.client.mirage.status()).toBe("offline");
 });
 
-it("keeps the channel active but drops an invalid reply", async () => {
+it("treats a malformed HTTP 200 reply as a failure", async () => {
   const { client } = setup({
     "/health": () => reply(health()),
     "/wilor": () => reply({ nonsense: true }),
@@ -228,8 +353,25 @@ it("keeps the channel active but drops an invalid reply", async () => {
   await settled();
   client.wilor.submit("{}");
   await settled();
-  expect(client.wilor.status()).toBe("active");
+  expect(client.wilor.status()).toBe("offline");
   expect(client.wilor.read(0)).toBeUndefined();
+});
+
+it("retries without camera frames and stops retrying when disabled", async () => {
+  vi.useFakeTimers();
+  let up = false;
+  const { client, calls } = setup({ "/health": () => reply(health(up, up)) });
+  client.wilor.setEnabled(true);
+  client.mirage.setEnabled(true);
+  await vi.advanceTimersByTimeAsync(2999);
+  expect(client.wilor.status()).toBe("offline");
+  expect(calls).toHaveLength(2);
+  client.mirage.setEnabled(false);
+  up = true;
+  await vi.advanceTimersByTimeAsync(3001);
+  expect(calls).toHaveLength(3);
+  expect(client.wilor.status()).toBe("active");
+  expect(client.mirage.status()).toBe("off");
 });
 
 it("retries the health probe after the delay and recovers", async () => {

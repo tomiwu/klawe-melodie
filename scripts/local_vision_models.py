@@ -10,11 +10,17 @@ import shutil
 import struct
 import subprocess
 import tempfile
+import time
 import zlib
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Lock
+
+if __package__:
+    from .local_model_runtime import DEVICES, detect_device, log_failure
+else:
+    from local_model_runtime import DEVICES, detect_device, log_failure
 
 
 HOST_ADDRESS = "127.0.0.1"
@@ -25,6 +31,9 @@ MAX_BODY = 8 * 1024 * 1024
 MAX_SIDE = 4096
 MAX_HANDS = 4
 JOINT_COUNT = 21
+VERTEX_COUNT = 778
+FACE_COUNT = 1538
+BETA_COUNT = 10
 DEFAULT_WILOR_CONFIDENCE = 0.6
 MIRAGE_TIMEOUT = 5
 JSON_TYPE = "application/json"
@@ -154,34 +163,72 @@ def restrict_mirage(raw, roi):
     }
 
 
+def valid_vector(value, count, check=is_number):
+    return isinstance(value, (list, tuple)) and len(value) == count and all(check(item) for item in value)
+
+
+def valid_index(value):
+    return type(value) is int and 0 <= value < VERTEX_COUNT
+
+
+def valid_point(value):
+    return valid_vector(value, 3)
+
+
 def restrict_wilor(hands):
+    candidates = hands[:2] if isinstance(hands, (list, tuple)) else ()
     result = []
-    for hand in hands[:2]:
+    for hand in candidates:
+        if not isinstance(hand, dict) or hand.get("handedness") not in ("Left", "Right"):
+            continue
         joints = hand.get("joints")
-        valid = isinstance(joints, list) and len(joints) == JOINT_COUNT
-        valid = valid and all(isinstance(j, (list, tuple)) and len(j) == 3 and all(is_number(c) for c in j) for j in joints)
-        if hand.get("handedness") in ("Left", "Right") and valid:
-            result.append(
-                {
-                    "handedness": hand["handedness"],
-                    "confidence": unit(hand.get("confidence")),
-                    "joints": [[float(c) for c in joint] for joint in joints],
-                }
-            )
+        if not valid_vector(joints, JOINT_COUNT, valid_point):
+            continue
+        clean = {
+            "handedness": hand["handedness"],
+            "confidence": unit(hand.get("confidence")),
+            "joints": joints,
+        }
+        if "vertices" in hand or "faces" in hand:
+            vertices, faces = hand.get("vertices"), hand.get("faces")
+            if not valid_vector(vertices, VERTEX_COUNT, valid_point):
+                continue
+            if not valid_vector(faces, FACE_COUNT, lambda face: valid_vector(face, 3, valid_index)):
+                continue
+            clean.update(vertices=vertices, faces=faces)
+        if "betas" in hand:
+            if not valid_vector(hand["betas"], BETA_COUNT):
+                continue
+            clean["betas"] = hand["betas"]
+        result.append(clean)
     return {"available": True, "hands": result}
 
 
-def wilor_hands(outputs):
+def millimeters(points):
+    return [[float(c) * 1000.0 for c in point] for point in points]
+
+
+def wilor_hands(outputs, faces=None):
+    if hasattr(faces, "tolist"):
+        faces = faces.tolist()
     hands = []
-    for output in outputs:
-        points = output["wilor_preds"]["pred_keypoints_3d"][0]
-        hands.append(
-            {
-                "handedness": "Right" if output["is_right"] else "Left",
-                "confidence": output.get("confidence", DEFAULT_WILOR_CONFIDENCE),
-                "joints": [[float(c) * 1000.0 for c in point] for point in points],
-            }
-        )
+    for output in outputs[:2]:
+        predictions = output["wilor_preds"]
+        right = output["is_right"]
+        hand = {
+            "handedness": "Right" if right else "Left",
+            "confidence": float(output.get("confidence", DEFAULT_WILOR_CONFIDENCE)),
+            "joints": millimeters(predictions["pred_keypoints_3d"][0]),
+        }
+        if "pred_vertices" in predictions:
+            hand["vertices"] = millimeters(predictions["pred_vertices"][0])
+            if faces is not None:
+                hand["faces"] = faces if right else [face[::-1] for face in faces]
+        mano = predictions.get("pred_mano_params") or {}
+        betas = mano.get("betas", predictions.get("betas"))
+        if betas is not None:
+            hand["betas"] = [float(value) for value in betas[0]]
+        hands.append(hand)
     return hands
 
 
@@ -213,14 +260,18 @@ class MirageLens:
             argv = command_line(self.template, path, PIANO_TASK)
             argv[0] = self.program
             done = subprocess.run(argv, capture_output=True, timeout=MIRAGE_TIMEOUT, check=True)
-        return json.loads(done.stdout)
+        try:
+            return json.loads(done.stdout)
+        except ValueError as error:
+            raise RuntimeError(f"Mirage returned invalid JSON; stderr={done.stderr!r}") from error
 
 
 class WilorMini:
     name = "wilor-mini"
 
-    def __init__(self):
+    def __init__(self, device="auto"):
         self.available = importlib.util.find_spec("wilor_mini") is not None
+        self.device = detect_device(device)
         self.pipeline = None
 
     @property
@@ -231,7 +282,7 @@ class WilorMini:
         import torch
         from wilor_mini.pipelines.wilor_hand_pose3d_estimation_pipeline import WiLorHandPose3dEstimationPipeline
 
-        device = torch.device("mps" if torch.backends.mps.is_available() else "cpu")
+        device = torch.device(self.device)
         return WiLorHandPose3dEstimationPipeline(device=device, dtype=torch.float32, verbose=False)
 
     def predict(self, image):
@@ -240,7 +291,8 @@ class WilorMini:
         if self.pipeline is None:
             self.pipeline = self.load()
         pixels = np.frombuffer(image.rgba, np.uint8).reshape(image.height, image.width, 4)[:, :, :3]
-        return wilor_hands(self.pipeline.predict(np.ascontiguousarray(pixels)))
+        outputs = self.pipeline.predict(np.ascontiguousarray(pixels))
+        return wilor_hands(outputs, self.pipeline.wilor_model.mano.faces)
 
 
 def describe(backend):
@@ -256,11 +308,13 @@ def run_mirage(server, frame):
     if not backend.available:
         return unavailable(backend)
     with server.inference_lock:
+        started = time.monotonic_ns()
         try:
             raw = backend.analyze(crop(frame.image, frame.roi))
-        except Exception:
+            return restrict_mirage(raw, frame.roi)
+        except Exception as error:
+            log_failure(backend.name, "external", started, error)
             return {"available": False, "reason": "mirage failed to run"}
-    return restrict_mirage(raw, frame.roi)
 
 
 def run_wilor(server, frame):
@@ -268,11 +322,13 @@ def run_wilor(server, frame):
     if not backend.available:
         return unavailable(backend)
     with server.inference_lock:
+        started = time.monotonic_ns()
         try:
             hands = backend.predict(crop(frame.image, frame.roi))
-        except Exception:
+            return restrict_wilor(hands)
+        except Exception as error:
+            log_failure(backend.name, getattr(backend, "device", "unknown"), started, error)
             return {"available": False, "reason": "wilor-mini failed to run"}
-    return restrict_wilor(hands)
 
 
 class VisionHandler(BaseHTTPRequestHandler):
@@ -382,9 +438,10 @@ class VisionServer(ThreadingHTTPServer):
 def main():
     parser = argparse.ArgumentParser(description="Run local Mirage and WiLoR-mini helpers on this computer.")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="Specify the loopback port.")
+    parser.add_argument("--device", choices=DEVICES, default="auto", help="Select the WiLoR-mini device.")
     parser.add_argument("--mirage-command", default=MIRAGE_COMMAND, help="Specify the Mirage command template.")
     args = parser.parse_args()
-    with VisionServer((HOST_ADDRESS, args.port), MirageLens(args.mirage_command), WilorMini()) as server:
+    with VisionServer((HOST_ADDRESS, args.port), MirageLens(args.mirage_command), WilorMini(args.device)) as server:
         try:
             server.serve_forever()
         except KeyboardInterrupt:

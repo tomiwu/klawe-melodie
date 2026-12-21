@@ -114,7 +114,8 @@ it.each([
         normal.dot(new Vector3(0, 1, 0).applyQuaternion(rig.root.quaternion)),
       ),
     ).toBeGreaterThan(0.999);
-    const stale = handOf(store.align(sample.output, 601));
+    expect(handOf(store.align(sample.output, 720)).cloudAnchored).toBe(true);
+    const stale = handOf(store.align(sample.output, 1601));
     expect(stale.cloudAnchored).toBeUndefined();
     expect(stale.profile).toBe(hand.profile);
     expect(stale.joints).toBe(handOf(sample.output).joints);

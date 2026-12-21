@@ -152,6 +152,33 @@ test("a cloud preset without a source shows setup instructions", async ({
   await expect(status).toBeVisible();
 });
 
+test("switches between local MANO and the cloud without loading a procedural hand", async ({
+  page,
+}) => {
+  const models: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().endsWith(".glb")) models.push(request.url());
+  });
+  await page.route("http://127.0.0.1:8767/**", (route) => route.abort());
+  await page.goto("./?view=realistic&hands=mano&offline=1");
+  const ui = pl.play3d;
+  const mano = page.getByRole("button", { name: ui.hands.mano });
+  const cloud = page.getByRole("button", { name: ui.hands.cloud });
+  await expect(mano).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByText(ui.wilorOffline)).toBeVisible();
+  await expect(page.getByText(ui.refining(0, 0, 0))).toBeVisible();
+  await cloud.click();
+  await expect(cloud).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByText(ui.wilorOffline)).toBeHidden();
+  await expect(page.locator('[data-id="cloud"]')).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await mano.click();
+  await expect(page.getByText(ui.wilorOffline)).toBeVisible();
+  expect(models).toEqual([]);
+});
+
 test("cloud and realistic presets restore the overlay and fit a narrow screen", async ({
   page,
 }, info) => {

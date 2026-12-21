@@ -2,7 +2,7 @@ import type { Detection } from "../camera/detect";
 import type { RawResult } from "../camera/landmarks";
 import type { Homography } from "../camera/homography";
 import type { Pose } from "../hands3d/retarget";
-import type { Proportions } from "../hands3d/scan";
+import { handScan, type Proportions } from "../hands3d/scan";
 import type { NoteEvent } from "../input/bus";
 import type { parseMessage } from "../midi/parse";
 import type { Calibration } from "../camera/mapping";
@@ -157,7 +157,7 @@ export function alignment({
   imageSize,
   tagOffset,
 }: Session) {
-  return { mirrored, offsetMs, imageSize, tagOffset };
+  return { mirrored, offsetMs, imageSize, tagOffset, anatomy: handScan() };
 }
 
 export function recorder(

@@ -14,6 +14,57 @@ const raw = (patch: Record<string, unknown> = {}) => ({
 
 const parsed = (patch: Record<string, unknown> = {}) => parseWilor(raw(patch));
 
+const vertices = Array.from({ length: 778 }, (_, i) => [i, i * 2, -i]);
+const faces = Array.from({ length: 1538 }, () => [0, 1, 777]);
+const betas = Array.from({ length: 10 }, (_, i) => i - 5);
+
+it("parses MANO vertices in meters and shares one validated topology across hands", () => {
+  const result = parseWilor({
+    hands: [
+      ...raw({ vertices, betas }).hands,
+      ...raw({ handedness: "Right", vertices }).hands,
+    ],
+    manoFaces: faces,
+  });
+  const left = result?.hands[0];
+  expect(left?.vertices).toHaveLength(778);
+  expect(left?.vertices?.[777]).toEqual({ x: 0.777, y: 1.554, z: -0.777 });
+  expect(left?.faces).toEqual(faces);
+  expect(left?.faces).toBe(result?.hands[1]?.faces);
+  expect(left?.betas).toEqual(betas);
+  expect(result?.hands[1]?.betas).toBeUndefined();
+});
+
+it("accepts per-hand faces and shape-only coefficients", () => {
+  expect(parsed({ vertices, faces })?.hands[0]?.faces).toEqual(faces);
+  expect(parsed({ betas })?.hands[0]?.betas).toEqual(betas);
+});
+
+it.each([
+  ["missing faces", { vertices }],
+  ["missing vertices", { faces }],
+  ["remote vertex", { vertices: [[9999, 0, 0], ...vertices.slice(1)], faces }],
+  ["missing vertex", { vertices: vertices.slice(1) }],
+  ["extra vertex", { vertices: [...vertices, [1, 2, 3]] }],
+  ["short vertex", { vertices: [[1, 2], ...vertices.slice(1)] }],
+  ["bad vertex", { vertices: [[0, NaN, 0], ...vertices.slice(1)] }],
+  ["short topology", { faces: faces.slice(1) }],
+  ["quad", { faces: [[1, 2, 3, 4], ...faces.slice(1)] }],
+  ["bad beta count", { betas: betas.slice(1) }],
+  ["nonfinite beta", { betas: [Infinity, ...betas.slice(1)] }],
+  ["null mesh", { vertices: null }],
+])("rejects a %s even when the joints are valid", (_, patch) => {
+  expect(parsed(patch)).toBeUndefined();
+});
+
+it.each([-1, 778, 0.5, NaN, "1"])("rejects face index %s", (index) => {
+  const invalid = [[0, 1, index], ...faces.slice(1)];
+  expect(parseWilor({ ...raw(), manoFaces: invalid })).toBeUndefined();
+  expect(
+    parseWilor({ ...raw({ faces: invalid }), manoFaces: faces }),
+  ).toBeUndefined();
+});
+
 it("parses 21 joints and converts millimeters to meters", () => {
   const result = parsed();
   expect(result?.hands[0]?.side).toBe("L");
@@ -34,6 +85,7 @@ it.each([
     { hands: [raw().hands[0], raw().hands[0], raw().hands[0]] },
   ],
   ["an unknown handedness", raw({ handedness: "Both" })],
+  ["an inherited key", raw({ handedness: "toString" })],
   ["a non-string handedness", raw({ handedness: 1 })],
   ["a bad confidence", raw({ confidence: 3 })],
   ["20 joints", raw({ joints: mm().slice(1) })],

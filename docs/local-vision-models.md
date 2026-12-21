@@ -4,7 +4,7 @@ The app can use two optional helper models on your own computer: Mirage and WiLo
 
 ## Requirements
 
-- A Mac with Apple Silicon.
+- A CPU with a compatible PyTorch build for WiLoR-mini, or an Apple Silicon Mac for MPS. Mirage has separate hardware requirements.
 - Python 3.10 or newer.
 - The app must run on `localhost`, `127.0.0.1` or `https://<name>.github.io`.
 
@@ -22,11 +22,17 @@ Mirage answers only about the piano. The server keeps four fields and drops all 
 
 1. Create a virtual environment: `python3 -m venv .venv-vision`.
 2. Activate it: `source .venv-vision/bin/activate`.
-3. Install the package: `pip install wilor-mini`.
+3. Install the package from [WiLoR-mini](https://github.com/warmshao/WiLoR-mini): `pip install git+https://github.com/warmshao/WiLoR-mini.git`.
 
-The package downloads its weights on the first run. On Apple Silicon, the server uses the `mps` device when it is available. If not, it uses the CPU.
+The package downloads its weights on the first run. Both `scripts/local_vision_models.py` and `scripts/local_room3d.py` accept `--device auto|cpu|mps`. The default is `auto`. Only Apple Silicon with an available MPS backend can use `mps`. On Intel Macs the servers select CPU without probing MPS. On macOS use a SHARP CLI that supports `predict --device`.
 
-The server reads the output of the package as follows. The side comes from `is_right`. The joints come from `wilor_preds.pred_keypoints_3d` and are multiplied by 1000 to give millimeters. The package gives no hand confidence, so the server uses a fixed value of 0.6.
+Each hand has a side from `is_right`, a confidence (0.6 if absent), 21 joints and 778 vertices in millimeters, 1538 triangle index triples and, when available, 10 shape coefficients. The server reverses the winding for the mirrored left surface.
+
+## Compare the two live views
+
+Start `python3 scripts/local_depth.py --model /path/to/model.onnx` on port 8765 and the vision server below. Open the app on loopback with `?view=cloud&hands=mano` or `?view=cloud&hands=cloud`, enable the camera and register the keyboard. Use the two hand buttons in the 3D toolbar to switch without restarting the camera. Add `&debug=1&depth=1` to inspect the region and refresh rate.
+
+The mesh button enables WiLoR. Switching back hides the mesh but keeps refining the profile. Turn off the WiLoR signal to stop requests. If WiLoR is unavailable the app keeps the RGB cloud. The optional room server on port 8766 is not needed for continuous depth fusion. See [the capture and refinement decision](adr/0021-paired-hands.md).
 
 ## Start the server
 

@@ -5,7 +5,10 @@ from threading import Lock, Thread
 
 import numpy as np
 
-from local_depth import BINARY, DepthHandler, dimensions
+if __package__:
+    from .local_depth import BINARY, DepthHandler, dimensions
+else:
+    from local_depth import BINARY, DepthHandler, dimensions
 
 
 class Session:
@@ -36,6 +39,7 @@ class DepthTest(unittest.TestCase):
     def test_full_frame_and_crop(self):
         for path, size, shape in [
             ("/depth", 259 * 147, (1, 3, 294, 518)),
+            ("/depth?width=120&height=80", 120 * 80, (1, 3, 154, 238)),
             ("/depth?width=76&height=74", 76 * 74, (1, 3, 154, 154)),
         ]:
             status, body = self.post(path, size * 4)

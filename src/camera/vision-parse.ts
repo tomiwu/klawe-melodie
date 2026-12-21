@@ -26,17 +26,22 @@ export function listOf<T>(
 ) {
   if (!Array.isArray(value) || value.length > max) return undefined;
   const items: unknown[] = value;
-  const parsed = items
-    .map(parse)
-    .filter((item): item is T => item !== undefined);
-  return parsed.length === items.length ? parsed : undefined;
+  const parsed: T[] = [];
+  for (const item of items) {
+    const result = parse(item);
+    if (result === undefined) return undefined;
+    parsed.push(result);
+  }
+  return parsed;
 }
 
-export function numbersOf(
+export function fixedList<T>(
   value: unknown,
   count: number,
-  read: (item: unknown) => number | undefined,
+  read: (item: unknown) => T | undefined,
 ) {
   const items = listOf(value, read, count);
   return items?.length === count ? items : undefined;
 }
+
+export const numbersOf = fixedList<number>;
