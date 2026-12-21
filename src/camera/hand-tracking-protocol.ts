@@ -17,6 +17,7 @@ export interface TrackingResult extends FrameStamp {
   mainReceiveMs: number;
   delegate: "GPU" | "CPU";
   detectMs: number;
+  inferenceSize: [number, number];
 }
 
 export interface OpenRequest {

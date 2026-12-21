@@ -16,6 +16,7 @@ export type CameraTiming = {
   delegate?: "GPU" | "CPU";
   inferenceMs?: number;
   detectMs?: number;
+  inferenceSize?: [number, number];
   rasterMs?: number;
   opticalFlowMs?: number;
   silhouetteMs?: number;

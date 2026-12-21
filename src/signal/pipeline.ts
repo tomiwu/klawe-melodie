@@ -6,14 +6,14 @@ import {
 } from "../world/playing-zone";
 import { handFilter, type Filtered } from "./hand-filter";
 import { midiFusion, type Depression, type Fusion } from "./midi-fusion";
-import { poseEstimator } from "./pose-estimator";
+import { poseEstimator, type EstimatorOptions } from "./pose-estimator";
 
 export type Calm = Filtered & { fusion: Fusion; fade: (hand: Hand) => number };
 
 export type LivePipeline = ReturnType<typeof livePipeline>;
 
-export function livePipeline() {
-  const estimator = poseEstimator();
+export function livePipeline(options?: () => EstimatorOptions) {
+  const estimator = poseEstimator(options);
   let timing: { rootSolveMs: number; ikMs: number } | undefined;
   return {
     measure(

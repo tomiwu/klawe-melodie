@@ -141,7 +141,7 @@ function projection(camera: Camera, frame: DepthFrame) {
   };
 }
 
-function inBounds(p: Joint) {
+export function inBounds(p: Joint) {
   return (
     Math.abs(p.x) <= 1200 &&
     p.z >= -1200 &&
@@ -215,12 +215,13 @@ export function pointCloud(
   mask?: Uint8Array,
   crop?: { rect: PixelRect; depthOf: (value: number) => number },
   bounds: (p: Joint) => boolean = inBounds,
+  keep?: Uint8Array,
 ) {
   const size = frame.width * frame.height;
   if (frame.inverse.length !== size || frame.rgba.length !== 4 * size) return;
   const depthOf = crop?.depthOf ?? calibrate(camera, frame, mask);
   if (!depthOf) return;
-  return projectCloud(camera, frame, depthOf, mask, crop?.rect, bounds);
+  return projectCloud(camera, frame, depthOf, mask, crop?.rect, bounds, keep);
 }
 
 function projectCloud(
@@ -230,6 +231,7 @@ function projectCloud(
   mask?: Uint8Array,
   rect?: PixelRect,
   bounds: (p: Joint) => boolean = inBounds,
+  keep?: Uint8Array,
 ): PixelCloud & { depthOf: typeof depthOf } {
   const point = projection(camera, frame);
   const area = rect ?? frame;
@@ -239,6 +241,7 @@ function projectCloud(
   const hands = handPoints();
   let count = 0;
   function add(i: number) {
+    if (keep && !keep[i]) return;
     const depth = depthOf(Number(frame.inverse[i]));
     if (!(depth > 0)) return;
     const p = point(i, depth);

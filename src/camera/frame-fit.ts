@@ -3,7 +3,26 @@ export const maxFrame = { width: 640, height: 360 };
 type Source = VideoFrame | ImageBitmap;
 type Surface = OffscreenCanvas;
 
-export function fitSize(width: number, height: number) {
+export interface FrameSize {
+  width: number;
+  height: number;
+}
+
+export interface Fitted {
+  image: Source | Surface;
+  size: FrameSize;
+}
+
+interface Measured {
+  displayWidth?: number;
+  displayHeight?: number;
+  codedWidth?: number;
+  codedHeight?: number;
+  width?: number;
+  height?: number;
+}
+
+export function fitSize(width: number, height: number): FrameSize {
   const scale = Math.min(1, maxFrame.width / width, maxFrame.height / height);
   return {
     width: Math.max(1, Math.round(width * scale)),
@@ -11,10 +30,15 @@ export function fitSize(width: number, height: number) {
   };
 }
 
-function sizeOf(image: Source) {
-  if ("displayWidth" in image)
-    return { width: image.displayWidth, height: image.displayHeight };
-  return { width: image.width, height: image.height };
+function positive(...values: (number | undefined)[]) {
+  return values.find((value) => value !== undefined && value > 0) ?? 0;
+}
+
+export function sizeOf(image: Measured): FrameSize {
+  return {
+    width: positive(image.displayWidth, image.codedWidth, image.width),
+    height: positive(image.displayHeight, image.codedHeight, image.height),
+  };
 }
 
 function context(surface: Surface | undefined) {
@@ -24,7 +48,7 @@ function context(surface: Surface | undefined) {
 export function frameFitter() {
   let surface: Surface | undefined;
   let draw: OffscreenCanvasRenderingContext2D | undefined;
-  function target(width: number, height: number) {
+  function target({ width, height }: FrameSize) {
     if (typeof OffscreenCanvas === "undefined") return undefined;
     surface ??= new OffscreenCanvas(width, height);
     draw ??= context(surface);
@@ -32,14 +56,16 @@ export function frameFitter() {
     if (surface.height !== height) surface.height = height;
     return draw && surface;
   }
-  return function fit(image: Source): Source | Surface {
-    const { width, height } = sizeOf(image);
-    if (!(width > 0 && height > 0)) return image;
-    const size = fitSize(width, height);
-    if (size.width === width && size.height === height) return image;
-    const canvas = target(size.width, size.height);
-    if (!canvas || !draw) return image;
+  return function fit(image: Source): Fitted {
+    const source = sizeOf(image);
+    if (!(source.width > 0 && source.height > 0))
+      return { image, size: source };
+    const size = fitSize(source.width, source.height);
+    if (size.width === source.width && size.height === source.height)
+      return { image, size };
+    const canvas = target(size);
+    if (!canvas || !draw) return { image, size: source };
     draw.drawImage(image, 0, 0, size.width, size.height);
-    return canvas;
+    return { image: canvas, size };
   };
 }

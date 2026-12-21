@@ -104,6 +104,7 @@ it("initializes two-hand GPU video tracking and maps execution times to main", a
       workerPublishMs: 78,
       detectMs: 6,
       delegate: "GPU",
+      inferenceSize: [0, 0],
     },
   });
   const second = detect(2);
@@ -146,6 +147,11 @@ it("closes the transferred frame even when inference fails", async () => {
   expect(port.postMessage).toHaveBeenLastCalledWith({ kind: "failed" });
 });
 
+function lastResult() {
+  const message = port.postMessage.mock.calls.at(-1)?.[0];
+  return message?.kind === "result" ? message.result : undefined;
+}
+
 it("downscales a large frame before detection and still closes the original", async () => {
   const drawImage = vi.fn();
   const canvases: { width: number; height: number }[] = [];
@@ -170,6 +176,7 @@ it("downscales a large frame before detection and still closes the original", as
   expect([scaled?.width, scaled?.height]).toEqual([640, 360]);
   expect(drawImage).toHaveBeenCalledWith(image, 0, 0, 640, 360);
   expect(landmarker.detectForVideo).toHaveBeenCalledWith(scaled, 65);
+  expect(lastResult()?.inferenceSize).toEqual([640, 360]);
   const small = detect(2, { displayWidth: 640, displayHeight: 360 });
   expect(landmarker.detectForVideo).toHaveBeenLastCalledWith(small.image, 66);
   expect(drawImage).toHaveBeenCalledTimes(1);
@@ -187,4 +194,38 @@ it("detects on the original frame when no 2D context is available", async () => 
   await start();
   const { image } = detect(1, { displayWidth: 1280, displayHeight: 720 });
   expect(landmarker.detectForVideo).toHaveBeenCalledWith(image, 65);
+});
+
+it("downscales a coded-size-only video frame and reports the inference size", async () => {
+  const drawImage = vi.fn();
+  vi.stubGlobal(
+    "OffscreenCanvas",
+    class {
+      constructor(
+        public width: number,
+        public height: number,
+      ) {}
+      getContext() {
+        return { drawImage };
+      }
+    },
+  );
+  await start();
+  const { image } = detect(1, { codedWidth: 1920, codedHeight: 1080 });
+  expect(drawImage).toHaveBeenCalledWith(image, 0, 0, 640, 360);
+  expect(lastResult()?.inferenceSize).toEqual([640, 360]);
+});
+
+it("reports the unscaled size when no 2D context is available", async () => {
+  vi.stubGlobal(
+    "OffscreenCanvas",
+    class {
+      getContext() {
+        return null;
+      }
+    },
+  );
+  await start();
+  detect(1, { displayWidth: 1280, displayHeight: 720 });
+  expect(lastResult()?.inferenceSize).toEqual([1280, 720]);
 });

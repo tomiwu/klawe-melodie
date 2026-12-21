@@ -167,3 +167,53 @@ it("keeps velocity across a single dropped camera frame", () => {
     0,
   );
 });
+
+function spread(oneEuro: boolean, predict = true) {
+  const estimator = poseEstimator(() => ({ oneEuro, predict }));
+  const xs: number[] = [];
+  for (let i = 1; i <= 40; i++) {
+    const t = i * 16;
+    estimator.measure(frame(i, sample(4 + (i % 2 ? 0.3 : -0.3))), t);
+    const shown = estimator.display(frame(), t).output?.hands[0];
+    xs.push(shown?.tips[0]?.measured.x ?? 0);
+  }
+  const tail = xs.slice(20);
+  return Math.max(...tail) - Math.min(...tail);
+}
+
+it("smooths stationary jitter with One-Euro before prediction", () => {
+  expect(spread(true)).toBeLessThan(spread(false) / 2);
+});
+
+function toggled(states: boolean[]) {
+  let index = 0;
+  const estimator = poseEstimator(() => ({
+    oneEuro: states[index] ?? false,
+    predict: true,
+  }));
+  const xs = [4, 4, 9, 9];
+  xs.forEach((x, i) => {
+    index = i;
+    estimator.measure(frame(i + 1, sample(x)), i * 16);
+  });
+  return estimator.display(frame(), 48).output?.hands[0]?.tips[0]?.measured.x;
+}
+
+it("restarts the One-Euro filters when the smoothing is switched off", () => {
+  const restarted = toggled([true, true, false, true]);
+  expect(restarted).toBeCloseTo(toggled([false, false, false, false]) ?? 0, 6);
+});
+
+it("does not predict when prediction is off", () => {
+  const estimator = poseEstimator(() => ({ oneEuro: false, predict: false }));
+  estimator.measure(frame(1, sample()), 0);
+  estimator.measure(frame(2, sample(5)), 33);
+  expect(estimator.display(frame(), 50).predictionHorizonMs).toBe(0);
+});
+
+it("passes estimator options through the live pipeline", () => {
+  const pipeline = livePipeline(() => ({ oneEuro: false, predict: false }));
+  pipeline.measure(frame(1, sample()), 0, 1);
+  pipeline.measure(frame(2, sample(5)), 33, 1);
+  expect(pipeline.display(frame(), 50).predictionHorizonMs).toBe(0);
+});

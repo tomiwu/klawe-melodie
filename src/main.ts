@@ -24,6 +24,18 @@ import type {
   TrackingResult,
 } from "./camera/hand-tracking-protocol";
 import { visualCues } from "./camera/visual-cues";
+import { browserDepth } from "./camera/browser-depth-client";
+import type { DepthStatus } from "./camera/browser-depth-protocol";
+import { depthSource } from "./camera/depth-source";
+import {
+  DEPTH_SOURCES,
+  FLAG_KEYS,
+  liveOptionsStore,
+  resolveLiveOptions,
+  writeQuery,
+  type LiveOptions,
+} from "./live-options";
+import { liveOptionsView } from "./ui/live-options-view";
 import {
   visionClient,
   visionUrl,
@@ -186,6 +198,36 @@ const refinement = refinementQueue(vision, undefined, {
   handMode: () => handMode,
 });
 const anatomy = handScan();
+const liveOptions = liveOptionsStore(
+  resolveLiveOptions(query, localStorage, fast),
+  localStorage,
+  (options) => {
+    const next = writeQuery(new URLSearchParams(location.search), options);
+    history.replaceState(
+      history.state,
+      "",
+      `${location.pathname}?${next.toString()}${location.hash}`,
+    );
+  },
+);
+let depthStatus: DepthStatus = { state: "idle" };
+const depthStatusListeners = new Set<() => void>();
+function setDepthStatus(status: DepthStatus) {
+  depthStatus = status;
+  for (const listener of depthStatusListeners) listener();
+}
+const liveDepth = depthSource({
+  source: () => liveOptions.get().depthSource,
+  local: loopback
+    ? inferDepth
+    : () => Promise.reject(new Error("Local depth unavailable")),
+  browser: (status) => browserDepth(status),
+  report: setDepthStatus,
+});
+const instantDepth = () =>
+  browserOnly && liveOptions.get().depthSource !== "off";
+const instantFilter = () => browserOnly && liveOptions.get().pointFilter;
+
 function makeObservations(
   infer?: Parameters<typeof videoObservations>[0],
   debugFlag?: boolean,
@@ -199,6 +241,7 @@ function makeObservations(
     anatomy,
     refinement,
     report,
+    instantFilter,
   );
   next.setActive(signals.isOn("depthModel"));
   return next;
@@ -208,6 +251,18 @@ signals.subscribe((state) => {
   observations.setActive(state.depthModel);
   vision.sync(state);
 });
+let depthChoice = liveOptions.get().depthSource;
+function syncLiveOptions(options: LiveOptions) {
+  if (options.depthSource !== depthChoice) {
+    depthChoice = options.depthSource;
+    liveDepth.release();
+    observations.reset();
+    setDepthStatus({ state: "idle" });
+  }
+  if (browserOnly) signals.set("depthModel", options.depthSource !== "off");
+}
+liveOptions.subscribe(syncLiveOptions);
+syncLiveOptions(liveOptions.get());
 let roomShot: { raster: Raster; camera: Camera | undefined } | undefined;
 let roomBackground: PointCloud | undefined;
 const trackKey = "klawe-melodie.track";
@@ -242,6 +297,55 @@ function makeSquare(midi: number): HTMLElement {
   square.setAttribute("aria-label", pl.colourSquareLabel);
   square.textContent = solfegeOf(midi);
   return square;
+}
+
+function liveOptionsStrip(): HTMLElement {
+  const strip = document.createElement("details");
+  strip.className = "live-options";
+  strip.dataset["id"] = "live-options";
+  const summary = document.createElement("summary");
+  const body = document.createElement("div");
+  const label = document.createElement("label");
+  const caption = document.createElement("span");
+  const select = document.createElement("select");
+  select.dataset["id"] = "depth-source";
+  label.append(caption, select);
+  const buttons = FLAG_KEYS.map((key) => {
+    const button = makeText("button", `live-${key}`, "");
+    button.addEventListener("click", () => {
+      liveOptions.toggle(key);
+    });
+    return { key, button };
+  });
+  const status = makeText("p", "depth-status", "");
+  status.setAttribute("role", "status");
+  select.addEventListener("change", () => {
+    const choice = DEPTH_SOURCES.find((value) => value === select.value);
+    if (choice) liveOptions.set({ depthSource: choice });
+  });
+  body.append(label, ...buttons.map(({ button }) => button), status);
+  strip.append(summary, body);
+  function render() {
+    const view = liveOptionsView(liveOptions.get(), depthStatus);
+    summary.textContent = view.title;
+    caption.textContent = view.source.label;
+    select.replaceChildren(
+      ...view.source.choices.map(
+        ({ value, label: text }) => new Option(text, value),
+      ),
+    );
+    select.value = view.source.value;
+    for (const { key, button } of buttons) {
+      const toggle = view.toggles.find((item) => item.key === key);
+      button.textContent = `${toggle?.label ?? ""}: ${toggle?.state ?? ""}`;
+      button.setAttribute("aria-pressed", String(toggle?.on ?? false));
+    }
+    status.textContent = view.status;
+  }
+  liveOptions.subscribe(render);
+  depthStatusListeners.add(render);
+  render();
+  return strip;
 }
 
 function makeText(tag: string, id: string, text: string): HTMLElement {
@@ -653,7 +757,10 @@ async function loadPlayView(
       isCloudView(scene.viewpoint());
     let poses: Pose[] = [];
     const { handPipeline, livePipeline } = await import("./signal/pipeline");
-    instant ??= livePipeline();
+    instant ??= livePipeline(() => ({
+      oneEuro: liveOptions.get().oneEuro,
+      predict: liveOptions.get().prediction,
+    }));
     const { createReplay3d } = await import("./play3d/replay3d");
     const calm = handPipeline(
       () => signals.isOn("midiPhysics"),
@@ -791,6 +898,19 @@ async function loadPlayView(
         profileVersion: anatomy.scanning() ? "default" : "locked",
       };
     }
+    let instantCloudShown = false;
+    function showInstantCloud(now: number) {
+      const wanted = instantDepth() && liveOptions.get().pointCloud;
+      if (!wanted) {
+        if (instantCloudShown) updateCloud(undefined);
+        instantCloudShown = false;
+        return;
+      }
+      instantCloudShown = true;
+      const source = atRender(displayed, log.time(now) - displayOffset);
+      const camera = source?.registered ? source.camera : undefined;
+      updateCloud(observations.read(camera, now));
+    }
     function updateHands(now: number) {
       scene.opacity.set(opacity);
       const upcoming = cue();
@@ -800,6 +920,7 @@ async function loadPlayView(
       tracked.group.visible = false;
       if (measured && !localCloud && trackHands()) {
         showInstant(displayed, now);
+        showInstantCloud(now);
         return;
       }
       updateComparison();
@@ -1153,7 +1274,14 @@ async function loadPlayView(
     }
     cloudButton.addEventListener("click", () => {
       showCloud(!cloudVisible);
+      if (browserOnly) liveOptions.set({ pointCloud: cloudVisible });
     });
+    function syncInstantCloud(options: LiveOptions) {
+      if (browserOnly)
+        showCloud(options.pointCloud && options.depthSource !== "off");
+    }
+    liveOptions.subscribe(syncInstantCloud);
+    if (instantDepth()) syncInstantCloud(liveOptions.get());
     overlays.append(cloudButton);
     if (available && debug) {
       completion.addEventListener("click", () => {
@@ -1285,6 +1413,7 @@ async function loadPlayView(
       signalPanel(toolbar, overlays, parsedSignals.panel);
       overlays.append(refreshControl());
     }
+    if (browserOnly) container.append(liveOptionsStrip());
     if (fast) {
       rooms.remove();
       overlays.remove();
@@ -3076,7 +3205,14 @@ async function openSource(
     attachVideo?.(stream);
     await video.play();
     signal.throwIfAborted();
-    const capture = browserOnly ? undefined : videoRaster();
+    const capture = videoRaster();
+    let rasterAtMs = -Infinity;
+    function rasterDue(now: number) {
+      if (!browserOnly) return true;
+      if (!instantDepth() || now - rasterAtMs < 80) return false;
+      rasterAtMs = now;
+      return true;
+    }
     const rasters = new Map<number, { raster: Raster; rasterMs: number }>();
     const frameRate = stream.getVideoTracks()[0]?.getSettings().frameRate;
     let emit: (frame: HandFrame) => void = () => undefined;
@@ -3123,7 +3259,7 @@ async function openSource(
       if (sample) {
         const registered = detected?.registered ? detected.camera : undefined;
         roomShot = { raster: sample.raster, camera: registered };
-        if (localCloud)
+        if (localCloud || instantDepth())
           void observations.submit(
             sample.raster,
             refined,
@@ -3132,6 +3268,7 @@ async function openSource(
           );
       }
       video.dataset["frameMs"] = String(Math.round(result.detectMs));
+      video.dataset["inferenceSize"] = result.inferenceSize.join("x");
       latest = frame;
       emit(frame);
     };
@@ -3145,12 +3282,11 @@ async function openSource(
       tracker.close();
       signal.throwIfAborted();
     }
-    if (capture)
-      observations = makeObservations(
-        loopback ? inferDepth : undefined,
-        debug,
-        observations.refreshMode(),
-      );
+    observations = makeObservations(
+      browserOnly ? liveDepth.infer : loopback ? inferDepth : undefined,
+      debug,
+      observations.refreshMode(),
+    );
     function offer(now: number, meta?: VideoFrameCallbackMetadata) {
       const t = meta?.captureTime ?? meta?.presentationTime ?? now;
       const stamp: FrameStamp = {
@@ -3165,7 +3301,7 @@ async function openSource(
         presentedFrames: meta?.presentedFrames,
       };
       const start = performance.now();
-      const raster = capture?.(video);
+      const raster = rasterDue(start) ? capture(video) : undefined;
       if (raster) {
         rasters.set(captureId, { raster, rasterMs: performance.now() - start });
         rasters.delete(captureId - 4);

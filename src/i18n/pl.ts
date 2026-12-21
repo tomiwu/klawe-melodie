@@ -1,5 +1,26 @@
 export const pl = {
   latencyFast: "Tryb niskiego opóźnienia",
+  liveOptions: {
+    title: "Ustawienia na żywo",
+    depthSource: "Źródło głębi",
+    depthChoices: {
+      off: "Wył.",
+      local: "Lokalny :8765",
+      browser: "Przeglądarka (WebGPU)",
+    },
+    pointCloud: "Chmura RGB",
+    pointFilter: "Filtr chmury",
+    oneEuro: "Filtr One-Euro",
+    prediction: "Predykcja 60 Hz",
+    on: "Wł.",
+    off: "Wył.",
+    backends: { local: "Lokalny", webgpu: "WebGPU", wasm: "WASM" },
+    status: {
+      loading: "Ładowanie modelu głębi…",
+      failed: "Głębia niedostępna",
+      ready: (backend: string, ms: number) => `${backend} · ${String(ms)} ms`,
+    },
+  },
   live: {
     title: "Test na żywo",
     sessions: [

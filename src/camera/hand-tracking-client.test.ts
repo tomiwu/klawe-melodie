@@ -52,6 +52,7 @@ function result(captureId: number): TrackingReply {
       workerStartMs: 17,
       workerPublishMs: 21,
       detectMs: 4,
+      inferenceSize: [640, 360],
       delegate: "GPU",
     },
   };
@@ -187,6 +188,7 @@ it("transfers one active and only the newest pending image and metadata", async 
     mainReceiveMs: 23,
     detectMs: 4,
     delegate: "GPU",
+    inferenceSize: [640, 360],
   });
   expect(port.postMessage).toHaveBeenLastCalledWith(
     {

@@ -36,6 +36,13 @@ test("fast play isolates camera inference and keeps model services off", async (
     "data-frame-ms",
     /^\d+$/,
   );
+  const size = await page
+    .locator("#camera video")
+    .getAttribute("data-inference-size");
+  const [width = 0, height = 0] = (size ?? "").split("x").map(Number);
+  expect(width).toBeGreaterThan(0);
+  expect(width).toBeLessThanOrEqual(640);
+  expect(height).toBeLessThanOrEqual(360);
   expect(workers.some((url) => url.includes("hand-tracking-worker"))).toBe(
     true,
   );

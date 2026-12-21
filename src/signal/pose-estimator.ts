@@ -6,6 +6,7 @@ import {
   type AnatomicalPose,
 } from "../hands3d/anatomy";
 import type { Hand, Output, Tip } from "../tracking/session";
+import { poseSmoother, type PoseSmoother } from "./pose-smoother";
 import { keyContact, pitchMm } from "../world/keys";
 import {
   liveWindow,
@@ -22,7 +23,14 @@ type State = {
   rates: Float64Array;
 };
 const continuityMs = 250;
-type Track = { state: State; id: number };
+type Track = { state: State; id: number; smoother: PoseSmoother };
+
+export type EstimatorOptions = { oneEuro: boolean; predict: boolean };
+
+const defaultOptions = (): EstimatorOptions => ({
+  oneEuro: false,
+  predict: true,
+});
 
 function acquire(pose: AnatomicalPose, stamp: number): State {
   return {
@@ -82,10 +90,36 @@ function advance(state: State, sample: AnatomicalPose, stamp: number): State {
   };
 }
 
-function solve(hand: Hand, stamp: number, last?: State) {
-  if (last && stamp > last.stamp && stamp - last.stamp <= continuityMs)
-    return advance(last, solvePose(hand, last.pose), stamp);
-  return acquire(solvePose(hand), stamp);
+function continuous(stamp: number, last?: State): last is State {
+  return (
+    last !== undefined &&
+    stamp > last.stamp &&
+    stamp - last.stamp <= continuityMs
+  );
+}
+
+function filtered(smoother: PoseSmoother, on: boolean) {
+  if (on)
+    return (pose: AnatomicalPose, ms: number) => smoother.next(pose, ms / 1000);
+  smoother.reset();
+  return (pose: AnatomicalPose) => pose;
+}
+
+function solve(
+  hand: Hand,
+  stamp: number,
+  track: Track | undefined,
+  on: boolean,
+) {
+  const smoother = track?.smoother ?? poseSmoother();
+  const smooth = filtered(smoother, on);
+  const last = track?.state;
+  if (continuous(stamp, last)) {
+    const sample = smooth(solvePose(hand, last.pose), stamp - last.stamp);
+    return { state: advance(last, sample, stamp), smoother };
+  }
+  smoother.reset();
+  return { state: acquire(smooth(solvePose(hand), 0), stamp), smoother };
 }
 
 function limit(state: State) {
@@ -131,7 +165,9 @@ function present(hand: Hand, state: State, ms: number) {
   return projectPose(hand, pose);
 }
 
-export function poseEstimator() {
+export function poseEstimator(
+  options: () => EstimatorOptions = defaultOptions,
+) {
   let zone: ZoneState = new Map();
   const tracks = new Map<string, Track>();
   let captureId: number | undefined;
@@ -139,8 +175,8 @@ export function poseEstimator() {
     for (const key of tracks.keys()) if (!zone.has(key)) tracks.delete(key);
     for (const [key, { hand }] of zone) {
       if (hand.state !== "tracked") continue;
-      const state = solve(hand, stamp, tracks.get(key)?.state);
-      tracks.set(key, { state, id });
+      const next = solve(hand, stamp, tracks.get(key), options().oneEuro);
+      tracks.set(key, { ...next, id });
     }
   }
   function measure(output: Output, stamp: number, arrivedMs = stamp) {
@@ -160,7 +196,9 @@ export function poseEstimator() {
       if (!opacity) continue;
       const { state, id } = tracks.get(handKey(hand)) as Track;
       poseCaptureId = Math.max(poseCaptureId ?? id, id);
-      const ms = horizon(state, now, hand.state === "tracked" ? opacity : 0);
+      const weight =
+        hand.state === "tracked" && options().predict ? opacity : 0;
+      const ms = horizon(state, now, weight);
       predictionHorizonMs = Math.max(predictionHorizonMs, ms);
       hands.push(present(hand, state, ms));
       visibility[hand.side] = opacity;

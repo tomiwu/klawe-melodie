@@ -47,7 +47,8 @@ async function initialize({ baseUrl, timeOrigin }: OpenRequest) {
     try {
       previous = Math.max(stamp.sourceTimestampMs, previous + 1);
       const start = performance.now();
-      const raw = landmarker.detectForVideo(fit(image), previous);
+      const { image: surface, size } = fit(image);
+      const raw = landmarker.detectForVideo(surface, previous);
       const detectMs = performance.now() - start;
       reply({
         kind: "result",
@@ -60,6 +61,7 @@ async function initialize({ baseUrl, timeOrigin }: OpenRequest) {
           raw,
           detectMs,
           delegate,
+          inferenceSize: [size.width, size.height],
         },
       });
     } catch {

@@ -29,6 +29,7 @@ import {
   type RefreshMode,
 } from "./depth-roi";
 import { handMask } from "./hand-mask";
+import { pointFilter } from "./point-filter";
 import type { HandFrame, TrackedHand } from "./types";
 
 export const depthWidth = 259;
@@ -110,7 +111,7 @@ export async function inferDepth(frame: Raster) {
   return new Float32Array(await result.arrayBuffer());
 }
 
-type InferDepth = (input: Raster) => Promise<DepthFrame["inverse"]>;
+export type InferDepth = (input: Raster) => Promise<DepthFrame["inverse"]>;
 
 async function predict(infer: InferDepth, input: Raster) {
   const inverse = await infer(input);
@@ -209,6 +210,7 @@ export function videoObservations(
   sharedScan?: ReturnType<typeof handScan>,
   environment: DepthEnvironment = immediateEnvironment(),
   report?: Report,
+  filtering: () => boolean = () => false,
 ) {
   const scan = sharedScan ?? handScan();
   let preview = false;
@@ -287,7 +289,8 @@ export function videoObservations(
     if (!camera) return;
     const crop =
       rect && baseline ? { rect, depthOf: baseline.depthOf } : undefined;
-    const pixels = pointCloud(camera, data, mask, crop);
+    const { bounds, keep } = pointFilter(filtering(), data, mask);
+    const pixels = pointCloud(camera, data, mask, crop, bounds, keep);
     if (!pixels?.positionsMm.length) {
       unaligned = true;
       miss();
