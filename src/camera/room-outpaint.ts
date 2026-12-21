@@ -137,6 +137,12 @@ export async function outpaintBorder(
   const inverse = await infer(small).catch(() => undefined);
   if (inverse?.length !== depthWidth * depthHeight) return;
   const wide = widenedCamera(camera, padded.scale);
-  const cloud = pointCloud(wide, { ...small, inverse }, undefined, undefined, roomBounds);
+  const cloud = pointCloud(
+    wide,
+    { ...small, inverse },
+    undefined,
+    undefined,
+    roomBounds,
+  );
   return cloud && borderPoints(camera, cloud);
 }
