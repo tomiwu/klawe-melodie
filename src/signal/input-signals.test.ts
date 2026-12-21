@@ -5,12 +5,26 @@ import {
   SIGNALS,
   SIGNAL_KEYS,
   defaultSignals,
+  liveSignals,
   parseSignals,
   signalContext,
   signalController,
 } from "./input-signals";
 
 const query = (text: string) => new URLSearchParams(text);
+
+it("disables raster cues and services even when debug flags request them", () => {
+  const state = parseSignals(
+    query("cloud=local&mirageModel=1&wilorModel=1&scorePrior=1"),
+  ).signals;
+  expect(liveSignals(state)).toEqual({
+    ...BASELINE_SIGNALS,
+    anatomicalSpan: true,
+    bonePerspective: true,
+    midiPhysics: true,
+    scorePrior: true,
+  });
+});
 
 it("lists the eleven signals in order with Polish labels", () => {
   expect(SIGNAL_KEYS).toEqual([

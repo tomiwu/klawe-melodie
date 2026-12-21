@@ -25,6 +25,7 @@ const PROBLEMS: readonly CameraProblem[] = ["noCamera", "denied", "model"];
 export interface Source {
   schedule?: CheckDeps["schedule"];
   sampleOnDemand?: boolean;
+  subscribe?: (emit: (frame: HandFrame) => void) => void;
   detect: (nowMs: number) => HandFrame;
   close: () => void;
 }
@@ -128,12 +129,17 @@ export function createFingerCheck(deps: CheckDeps): FingerCheck {
   const prompt = (step: CheckResult["step"]): string | null =>
     PROMPTS[step] ?? null;
 
+  const receive = (current: Run, frame: HandFrame): void => {
+    if (current.stopped) return;
+    buffer.push(frame);
+    show({ dots: dotsOf(frame) });
+  };
+
   const tick = (current: Run, source: Source): void => {
     const startMs = deps.clock.now();
     const frame = source.detect(startMs);
     pacer.record(deps.clock.now() - startMs);
-    buffer.push(frame);
-    show({ dots: dotsOf(frame) });
+    receive(current, frame);
     current.cancel = (source.schedule ?? deps.schedule)(() => {
       tick(current, source);
     }, pacer.interval());
@@ -146,6 +152,12 @@ export function createFingerCheck(deps: CheckDeps): FingerCheck {
     }
     current.source = source;
     show({ message: prompt(current.checker.step()) });
+    if (source.subscribe) {
+      source.subscribe((frame) => {
+        receive(current, frame);
+      });
+      return;
+    }
     tick(current, source);
   };
 

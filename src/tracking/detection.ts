@@ -200,6 +200,7 @@ function tracking({
   const initial = () => keyboardTransform(cal.value(), keyboard, reflected);
   let model = refinement(initial());
   let latest: HandFrame = { atMs: 0, hands: [] };
+  let captureId: number | undefined;
   let previous: HandFrame = latest;
   function register() {
     if (blocked) return;
@@ -216,6 +217,10 @@ function tracking({
       anatomy.estimate(hand.handId ?? hand.side, hand.playerId) ??
       defaultProportions
     );
+  }
+  function lockedProfile(hand: TrackedHand) {
+    if (captureId === undefined) return;
+    return anatomy.estimate(hand.handId ?? hand.side, hand.playerId);
   }
   function scoring(d: Decision, frame: HandFrame, t: number): Scoring {
     const offset = frame.atMs - (onsets.get(d.pitch) ?? t);
@@ -260,7 +265,7 @@ function tracking({
     const unique = new Map<string, Hand>();
     for (const h of visible(frame).toSorted((a, b) => a.score - b.score)) {
       const hand = pose.locked()
-        ? lift(pose.camera(), h, boneProfile(h))
+        ? lift(pose.camera(), h, boneProfile(h), lockedProfile(h))
         : measure(h, map);
       sources?.set(hand, h);
       unique.set(handKey(hand), hand);
@@ -399,6 +404,7 @@ function tracking({
     }
     if (e.kind === "keyboard") scan(e);
     if (e.kind === "camera") {
+      captureId = e.captureId;
       resize(e.imageSize);
       previous = latest;
       latest = { ...e.frame, atMs: e.frame.atMs + offsetMs };
@@ -417,6 +423,7 @@ function tracking({
     const anchors = cal.value();
     return {
       t: e.receivedMs,
+      ...(captureId === undefined ? {} : { captureId }),
       scanning: anatomy.scanning(),
       camera: pose.camera(),
       tags,

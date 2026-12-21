@@ -1,4 +1,5 @@
 export const pl = {
+  latencyFast: "Tryb niskiego opóźnienia",
   live: {
     title: "Test na żywo",
     sessions: [
@@ -430,6 +431,7 @@ export const pl = {
       front: "Z przodu",
       cloud: "Chmura 3D",
       realistic: "Realistyczny",
+      matched: "Z kamery",
     },
     orbitHint:
       "Przeciągnij, aby obrócić widok. Użyj kółka, aby zmienić powiększenie.",

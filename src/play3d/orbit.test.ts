@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { nominal } from "../world/camera";
 import { createPlayScene } from "./scene";
 import {
   DRAG_THRESHOLD_PX,
@@ -91,6 +92,28 @@ describe("orbit presets", () => {
     const before = scene.camera.position.clone();
     orbit.update();
     expect(scene.camera.position.distanceTo(before)).toBe(0);
+  });
+
+  it("locks the registered camera through drags and zoom until another preset", () => {
+    const { scene, element, orbit, log } = setup();
+    orbit.applyPreset("matched", 2);
+    scene.fit(2, nominal());
+    const before = scene.camera.clone();
+    element.dispatchEvent(pointer("pointerdown", 100, 100));
+    element.dispatchEvent(pointer("pointermove", 300, 100));
+    element.dispatchEvent(pointer("pointerup", 300, 100));
+    element.dispatchEvent(new Event("wheel"));
+    orbit.update();
+    expect(scene.viewpoint()).toBe("matched");
+    expect(scene.camera.position).toEqual(before.position);
+    expect(scene.camera.quaternion.equals(before.quaternion)).toBe(true);
+    expect(scene.camera.projectionMatrix).toEqual(before.projectionMatrix);
+    expect(log).not.toContain("free");
+    orbit.applyPreset("player", 2);
+    element.dispatchEvent(pointer("pointerdown", 100, 100));
+    element.dispatchEvent(pointer("pointermove", 120, 100));
+    expect(scene.viewpoint()).toBe("free");
+    orbit.dispose();
   });
 });
 

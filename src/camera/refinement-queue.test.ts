@@ -108,6 +108,7 @@ function setup() {
     () => worker,
     { report, handMode: () => "mano" },
     () => now,
+    manoProfiles(),
   );
   function finish(patch: Partial<RefinedFrame> = {}) {
     const input = send.mock.calls.at(-1)?.[0];

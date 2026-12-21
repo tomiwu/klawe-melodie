@@ -37,6 +37,16 @@ function build(read: (definition: SignalDefinition) => boolean): InputSignals {
 
 export const BASELINE_SIGNALS: InputSignals = build(() => false);
 
+export function liveSignals(state: InputSignals): InputSignals {
+  return {
+    ...BASELINE_SIGNALS,
+    anatomicalSpan: state.anatomicalSpan,
+    bonePerspective: state.bonePerspective,
+    midiPhysics: state.midiPhysics,
+    scorePrior: state.scorePrior,
+  };
+}
+
 export function defaultSignals(context: SignalContext): InputSignals {
   return build((s) => s.on(context));
 }

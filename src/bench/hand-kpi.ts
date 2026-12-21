@@ -1,9 +1,18 @@
 import type { Entry, Session } from "../tracking/session";
 import type { RequestTime } from "../tracking/telemetry";
+import {
+  cameraTiming,
+  midiTiming,
+  observations,
+  poseMetrics,
+  renderTiming,
+  sourceMetrics,
+} from "./latency.ts";
 import { measuredFrames, motion } from "./motion.ts";
-import { fps, latency, percentage } from "./statistics.ts";
+import { latency, percentage } from "./statistics.ts";
 import { midiErrors } from "./strikes.ts";
 
+type Camera = Extract<Entry, { kind: "camera" }>;
 type Render = Extract<Entry, { kind: "render" }>;
 
 function counts(values: string[]) {
@@ -12,8 +21,7 @@ function counts(values: string[]) {
   return Object.fromEntries(totals);
 }
 
-function cameraMetrics(entries: Entry[]) {
-  const frames = entries.filter((e) => e.kind === "camera");
+function cameraMetrics(session: Session, frames: Camera[]) {
   const coverage = (min: number) =>
     percentage(
       frames.filter((e) => e.frame.hands.length >= min).length,
@@ -21,14 +29,20 @@ function cameraMetrics(entries: Entry[]) {
     );
   return {
     n: frames.length,
-    fps: fps(frames.map((e) => e.frame.atMs)),
+    ...cameraTiming(session, frames),
+    frameRates: counts(
+      frames
+        .filter((e) => e.frameRate !== undefined)
+        .map((e) => String(e.frameRate)),
+    ),
+    delegates: counts(
+      frames.map((e) => e.delegate).filter((v) => v !== undefined),
+    ),
+    timestampSources: counts(
+      frames.map((e) => e.timestampSource).filter((v) => v !== undefined),
+    ),
     oneOrMorePct: coverage(1),
     twoOrMorePct: coverage(2),
-    detectMs: latency(frames.map((e) => Number(e.detectMs))),
-    captureToStartMs: latency(
-      frames.map((e) => Number(e.inferenceMs) - e.frame.atMs),
-    ),
-    arrivalMs: latency(frames.map((e) => e.receivedMs - e.frame.atMs)),
   };
 }
 
@@ -46,12 +60,11 @@ function visibility(frames: Render[]) {
   );
 }
 
-function renderMetrics(entries: Entry[]) {
-  const frames = entries.filter((e) => e.kind === "render");
+function renderMetrics(session: Session, frames: Render[]) {
   const tracked = frames.filter((e) => e.trackedInZone);
   return {
     n: frames.length,
-    fps: fps(frames.map((e) => e.t)),
+    ...renderTiming(session, frames),
     visiblePct: visibility(frames),
     trackedInZone: tracked.length,
     visibleInZonePct: visibility(tracked),
@@ -91,14 +104,18 @@ function services(entries: Entry[]) {
 }
 
 export function handKpi(session: Session) {
-  const frames = measuredFrames(session);
   const { entries } = session;
+  const { cameras, poses, measured } = observations(entries);
+  const frames = measuredFrames({ ...session, entries: measured });
+  const renders = entries.filter((e) => e.kind === "render");
   return {
-    camera: cameraMetrics(entries),
-    render: renderMetrics(entries),
+    source: sourceMetrics(entries),
+    camera: cameraMetrics(session, cameras),
+    pose: poseMetrics(session, poses, renders),
+    render: renderMetrics(session, renders),
     ...services(entries),
     motion: motion(frames),
-    midi: midiErrors(entries, frames),
+    midi: { ...midiErrors(entries, frames), ...midiTiming(entries) },
   };
 }
 

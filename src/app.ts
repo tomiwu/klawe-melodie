@@ -76,7 +76,13 @@ interface AppDeps {
   bus: NoteBus;
   render: (view: View) => void;
   onMidiIn: (count: number) => void;
-  onRawNote?: (data: Uint8Array, stamp: number, rawStamp?: number) => void;
+  onRawNote?: (
+    data: Uint8Array,
+    stamp: number,
+    rawStamp: number | undefined,
+    dispatch: number,
+    keyUpdated?: number,
+  ) => void;
   onSound?: (
     source: "midi" | "synth",
     data: readonly number[],
@@ -87,6 +93,7 @@ interface AppDeps {
   onHand: (cue: HandCue | null) => void;
   check: FingerCheck;
   trackHands?: () => boolean;
+  browserOnly?: boolean;
   debug: boolean;
   renderMonitor: (view: MonitorView | null) => void;
   download: (filename: string, text: string) => void;
@@ -154,16 +161,36 @@ export function createApp(deps: AppDeps): App {
       runControl(command);
     },
   });
+  let midi:
+    | {
+        stamp: number;
+        updated?: number;
+        check?: () => void;
+        after?: () => void;
+      }
+    | undefined;
+  deps.bus.subscribe(() => {
+    if (midi) midi.updated = deps.clock.now();
+  });
   const bindInput = createInputBinder((data, stamp) => {
+    const dispatch = deps.clock.now();
     const event = midiToNoteEvent(data);
-    deps.onRawNote?.(data, stamp ?? deps.clock.now(), stamp);
+    const input: NonNullable<typeof midi> = { stamp: stamp ?? dispatch };
+    if (event && !controls.handle(event, dispatch)) {
+      midi = input;
+      try {
+        deps.bus.emit(event);
+      } finally {
+        midi = undefined;
+      }
+    }
+    deps.onRawNote?.(data, input.stamp, stamp, dispatch, input.updated);
+    input.check?.();
+    input.after?.();
     monitor.add("in", deps.clock.now(), data);
     drawMonitor();
     received += 1;
     deps.onMidiIn(received);
-    if (event && !controls.handle(event, deps.clock.now())) {
-      deps.bus.emit(event);
-    }
   });
 
   const keyboardVisible = (): boolean =>
@@ -296,6 +323,10 @@ export function createApp(deps: AppDeps): App {
     ui.screen === "play" && (cameraWanted() || !!tracking());
 
   const syncCheck = (): void => {
+    if (midi) {
+      midi.after = syncCheck;
+      return;
+    }
     deps.check.stop();
     const song = deps.songs.find((item) => item.id === ui.songId);
     if (checkWanted() && song) deps.check.start(songRange(song));
@@ -352,18 +383,26 @@ export function createApp(deps: AppDeps): App {
     tree.note(event.note, event.velocity, songRange(song));
   };
 
-  deps.bus.subscribe(lightTree);
+  const checkFinger = (
+    note: number,
+    expected: ReturnType<typeof expectedOf>,
+    now: number,
+  ) => {
+    const at = midi?.stamp ?? now;
+    const check = () => {
+      deps.check.press(note, expected, at);
+    };
+    if (midi) midi.check = check;
+    else check();
+  };
+  if (!deps.browserOnly) deps.bus.subscribe(lightTree);
   deps.bus.subscribe((event) => {
     if (game === null) return;
-    if (event.type === "noteOn") {
-      deps.check.press(
-        event.note,
-        cameraWanted() ? expectedOf(game.hand()) : null,
-        deps.clock.now(),
-      );
-    }
-    game.onNote(event, deps.clock.now());
+    const expected = cameraWanted() ? expectedOf(game.hand()) : null;
+    const now = deps.clock.now();
+    game.onNote(event, now);
     publishGame();
+    if (event.type === "noteOn") checkFinger(event.note, expected, now);
   });
 
   const tickGame = (): void => {

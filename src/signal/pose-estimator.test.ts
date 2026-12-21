@@ -1,0 +1,126 @@
+import { expect, it } from "vitest";
+import { Quaternion, Vector3 } from "three";
+import { projectPose } from "../hands3d/anatomy";
+import type { Hand, Id, Output } from "../tracking/session";
+import { livePipeline } from "./pipeline";
+import { poseEstimator } from "./pose-estimator";
+
+function sample(x = 4, flex = 0, turn = 0, height = 3) {
+  const wrist = new Vector3(x, height, 6);
+  const angles = new Float64Array(18);
+  angles[0] = flex;
+  const orientation = new Quaternion().setFromAxisAngle(
+    new Vector3(0, 1, 0),
+    turn,
+  );
+  const hand: Hand = {
+    state: "tracked",
+    side: "R",
+    scale: 1,
+    joints: [],
+    tips: Array.from({ length: 5 }, (_, i) => ({
+      finger: (i + 1) as Id["finger"],
+      side: "R",
+      measured: wrist,
+      under: null,
+    })),
+  };
+  return projectPose(hand, { wrist, angles, orientation });
+}
+
+function frame(captureId?: number, ...hands: Hand[]): Output {
+  return {
+    captureId,
+    hands,
+    changes: [],
+    held: [],
+    calibration: null,
+    drift: false,
+    t: 0,
+  };
+}
+
+it("consumes each capture once and predicts until a reversal", () => {
+  const pipeline = livePipeline();
+  const a = frame(1, sample());
+  const b = frame(2, sample(5, 0.2, 0.2));
+  pipeline.measure(a, 0, 0.5);
+  expect(pipeline.display(a, 10).predictionHorizonMs).toBe(0);
+  pipeline.measure(b, 30, 0.7);
+  const display = () => pipeline.display(b, 51);
+  const first = display();
+  expect(first.rootSolveMs).toBe(0.7);
+  expect(first.ikMs).toBeGreaterThanOrEqual(0);
+  expect(first.predictionHorizonMs).toBe(16);
+  expect(first.output?.hands[0]?.joints[0]?.x).toBeGreaterThan(5);
+  expect(display().rootSolveMs).toBeUndefined();
+  expect(display().output).toEqual(first.output);
+  pipeline.measure(frame(2, sample(12)), 53, 0);
+  expect(display().output).toEqual(first.output);
+  const c = frame(3, sample());
+  pipeline.measure(c, 60, 0.5);
+  const reverse = pipeline.display(c, 76);
+  expect(reverse.output?.hands[0]?.joints[0]?.x).toBeCloseTo(4, 1);
+  expect(reverse.predictionHorizonMs).toBe(0);
+  pipeline.reset();
+  expect(pipeline.display(undefined, 80).output).toBeUndefined();
+});
+
+it("holds and fades missing evidence but hides a measured exit immediately", () => {
+  const estimator = poseEstimator();
+  const display = (now: number) => estimator.display(frame(), now);
+  estimator.measure(frame(undefined, sample()), 0);
+  expect(display(0).visibility.R).toBe(0);
+  estimator.measure(frame(1, sample()), 20);
+  estimator.measure(frame(2), 50);
+  expect(display(80).visibility.R).toBe(1);
+  expect(display(80).poseCaptureId).toBe(1);
+  expect(display(145).visibility.R).toBeCloseTo(0.5);
+  expect(display(200).visibility.R).toBe(0);
+  expect(display(200).poseCaptureId).toBeUndefined();
+  estimator.measure(frame(3, sample(7)), 220);
+  expect(display(225).predictionHorizonMs).toBe(0);
+  expect(display(310).predictionHorizonMs).toBe(0);
+  estimator.measure(frame(4, sample(50)), 320);
+  expect(display(321).output?.hands).toEqual([]);
+  estimator.measure(frame(5, sample()), 340);
+  expect(display(341).visibility.R).toBe(1);
+});
+
+it("keeps each identity separate across a gap in the camera stream", () => {
+  const estimator = poseEstimator();
+  const other = { ...sample(9), playerId: "second" };
+  estimator.measure(frame(1, sample(), other), 0);
+  estimator.measure(frame(2, sample(5)), 25);
+  const mixed = estimator.display(frame(), 45);
+  expect(mixed.poseCaptureId).toBe(2);
+  expect(mixed.output?.hands.map((h) => h.state)).toEqual(["tracked", "stale"]);
+  estimator.measure(frame(3, sample(8)), 150);
+  expect(estimator.display(frame(), 165).predictionHorizonMs).toBe(0);
+});
+
+it("bounds articulation and rotation independently of translation", () => {
+  const estimator = poseEstimator();
+  const view = (now: number) => estimator.display(frame(), now);
+  estimator.measure(frame(1, sample()), 0);
+  estimator.measure(frame(2, sample(4, 0.4)), 30);
+  expect(view(50).predictionHorizonMs).toBe(8);
+  estimator.measure(frame(3, sample(4, 0.4, 0.2)), 60);
+  expect(view(80).predictionHorizonMs).toBe(10);
+  estimator.measure(frame(4, sample(4, 1, 0, 0.5)), 60);
+  const tips = view(70).output?.hands[0]?.tips ?? [];
+  expect(Math.min(...tips.map((t) => t.measured.y))).toBeCloseTo(0);
+});
+
+it("keeps the pad above a black key without lateral attraction", () => {
+  const estimator = poseEstimator();
+  const hand = sample(4, 0, 0, 0.1);
+  const tip = hand.tips[2];
+  if (!tip) throw new Error("Missing middle finger");
+  tip.under = 68;
+  const input = frame(1, hand);
+  estimator.measure(input, 0);
+  const shown = estimator.display(input, 0).output?.hands[0]?.tips[2];
+  expect(shown?.measured.x).toBeCloseTo(tip.measured.x);
+  expect(shown?.measured.y).toBeGreaterThan(tip.measured.y);
+});

@@ -30,6 +30,7 @@ import {
   SHADOW_MAP_SIZE,
   createPlayScene,
   keyOfHits,
+  limitShadows,
 } from "./scene";
 
 const WHITE_PITCHES = board()
@@ -242,6 +243,18 @@ describe("lanes", () => {
 });
 
 describe("light", () => {
+  it("caps fast shadows at 1024 without increasing a software renderer cap", () => {
+    const { scene } = createPlayScene({ fast: true });
+    const sun = scene.children.find(
+      (light) => light instanceof DirectionalLight && light.castShadow,
+    );
+    if (!(sun instanceof DirectionalLight)) throw new Error("Missing sun");
+    expect(sun.shadow.mapSize.toArray()).toEqual([1024, 1024]);
+    sun.shadow.mapSize.set(512, 512);
+    limitShadows(scene);
+    expect(sun.shadow.mapSize.toArray()).toEqual([512, 512]);
+  });
+
   it("has a shadow casting key light with a 2048 shadow map and a rim light", () => {
     const { scene } = createPlayScene();
     const lights: DirectionalLight[] = [];

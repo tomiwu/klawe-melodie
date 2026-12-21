@@ -6,8 +6,33 @@ import {
 } from "../world/playing-zone";
 import { handFilter, type Filtered } from "./hand-filter";
 import { midiFusion, type Depression, type Fusion } from "./midi-fusion";
+import { poseEstimator } from "./pose-estimator";
 
 export type Calm = Filtered & { fusion: Fusion; fade: (hand: Hand) => number };
+
+export type LivePipeline = ReturnType<typeof livePipeline>;
+
+export function livePipeline() {
+  const estimator = poseEstimator();
+  let timing: { rootSolveMs: number; ikMs: number } | undefined;
+  return {
+    measure(output: Output, stamp: number, rootSolveMs: number) {
+      const start = performance.now();
+      estimator.measure(output, stamp);
+      timing = { rootSolveMs, ikMs: performance.now() - start };
+    },
+    display(output: Output | undefined, now: number) {
+      const view = estimator.display(output, now);
+      const result = { ...view, ...timing };
+      timing = undefined;
+      return result;
+    },
+    reset() {
+      timing = undefined;
+      estimator.reset();
+    },
+  };
+}
 
 export function handPipeline(
   physics: () => boolean = () => false,

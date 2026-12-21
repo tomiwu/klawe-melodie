@@ -14,7 +14,12 @@ import type { Offset } from "../world/tags";
 import type { Tag } from "../camera/aruco";
 import type { Controls } from "./display";
 import type { SyncSummary } from "./sync";
-import type { Telemetry, VisibilityReason } from "./telemetry";
+import type {
+  CameraTiming,
+  MidiTiming,
+  RenderTiming,
+  Telemetry,
+} from "./telemetry";
 
 export type Id = { side: Side; finger: 1 | 2 | 3 | 4 | 5 };
 export type Tip = Id & { measured: Joint; under: number | null };
@@ -41,6 +46,7 @@ export type Decision = {
   contact: Joint | null;
 };
 export type Output = {
+  captureId?: number;
   scanning?: boolean;
   tags?: Tag[];
   tagSize?: number;
@@ -63,16 +69,13 @@ export type Output = {
 export type Input =
   | { kind: "reset"; t: number }
   | { kind: "resetOffset"; t: number }
-  | {
+  | (CameraTiming & {
       kind: "camera";
       frame: HandFrame;
       imageSize?: [number, number];
       estimatedTime: boolean;
       raw?: RawResult;
-      inferenceMs?: number;
-      detectMs?: number;
-      presentedFrames?: number;
-    }
+    })
   | {
       kind: "keyboard";
       t: number;
@@ -82,11 +85,11 @@ export type Input =
       tagSize?: number;
       blocked?: boolean;
     }
-  | {
+  | (MidiTiming & {
       kind: "midi";
       event: RecordedEvent;
       message?: ReturnType<typeof parseMessage>;
-    };
+    });
 export type Sample =
   | Input
   | Telemetry
@@ -118,14 +121,13 @@ export type Sample =
     }
   | { kind: "calibration"; t: number; value: Calibration | null }
   | { kind: "output"; value: Output }
-  | {
+  | (RenderTiming & {
       kind: "render";
       t: number;
-      visibilityReason?: VisibilityReason;
       trackedInZone?: boolean;
       pads: (Id & Joint & { unreachable?: boolean })[];
       poses?: Pose[];
-    }
+    })
   | { kind: "label"; onSeq: number; actual: Id | null }
   | { kind: "mark"; t: number; text: string; onSeq?: number };
 export type Entry = { seq: number; receivedMs: number } & Sample;

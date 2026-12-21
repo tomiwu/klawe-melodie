@@ -52,6 +52,7 @@ export const VIEWPOINTS = [
   "front",
   "cloud",
   "realistic",
+  "matched",
 ] as const;
 export type Viewpoint = (typeof VIEWPOINTS)[number];
 
@@ -92,6 +93,7 @@ const keyboardSpace: Preset = {
 const PRESETS: Record<Exclude<Viewpoint, "top">, Preset> = {
   cloud: keyboardSpace,
   realistic: keyboardSpace,
+  matched: keyboardSpace,
   player: {
     fov: 38,
     elevation: 30,
