@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { detectKeyboard } from "../camera/detect";
-import type { Joint } from "../camera/types";
+import { fixtureFrame } from "../camera/fixture";
+import type { Joint, TrackedHand } from "../camera/types";
 import { detector } from "../tracking/detection";
 import type { Input } from "../tracking/session";
-import { backProject, nominal, project, type Camera } from "./camera";
+import { backProject, nominal, orient, project, type Camera } from "./camera";
 import { board, keyAt } from "./keys";
 import { lift } from "./lift";
 import { pointCloud } from "./point-cloud";
@@ -233,17 +234,21 @@ it("rejects anchors behind the lens or outside the image", () => {
   ).toBeUndefined();
 });
 
-it("uses camera roll to lift the wrist", () => {
+it("turns the bone directions with the camera roll", () => {
   const camera = view(0, 400, -468, Math.PI / 2);
-  const point = { x: 0.5, y: 0.5, z: 0 };
-  const hand = lift(camera, {
-    side: "R",
-    score: 1,
-    tips: [point],
-    image: [point],
-    world: [{ x: 0.05, y: 0, z: 0 }, point, point, point, { x: 0, y: 0, z: 0 }],
-  });
-  expect(hand.joints[0]?.y).toBeCloseTo((50 * Math.SQRT1_2) / 22.8);
+  const source = fixtureFrame(0, 3000).hands[1] as TrackedHand;
+  const world = source.world ?? [];
+  const hand = lift(camera, source);
+  const delta = {
+    x: (world[4]?.x ?? 0) - (world[3]?.x ?? 0),
+    y: (world[4]?.y ?? 0) - (world[3]?.y ?? 0),
+    z: (world[4]?.z ?? 0) - (world[3]?.z ?? 0),
+  };
+  const length = 1000 * Math.hypot(delta.x, delta.y, delta.z);
+  const up = orient(camera, delta).y / Math.hypot(delta.x, delta.y, delta.z);
+  const rise = (hand.joints[4]?.y ?? 0) - (hand.joints[3]?.y ?? 0);
+  expect(rise).toBeCloseTo((length * up) / 22.8, 6);
+  expect(Math.abs(up)).toBeGreaterThan(0.1);
 });
 
 it("uses only visible keys for a partial view", () => {

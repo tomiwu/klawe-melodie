@@ -9,7 +9,7 @@ export interface Camera {
   readonly halfFov?: number;
 }
 
-const halfFov = (34 * Math.PI) / 180;
+const halfFov = (35.2 * Math.PI) / 180;
 
 export function nominal(width = 1280, height = 720, mirrored = true): Camera {
   return {
@@ -31,7 +31,7 @@ export function halfAngle(camera: Camera) {
   return camera.halfFov ?? halfFov;
 }
 
-function focal(camera: Camera) {
+export function focal(camera: Camera) {
   return camera.width / (2 * Math.tan(halfAngle(camera)));
 }
 
@@ -52,15 +52,21 @@ export function project(camera: Camera, p: Joint) {
   };
 }
 
-export function ray(camera: Camera, p: Point): Joint {
-  const { width, height, angles } = camera;
-  const [across, up] = rotate(
-    horizontal(camera, p.x - width / 2),
-    height / 2 - p.y,
-    angles.z,
-  );
-  const [y, forward] = rotate(up, focal(camera), angles.x);
+export function orient(camera: Camera, v: Joint): Joint {
+  const { angles } = camera;
+  const [across, up] = rotate(horizontal(camera, v.x), -v.y, angles.z);
+  const [y, forward] = rotate(up, v.z, angles.x);
   const [z, x] = rotate(forward, across, angles.y);
+  return { x, y, z };
+}
+
+export function ray(camera: Camera, p: Point): Joint {
+  const { width, height } = camera;
+  const { x, y, z } = orient(camera, {
+    x: p.x - width / 2,
+    y: p.y - height / 2,
+    z: focal(camera),
+  });
   const length = Math.hypot(x, y, z);
   return { x: x / length, y: y / length, z: z / length };
 }

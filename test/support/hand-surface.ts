@@ -98,8 +98,8 @@ export function handSurface(
     world: truth.points.map((p) =>
       p
         .clone()
-        .applyAxisAngle(new Vector3(1, 0, 0), view.angles.x)
-        .multiply(new Vector3(0.001, -0.001, -0.001)),
+        .applyAxisAngle(new Vector3(1, 0, 0), -view.angles.x)
+        .multiply(new Vector3(0.001, -0.001, 0.001)),
     ),
     tips: image.filter((_, i) => i > 0 && i % 4 === 0),
     side,

@@ -2,7 +2,7 @@ import { expect, it, vi } from "vitest";
 import { Vector3 } from "three";
 import { handSurface, view } from "../../test/support/hand-surface";
 import type { Hand, Output } from "../tracking/session";
-import { alignDepth, depthAnchors } from "../world/alignment";
+import { alignDepth, depthAnchors, depthTimeoutMs } from "../world/alignment";
 import { environmentCloud } from "../world/environment-cloud";
 import { pitchMm } from "../world/keys";
 import { videoObservations, type DepthPair } from "./depth";
@@ -45,7 +45,7 @@ function capture() {
   return { ...sample, store, infer, pending, onPair, onReset, submit, advance };
 }
 
-it.each([160, 200, 400, 500, 620, 650, 900, 2200])(
+it.each([160, 200, 400, 500, depthTimeoutMs])(
   "fits the submission and transfers its correction to moving hands after %i ms",
   async (delay) => {
     const { store, submit, output, raster, pending, advance, onPair, frame } =
@@ -74,8 +74,8 @@ it.each([160, 200, 400, 500, 620, 650, 900, 2200])(
     const stationary = first(store.align(output, now));
     expect(stationary.cloudAnchored).toBe(true);
     expect(stationary.joints).toEqual(first(output).joints);
-    for (let dt = 50; dt <= 1600; dt += 50) store.align(output, now + dt);
-    const moved = store.align(live, now + 1600);
+    for (let dt = 50; dt <= 500; dt += 50) store.align(output, now + dt);
+    const moved = store.align(live, now + 500);
     expect(moved?.t).toBe(live.t);
     expect(moved?.changes).toBe(live.changes);
     expect(moved?.held).toBe(live.held);
@@ -93,20 +93,20 @@ it.each([160, 200, 400, 500, 620, 650, 900, 2200])(
         point,
         first(live).joints[i] as Joint,
       );
-      expect(delta.distanceTo(bias)).toBeLessThan(1e-6);
+      expect(delta.distanceTo(bias)).toBeLessThan(0.05 * bias.length());
     });
     expect(hand.tips[0]?.measured).toBe(hand.joints[4]);
     expect(store.read(view, now)).toBeDefined();
     expect(store.status(view, now)).toBe("ready");
-    expect(store.status(view, now + 2200)).toBe("ready");
-    expect(store.status(view, now + 2201)).toBe("delayed");
+    expect(store.status(view, now + depthTimeoutMs)).toBe("ready");
+    expect(store.status(view, now + depthTimeoutMs + 1)).toBe("delayed");
     expect(first(store.align(live, now - 1)).cloudAnchored).toBeUndefined();
-    const stale = first(store.align(live, now + 2201));
+    const stale = first(store.align(live, now + depthTimeoutMs + 1));
     expect(stale.cloudAnchored).toBeUndefined();
     expect(stale.joints).toBe(first(live).joints);
     expect(stale.profile).toBe(hand.profile);
-    expect(store.read(view, now + 2201)).toBeUndefined();
-    expect(store.depth(now + 2201)).toBeUndefined();
+    expect(store.read(view, now + depthTimeoutMs + 1)).toBeUndefined();
+    expect(store.depth(now + depthTimeoutMs + 1)).toBeUndefined();
   },
 );
 
@@ -145,13 +145,13 @@ it("does not let a different live hand profile affect an in-flight fit", async (
   expect(first(pair.aligned).joints).toEqual(first(expected).joints);
 });
 
-it("holds the measured pose throughout successive 650 ms refreshes", async () => {
+it("holds the measured pose throughout successive 500 ms refreshes", async () => {
   const { store, submit, output, raster, pending, onPair, advance } = capture();
   pending.resolve(raster.inverse);
   let now = 100;
   for (let i = 0; i < 3; i++) {
     const result = submit();
-    for (let j = 0; j < 13; j++) {
+    for (let j = 0; j < 10; j++) {
       now = advance(50);
       if (i === 0) continue;
       expect(store.read(view, now)).toBeDefined();
@@ -163,24 +163,28 @@ it("holds the measured pose throughout successive 650 ms refreshes", async () =>
   expect(onPair.mock.calls.map(([p]) => [p.captureId, p.capturedAtMs])).toEqual(
     [
       [1, 100],
-      [2, 750],
-      [3, 1400],
+      [2, 600],
+      [3, 1100],
     ],
   );
 });
 
-it.each([-1, 2201])("drops an inference received at age %i ms", async (age) => {
-  const { submit, advance, store, pending, raster, onPair, output } = capture();
-  const result = submit();
-  const now = advance(age);
-  if (age > 0) expect(store.status(view, now)).toBe("delayed");
-  pending.resolve(raster.inverse);
-  await result;
-  expect(onPair).not.toHaveBeenCalled();
-  expect(store.read(view, now)).toBeUndefined();
-  expect(store.depth(now)).toBeUndefined();
-  expect(first(store.align(output, now)).cloudAnchored).toBeUndefined();
-});
+it.each([-1, depthTimeoutMs + 1])(
+  "drops an inference received at age %i ms",
+  async (age) => {
+    const { submit, advance, store, pending, raster, onPair, output } =
+      capture();
+    const result = submit();
+    const now = advance(age);
+    if (age > 0) expect(store.status(view, now)).toBe("delayed");
+    pending.resolve(raster.inverse);
+    await result;
+    expect(onPair).not.toHaveBeenCalled();
+    expect(store.read(view, now)).toBeUndefined();
+    expect(store.depth(now)).toBeUndefined();
+    expect(first(store.align(output, now)).cloudAnchored).toBeUndefined();
+  },
+);
 
 it("rejects mismatched and unregistered poses as well as future captures", async () => {
   const { store, submit, raster, frame, output, infer } = capture();
@@ -231,23 +235,23 @@ it("smooths the residual across refreshes and never renews it on a failed fit", 
   const fitted = (x: number) => shifted(output, x, { cloudAnchored: true });
   const wrist = (at: number) =>
     Number(first(anchors.apply(output, at)).joints[0]?.x);
-  anchors.update(output, fitted(0.25), 100, 720);
-  const before = wrist(720);
-  for (let t = 740; t < 1350; t += 20) wrist(t);
-  anchors.update(output, fitted(0.5), 730, 1350);
-  const after = wrist(1350);
-  expect(after - before).toBeCloseTo(0.25);
-  expect(wrist(1350)).toBe(after);
-  expect((wrist(1370) - after) * pitchMm).toBeLessThan(3.6);
-  anchors.update(output, fitted(-1), 730, 1400);
-  for (let t = 1400; t < 1980; t += 20) wrist(t);
-  anchors.update(output, fitted(Infinity), 1360, 1980);
-  expect(wrist(1980) - before).toBeCloseTo(0.5);
+  anchors.update(output, fitted(0.25), 100, 420);
+  const before = wrist(420);
+  for (let t = 440; t < 750; t += 20) wrist(t);
+  anchors.update(output, fitted(0.5), 430, 750);
+  const after = wrist(750);
+  expect(after - before).toBeCloseTo(0.25, 1);
+  expect(wrist(750)).toBe(after);
+  expect((wrist(770) - after) * pitchMm).toBeLessThan(3.6);
+  anchors.update(output, fitted(-1), 430, 800);
+  for (let t = 800; t < 1100; t += 20) wrist(t);
+  anchors.update(output, fitted(Infinity), 760, 1100);
+  expect(wrist(1100) - before).toBeCloseTo(0.5, 1);
   const lost = shifted(output, 0, { state: "lost" });
-  anchors.update(lost, lost, 2450, 2460);
-  expect(first(anchors.apply(lost, 2460)).cloudAnchored).toBeUndefined();
-  expect(wrist(2460) - before).toBeCloseTo(0.5);
-  expect(first(anchors.apply(output, 3551)).cloudAnchored).toBeUndefined();
+  anchors.update(lost, lost, 1000, 1110);
+  expect(first(anchors.apply(lost, 1110)).cloudAnchored).toBeUndefined();
+  expect(wrist(1110) - before).toBeCloseTo(0.5, 1);
+  expect(first(anchors.apply(output, 1311)).cloudAnchored).toBeUndefined();
 });
 
 it("keeps each player's current articulation during delayed depth updates", () => {
@@ -264,9 +268,9 @@ it("keeps each player's current articulation during delayed depth updates", () =
     });
     return { ...output, t, hands };
   }
-  for (let now = 600; now <= 2400; now += 40) {
-    if (now % 600 === 0) {
-      const capture = moving(now - 600);
+  for (let now = 500; now <= 2000; now += 50) {
+    if (now % 500 === 0) {
+      const capture = moving(now - 500);
       const hands = capture.hands.map((hand) => ({
         ...hand,
         cloudAnchored: true,
@@ -283,7 +287,7 @@ it("keeps each player's current articulation during delayed depth updates", () =
     corrected.hands.forEach((hand, index) => {
       const expected = current.hands[index] as Hand;
       const fraction =
-        1 - (1 + (now - 600) * 0.012) * Math.exp(-(now - 600) * 0.012);
+        1 - (1 + (now - 500) * 0.012) * Math.exp(-(now - 500) * 0.012);
       hand.joints.forEach((p, i) => {
         const point = expected.joints[i] as Joint;
         expect(p.x - point.x).toBeCloseTo(

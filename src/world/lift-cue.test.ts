@@ -23,14 +23,15 @@ it("moves fingertip heights toward the shadow estimate", () => {
   expect(high[1]).toBeGreaterThan(plain[1] ?? 0);
 });
 
-it("skips fingers without an estimate", () => {
+it("moves the rigid hand by the mean of the fingers that have an estimate", () => {
   const partial = tipHeights({
     ...base,
     cue: { tipHeightMm: [undefined, 60] },
   });
   const plain = tipHeights(base);
-  expect(partial[0]).toBe(plain[0]);
-  expect(partial[1]).toBeGreaterThan(plain[1] ?? 0);
+  const shift = (i: number) => (partial[i] ?? 0) - (plain[i] ?? 0);
+  expect(shift(1)).toBeGreaterThan(0);
+  expect(shift(0)).toBeCloseTo(shift(1), 9);
 });
 
 const raised = (hand: TrackedHand, mm: number) =>
