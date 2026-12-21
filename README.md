@@ -20,7 +20,8 @@ The first song set is six traditional Christmas carols.
   - **Find the colour:** any key of the correct colour, in any octave, is correct.
   - **Wait for me:** only the exact key is correct. The music waits. This is the default mode.
 - **Falling blocks with fixed note colours.** A hit line shows when each note sounds.
-- **3D play view.** A full-window 3D keyboard shows the lanes, the bars, a hand with finger numbers, and pad feedback.
+- **3D play view (default).** A full-window 3D keyboard shows the lanes, the bars, teacher ghost hands, pad feedback, and selectable camera viewpoints (overhead default view or free camera orbit). A 2D Canvas view stays available as a fallback when turned off or when WebGL is not available.
+- **Tracked 3D hands and camera setup.** When a camera is available, the app shows an optional camera-setup step at the start of play and tracks both hands in 3D over the keys. If you skip setup or deny camera access, play continues with MIDI, computer keys, or on-screen keys.
 - **Fingering methods.** Choose one hand with look-ahead, two hands in turn, or no fingering.
 - **Camera finger check.** The laptop camera checks the fingers at each note. The check is light enough for low-power devices.
 - **Christmas tree lights.** An optional link sends each piano note to an LED Christmas tree on the home network ([xmas-tree-leds](https://github.com/tomiwu/xmas-tree-leds)).
@@ -28,12 +29,13 @@ The first song set is six traditional Christmas carols.
 - **Songs as JSON files.** Add a song without a code change.
 - **Hidden MIDI monitor.** Record the MIDI input and export it as JSON.
 
-## 3D hands and ArUco keyboard tracking (active PR #61)
+## 3D hands and ArUco keyboard tracking
 
-Current work on branch `astra/3d-hands` (pull request #61, open for review and not on `main` yet) adds two camera-driven features:
+The default 3D view combines camera tracking with MIDI input:
 
-- **Rigged 3D anatomical hands.** Skinned GLB hand meshes with anatomical joint limits replace the simple placeholder hand and move over the 3D keys during play (shown in the hero image above).
-- **Continuous ArUco `4x4_50` keyboard tracking.** Two printed ArUco markers on the keyboard let the camera estimate the full 3D keyboard pose in real time, with a 3D World View that displays the camera frustum, visible keys, and reprojection error.
+- **Rigged 3D anatomical hands.** Skinned GLB hand meshes with anatomical joint limits, refined finger-arch and thumb kinematics, a learned pose residual model, realistic skin, and contact shadows move over the 3D keys during play (shown in the hero image above).
+- **Continuous ArUco `4x4_50` keyboard tracking and MIDI fusion.** Two printed ArUco markers on the keyboard let the camera estimate the full 3D keyboard pose in real time. Confidence-tiered pose filtering and MIDI fusion reduce pose jitter and hand flicker. A 3D World View displays the camera frustum, visible keys, and reprojection error.
+- **Viewpoints and sync tools.** Switch between 3D hand viewpoints (overhead default or free camera orbit), view MIDI-camera sync status, and optionally record a second camera angle or run deterministic 3D replay verification.
 
 ![3D World View showing the camera frustum, ArUco 4x4_50 markers, and tracked keyboard pose](docs/media/aruco-world-view.png)
 
@@ -57,14 +59,15 @@ Add a song: put one JSON file in `public/songs/` and add one line to `public/son
 
 ## How it was built
 
-The project went from an empty repository to the 3D view in four days (14 to 17 December 2026), with rigged 3D hands and ArUco tracking added on 18 December in PR #61. Each change was one GitHub issue, built by an automated agent loop, and merged only when all CI gates were green.
+The project went from an empty repository to the 3D view in four days (14 to 17 December 2026), and added default 3D tracked hands and signal-filtered ArUco tracking on `main` between 18 and 20 December (PR #61 and PR #66). Each change was one GitHub issue, built by an automated agent loop, and merged only when all CI gates were green.
 
 1. **Plan first (14 Dec).** The PRD fixed the hardware, the seven note colours, the three modes, and the song list. The ADRs fixed the stack: Vite, TypeScript, Canvas 2D, and Web MIDI.
 2. **Core loop (14 Dec).** MIDI connection, the falling-blocks renderer, a recorded-MIDI replay harness for smoke tests, the home screen, and the three modes.
 3. **Content as data (14 to 16 Dec).** Six carols as song data. Later, songs became JSON files that load without a code change.
 4. **Timing and feel (15 Dec).** A visible hit line: a block reaches its pad at the moment its note sounds.
 5. **3D view (16 to 17 Dec).** An optional 3D hand view grew into a full-window 3D keyboard with bars, finger numbers, and pad feedback. A performance check keeps it fast on the target laptop.
-6. **Fingers and the real world (17 to 18 Dec).** Fingering methods, the camera finger check, and the link to the LED Christmas tree landed on `main`. Rigged 3D hands and ArUco `4x4_50` continuous pose tracking are in review on PR #61.
+6. **Fingers and the real world (17 Dec).** Fingering methods, the camera finger check, and the link to the LED Christmas tree landed on `main`.
+7. **Default 3D tracked hands and signal-filtered tracking (18 to 20 Dec).** PR #61 made the 3D view with tracked hands and optional camera setup the default view. PR #66 merged signal-filtered ArUco `4x4_50` pose tracking with MIDI fusion, a learned 3D hand pose residual model, improved skin and thumb kinematics, selectable 3D viewpoints, and MIDI-camera sync status.
 
 ```mermaid
 flowchart LR
@@ -72,10 +75,10 @@ flowchart LR
   C["Computer keyboard / on-screen keys"] --> M
   S["songs/*.json"] --> G["Game engine: modes, timing, fingering"]
   M --> G
-  G --> R2["Canvas 2D blocks"]
-  G --> R3["3D play view (three.js + 3D hands)"]
+  G --> R2["Canvas 2D blocks (fallback)"]
+  G --> R3["3D play view (default: three.js + tracked 3D hands)"]
   G -- "MIDI out / Web Audio" --> K
-  CAM["Laptop camera"] --> FC["Finger check + ArUco pose"] --> G
+  CAM["Laptop camera"] --> FC["Finger check + ArUco pose + MIDI fusion"] --> G
   G -- "note command over HTTP" --> T["LED Christmas tree"]
 ```
 
@@ -84,7 +87,7 @@ flowchart LR
 | Document | Content |
 | --- | --- |
 | [docs/PRD.md](docs/PRD.md) | Product requirements, colours, modes, songs |
-| [docs/adr/](docs/adr/) | Architecture decisions (stack, MIDI, timing, 3D view, camera, tree) |
+| [docs/adr/](docs/adr/) | Architecture decisions (stack, MIDI, timing, 3D view, camera, tracked hands, tree) |
 | [docs/song-sources.md](docs/song-sources.md) | Sources of the carol melodies |
 
 ## Licence
