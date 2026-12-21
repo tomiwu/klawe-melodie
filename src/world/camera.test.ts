@@ -8,7 +8,7 @@ it("places the optical axis at the image centre with square pixels", () => {
   expect(axis.y).toBeCloseTo(-Math.sin((40 * Math.PI) / 180), 10);
   expect(axis.z).toBeCloseTo(Math.cos((40 * Math.PI) / 180), 10);
   const level = { ...camera, angles: { x: 0, y: 0, z: 0 } };
-  const offset = 490 * Math.tan((34 * Math.PI) / 180);
+  const offset = 490 * Math.tan((35.2 * Math.PI) / 180);
   const p = project(level, { x: offset, y: 360 - offset, z: 0 });
   expect(p.x).toBeCloseTo(1280);
   expect(p.y).toBeCloseTo(1000);
@@ -60,5 +60,5 @@ it("keeps the focal length when the sensor widens with a wider field of view", (
   const b = project(wide, p);
   expect(b.x - 1280).toBeCloseTo(a.x - 640, 8);
   expect(b.y - 720).toBeCloseTo(a.y - 360, 8);
-  expect(halfAngle(camera)).toBeCloseTo((34 * Math.PI) / 180, 12);
+  expect(halfAngle(camera)).toBeCloseTo((35.2 * Math.PI) / 180, 12);
 });

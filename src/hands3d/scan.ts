@@ -1,4 +1,12 @@
 import type { Joint, TrackedHand } from "../camera/types";
+import {
+  browserStorage,
+  clearScan,
+  loadScan,
+  saveScan,
+  type SavedScan,
+  type ScanStorage,
+} from "./scan-storage.ts";
 
 export type Proportions = {
   readonly widthMm: number;
@@ -32,11 +40,11 @@ export function proportions(
     length(13),
     length(17),
   ] as const;
-  if (!within(widthMm, 25, 120)) return;
-  if (!within(lengthMm, 35, 140)) return;
+  if (!within(widthMm, 15, 120)) return;
+  if (!within(lengthMm, 25, 140)) return;
   const valid = fingersMm.every(
     (v, i) =>
-      within(v, 20, 135) &&
+      within(v, 12, 135) &&
       (!requireOpen || mm(4 * i + 1, 4 * i + 4) > 0.88 * v),
   );
   if (valid) return { widthMm, lengthMm, fingersMm };
@@ -59,6 +67,10 @@ function middle(samples: Proportions[]) {
   } as const;
 }
 
+const minSamples = 3;
+const maxSamples = 120;
+const scanMs = 2200;
+
 type Samples = { open: Proportions[]; other: Proportions[]; colors: number[] };
 
 function average(colors: number[]) {
@@ -70,10 +82,17 @@ function average(colors: number[]) {
   return (channel(16) << 16) | (channel(8) << 8) | channel(0);
 }
 
-function playerScan() {
+function keep<T>(list: T[], item: T) {
+  list.push(item);
+  if (list.length > maxSamples) list.shift();
+}
+
+function playerScan(initial?: SavedScan[string]) {
   const samples = new Map<string, Samples>();
-  const profiles = new Map<string, Proportions>();
-  let tone: number | undefined;
+  const profiles = new Map<string, Proportions>(
+    Object.entries(initial?.profiles ?? {}),
+  );
+  let tone = initial?.color;
   function forHand(id: string) {
     const data = samples.get(id) ?? { open: [], other: [], colors: [] };
     samples.set(id, data);
@@ -82,53 +101,71 @@ function playerScan() {
   function lock() {
     const tones: number[] = [];
     for (const [id, { open, other, colors }] of samples) {
-      const best = open.length >= 6 ? open : [...open, ...other];
-      if (best.length >= 6) profiles.set(id, middle(best));
+      const best = open.length >= minSamples ? open : [...open, ...other];
+      if (best.length >= minSamples) profiles.set(id, middle(best));
       if (colors.length) tones.push(average(colors));
     }
-    if (tones.length) tone = average(tones);
-    samples.clear();
+    if (profiles.size && tones.length) tone = average(tones);
+    if (profiles.size) samples.clear();
+    return profiles.size > 0;
   }
-  return { forHand, lock, profiles, color: () => tone };
+  const saved = () => ({
+    profiles: Object.fromEntries(profiles),
+    ...(tone !== undefined && { color: tone }),
+  });
+  return { forHand, lock, profiles, saved, color: () => tone };
 }
 
-export function handScan() {
-  const players = new Map<string, ReturnType<typeof playerScan>>();
+function restored(saved: SavedScan) {
+  return new Map(
+    Object.entries(saved).map(([id, entry]) => [id, playerScan(entry)]),
+  );
+}
+
+export function handScan(storage: ScanStorage | undefined = browserStorage()) {
+  const players = restored(loadScan(storage));
   let start: number | undefined;
-  let done = false;
+  let done = players.size > 0;
   function player(id = "") {
     const data = players.get(id) ?? playerScan();
     players.set(id, data);
     return data;
   }
+  function persist() {
+    const saved: SavedScan = {};
+    for (const [id, data] of players)
+      if (data.profiles.size) saved[id] = data.saved();
+    saveScan(storage, saved);
+  }
   function lock() {
-    if (done) return;
-    done = true;
-    for (const data of players.values()) data.lock();
+    if (done) return true;
+    done = [...players.values()].map((data) => data.lock()).includes(true);
+    if (done) persist();
+    return done;
+  }
+  function collect(id: string, hand: TrackedHand) {
+    const data = player(hand.playerId).forHand(id);
+    const points = hand.world ?? [];
+    const open = proportions(points, 1000, true);
+    if (open) keep(data.open, open);
+    else {
+      const other = proportions(points, 1000);
+      if (other) keep(data.other, other);
+    }
   }
   function add(id: string, hand: TrackedHand, ms: number) {
     if (done || hand.score < 0.75) return;
     start ??= ms;
-    if (ms - start >= 2200) {
-      lock();
-      return;
-    }
-    const data = player(hand.playerId).forHand(id);
-    const points = hand.world ?? [];
-    const open = proportions(points, 1000, true);
-    if (open) data.open.push(open);
-    else {
-      const other = proportions(points, 1000);
-      if (other) data.other.push(other);
-    }
+    if (ms - start < scanMs || !lock()) collect(id, hand);
   }
   function tint(id: string, rgb: number, playerId?: string) {
-    if (!done) player(playerId).forHand(id).colors.push(rgb);
+    if (!done) keep(player(playerId).forHand(id).colors, rgb);
   }
   function rescan() {
     start = undefined;
     done = false;
     players.clear();
+    clearScan(storage);
   }
   function profile(id: string, playerId = "") {
     return players.get(playerId)?.profiles.get(id);

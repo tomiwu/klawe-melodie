@@ -1,4 +1,5 @@
 import argparse
+import json
 import logging
 import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -17,6 +18,8 @@ else:
 
 ADDRESS = ("127.0.0.1", 8765)
 WIDTH, HEIGHT = 259, 147
+MAX_SIDE = 252
+STEP = 14
 BINARY = "application/octet-stream"
 LOOPBACK = r"(?:localhost|127\.0\.0\.1)"
 HOST = re.compile(rf"{LOOPBACK}(?::8765)?", re.ASCII | re.IGNORECASE)
@@ -40,14 +43,20 @@ def dimensions(query):
     return width, height
 
 
-def model_size(length):
-    return max(14, round(2 * length / 14) * 14)
+def side_limit(value):
+    return max(STEP, int(value) // STEP * STEP)
 
 
-def predict(session, frame, width=WIDTH, height=HEIGHT):
+def model_size(length, longest, max_side=MAX_SIDE):
+    scale = min(1, max_side / longest)
+    return min(max_side, max(STEP, round(length * scale / STEP) * STEP))
+
+
+def predict(session, frame, width=WIDTH, height=HEIGHT, max_side=MAX_SIDE):
     rgba = np.frombuffer(frame, np.uint8).reshape(height, width, 4)
     rgb = cv2.cvtColor(rgba, cv2.COLOR_RGBA2RGB)
-    size = model_size(width), model_size(height)
+    longest = max(width, height)
+    size = model_size(width, longest, max_side), model_size(height, longest, max_side)
     resized = cv2.resize(rgb, size, interpolation=cv2.INTER_CUBIC)
     pixels = (resized.astype(np.float32) / 255.0 - MEAN) / STD
     tensor = np.ascontiguousarray(pixels.transpose(2, 0, 1)[None])
@@ -62,7 +71,7 @@ class DepthHandler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
 
-    def check_request(self):
+    def check_origin(self):
         hosts = self.headers.get_all("Host", [])
         origins = self.headers.get_all("Origin", [])
         if len(hosts) != 1 or not HOST.fullmatch(hosts[0]):
@@ -73,6 +82,11 @@ class DepthHandler(BaseHTTPRequestHandler):
             if len(origins) != 1 or not match or int(match[1] or 0) > 65535:
                 self.send_error(403)
                 return False
+        return True
+
+    def check_request(self):
+        if not self.check_origin():
+            return False
         path, _, query = self.path.partition("?")
         if path != "/depth":
             self.send_error(404)
@@ -88,6 +102,24 @@ class DepthHandler(BaseHTTPRequestHandler):
         self.send_header("Vary", "Origin")
         if "Origin" in self.headers:
             self.send_header("Access-Control-Allow-Origin", self.headers["Origin"])
+
+    def do_GET(self):
+        if not self.check_origin():
+            return
+        if self.path != "/health":
+            self.send_error(404)
+            return
+        body = json.dumps({"status": "ok", "max_side": self.max_side()}).encode()
+        self.send_response(200)
+        self.send_cors()
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def max_side(self):
+        return getattr(self.server, "max_side", MAX_SIDE)
 
     def do_OPTIONS(self):
         if not self.check_request():
@@ -121,7 +153,7 @@ class DepthHandler(BaseHTTPRequestHandler):
             self.send_error(400)
             return
         with self.server.inference_lock:
-            result = predict(self.server.session, frame, self.width, self.height)
+            result = predict(self.server.session, frame, self.width, self.height, self.max_side())
         self.send_response(200)
         self.send_cors()
         self.send_header("Cache-Control", "no-store")
@@ -136,12 +168,14 @@ def main():
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     parser = argparse.ArgumentParser(description="Run Depth Anything V2 Small on this computer.")
     parser.add_argument("--model", required=True, help="Specify the path to the ONNX model.")
+    parser.add_argument("--max-side", type=side_limit, default=MAX_SIDE, help="Limit the longest model input side in pixels.")
     args = parser.parse_args()
     options = ort.SessionOptions()
     options.intra_op_num_threads = 4
     session = ort.InferenceSession(args.model, options, providers=["CPUExecutionProvider"])
     with ThreadingHTTPServer(ADDRESS, DepthHandler) as server:
         server.session = session
+        server.max_side = args.max_side
         server.inference_lock = Lock()
         try:
             server.serve_forever()

@@ -1,12 +1,12 @@
-import type { HandCue, Point, TrackedHand } from "../camera/types";
-import { identityOf } from "../camera/types";
+import type { Point, TrackedHand } from "../camera/types";
+import { handKey, identityOf } from "../camera/types";
 import type { Proportions } from "../hands3d/scan";
 import type { Hand, Id } from "../tracking/session";
-import { foreshorten } from "./bone-perspective";
 import { backProject, ray, type Camera } from "./camera";
 import { board, keyContact, pitchMm, toStage } from "./keys";
 import { blendPose } from "./pose-blend";
 import { pixel } from "./registration";
+import { place, TIPS, type Smoother } from "./rigid-hand";
 
 const keys = board();
 
@@ -29,43 +29,32 @@ function floor(camera: Camera, p: Point) {
 
 const CUE_WEIGHT = 0.3;
 
-function cued(values: number[], cue?: HandCue) {
-  const tips = cue?.tipHeightMm;
-  if (!tips) return values;
-  return values.map((v, i) => {
-    const seen = i > 0 && i % 4 === 0 ? tips[i / 4 - 1] : undefined;
-    if (seen === undefined) return v;
-    return Math.max(0, Math.min(130, v + (seen - v) * CUE_WEIGHT));
-  });
-}
-
 function worldOf(h: TrackedHand) {
   return h.world && blendPose(h.world, h.cue?.pose);
 }
 
-function heights(camera: Camera, h: TrackedHand) {
-  const { x, z } = camera.angles;
-  const relative =
-    worldOf(h)?.map((p) => {
-      const across = camera.mirrored ? p.x : -p.x;
-      const up = across * Math.sin(z) - p.y * Math.cos(z);
-      return 1000 * (up * Math.cos(x) - p.z * Math.sin(x));
-    }) ?? [];
-  const tips = relative.filter((_, i) => i > 0 && i % 4 === 0);
-  const base = Math.min(...tips);
-  return cued(
-    relative.map((v) => Math.max(0, Math.min(130, v - base))),
-    h.cue,
+function rigidJoints(
+  camera: Camera,
+  h: TrackedHand,
+  bone: Proportions | undefined,
+  smooth?: Smoother,
+) {
+  const world = worldOf(h);
+  const { image } = h;
+  if (world?.length !== 21 || image?.length !== 21) return;
+  const placed = place(
+    camera,
+    world,
+    image.map((p) => pixel(camera, p)),
+    bone,
+    {
+      key: handKey(h),
+      smooth,
+      tipHeightMm: h.cue?.tipHeightMm,
+      cueWeight: CUE_WEIGHT,
+    },
   );
-}
-
-function levels(camera: Camera, h: TrackedHand, bone?: Proportions) {
-  const base = heights(camera, h);
-  if (!bone) return base;
-  const plane = (h.image ?? []).map((p, i) =>
-    backProject(camera, pixel(camera, p), base[i] ?? 0),
-  );
-  return foreshorten(plane, base, bone);
+  return placed?.map(toStage);
 }
 
 function sideOf(joints: Point[], fallback: Hand["side"]) {
@@ -83,18 +72,23 @@ export function liftJoint(
   return toStage(backProject(camera, uv, Math.max(0, y)));
 }
 
-export function lift(camera: Camera, h: TrackedHand, bone?: Proportions): Hand {
-  const height = levels(camera, h, bone);
-  const at = (p: Point, i: number) => {
-    const uv = pixel(camera, p);
-    const base = floor(camera, uv);
-    const y = Math.max(base.height, height[i] ?? 0);
-    return { measured: liftJoint(camera, uv, y), under: base.midi };
-  };
-  const joints = (h.image ?? []).map((p, i) => at(p, i).measured);
+function planar(camera: Camera, p: Point) {
+  const uv = pixel(camera, p);
+  return liftJoint(camera, uv, floor(camera, uv).height);
+}
+
+export function lift(
+  camera: Camera,
+  h: TrackedHand,
+  bone?: Proportions,
+  smooth?: Smoother,
+): Hand {
+  const rigid = rigidJoints(camera, h, bone, smooth);
+  const joints = rigid ?? (h.image ?? []).map((p) => planar(camera, p));
   const side = sideOf(joints, h.side);
   const tips = h.tips.map((p, i) => ({
-    ...at(p, 4 * (i + 1)),
+    measured: rigid?.[TIPS[i] as number] ?? planar(camera, p),
+    under: floor(camera, pixel(camera, p)).midi,
     side,
     finger: (i + 1) as Id["finger"],
   }));

@@ -33,7 +33,7 @@ function room() {
   return environment;
 }
 
-it("densifies stable surfaces without crossing depth or color edges or drawing new occluders", () => {
+it("densifies stable surfaces without crossing depth or color edges and evicts recolored pixels", () => {
   const environment = environmentCloud(true);
   const frame = pixels(0, 2, 2, 2);
   frame.positionsMm[3] = 8;
@@ -45,7 +45,10 @@ it("densifies stable surfaces without crossing depth or color edges or drawing n
     new Float32Array([4, 1, -55]),
   );
   const occluded = environment.update(camera, pixels(51, 53, 60, 65));
-  expect(occluded.positionsMm).toEqual(background?.positionsMm);
+  expect([...occluded.positionsMm]).toEqual([
+    0, 51, -55, 40, 53, -55, 80, 60, -55, 120, 65, -55,
+  ]);
+  expect(environment.background()).toBeUndefined();
 });
 
 it("reuses the learned room and drops live points outside a new crop", () => {
@@ -111,18 +114,50 @@ it("keeps a key and desk under a moving hand without trails or duplicate backgro
   expect([...clear.rgb]).toEqual([100, 120, 140, 50, 170, 140]);
 });
 
-it("rejects a depth jump or color change even without landmarks", () => {
+it("rejects a depth jump and evicts a color change even without landmarks", () => {
   const environment = room();
   const object = pixels(80, -50);
   object.rgb.set([100, 120, 140, 220, 50, 10]);
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < 2; i++) {
     const live = environment.update(camera, object);
-    expect(live.positionsMm).toHaveLength(12);
+    expect(live.positionsMm).toHaveLength(9);
     expect(live.rgb[3]).toBe(220);
   }
   const saved = environment.update(camera, pixels(undefined, undefined));
-  expect([...saved.positionsMm]).toEqual([0, 0, -55, 40, -50, -55]);
-  expect([...saved.rgb]).toEqual([100, 120, 140, 50, 170, 140]);
+  expect([...saved.positionsMm]).toEqual([0, 0, -55]);
+  expect([...saved.rgb]).toEqual([100, 120, 140]);
+});
+
+it("evicts a stored pixel at once when its live color moves by more than 24", () => {
+  const environment = room();
+  const shifted = pixels(0, -50);
+  shifted.rgb.set([100 + 25, 120, 140, 50, 170, 140]);
+  const live = environment.update(camera, shifted);
+  expect([...live.rgb.slice(0, 3)]).toEqual([125, 120, 140]);
+  const kept = pixels(0, -50);
+  kept.rgb.set([100 + 24, 120, 140, 50, 170, 140]);
+  const same = environmentCloud();
+  for (let i = 0; i < 3; i++) same.update(camera, pixels(0, -50));
+  expect(same.update(camera, kept).positionsMm).toHaveLength(6);
+});
+
+it("keeps hand border pixels out of the static background", () => {
+  const environment = environmentCloud();
+  const wide = (offset: number) => ({
+    ...pixels(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+    rgb: new Uint8Array(36).fill(100),
+    positionsMm: Float32Array.from({ length: 36 }, (_, i) =>
+      i % 3 === 1 ? offset : i % 3 === 0 ? 40 * Math.floor(i / 3) : -55,
+    ),
+  });
+  const mask = new Uint8Array(12);
+  mask[2] = 1;
+  for (let i = 0; i < 6; i++) environment.update(camera, wide(30), mask);
+  const baked = environment.background()?.positionsMm ?? [];
+  const xs = Array.from({ length: baked.length / 3 }, (_, i) => baked[3 * i]);
+  expect(xs).not.toContain(80);
+  expect(xs).not.toContain(40 * 4);
+  expect(xs).toContain(40 * 10);
 });
 
 it("does not learn a sudden foreground object while the key is still a candidate", () => {

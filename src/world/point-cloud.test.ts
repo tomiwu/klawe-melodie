@@ -3,6 +3,7 @@ import { Color, Vector3 } from "three";
 import { inferDepth, videoObservations } from "../camera/depth";
 import { cloudLayer } from "../play3d/cloud";
 import type { Output } from "../tracking/session";
+import { handSurface } from "../../test/support/hand-surface";
 import { alignDepth } from "./alignment";
 import { backProject, nominal, project } from "./camera";
 import { toStage } from "./keys";
@@ -119,16 +120,20 @@ it("shows only the environment if a live depth request fails or expires", async 
   const infer = vi.fn().mockResolvedValue(raster.inverse);
   let now = 1000;
   const store = videoObservations(infer, false, () => now);
-  for (const atMs of [100, 300, 500])
+  for (const atMs of [100, 300, 500]) {
+    now = atMs + 100;
     await store.submit(raster, { atMs, hands: [] }, camera);
+  }
+  now = 800;
   raster.rgba[4 * middle] = 222;
   infer.mockResolvedValueOnce(centerCrop(raster.inverse));
   await store.submit(raster, { ...frame, atMs: 700 }, camera);
   const cloud = store.read(camera, 1000);
   expect(cloud?.rgb.includes(222)).toBe(true);
   expect(cloud?.rgb.includes(180)).toBe(true);
-  expect(store.read(camera, 4001)?.rgb.includes(222)).toBe(false);
-  expect(store.status(camera, 4001)).toBe("delayed");
+  expect(store.read(camera, 1351)?.rgb.includes(222)).toBe(false);
+  expect(store.status(camera, 1351)).toBe("delayed");
+  now = 1000;
   infer.mockRejectedValueOnce(Error());
   await store.submit(raster, { ...frame, atMs: 900 }, camera);
   const saved = store.read(camera, 1100);
@@ -186,9 +191,12 @@ it.each([400, 404])(
     });
     vi.stubGlobal("fetch", post);
     try {
-      const store = videoObservations(inferDepth, true, () => 600);
-      for (const atMs of [0, 180, 360, 420, 480, 600])
+      let now = 0;
+      const store = videoObservations(inferDepth, true, () => now);
+      for (const atMs of [0, 180, 360, 420, 480, 600]) {
+        now = atMs;
         await store.submit(raster, { ...frame, atMs }, camera);
+      }
       const url = "http://127.0.0.1:8765/depth";
       expect(post.mock.calls.map(([address]) => address)).toEqual([
         url,
@@ -306,18 +314,18 @@ it("expires slow dynamic depth by response time for the same camera", async () =
   await store.submit(raster, frame);
   const first = store.submit(raster, frame, camera);
   expect(store.status(camera, now)).toBe("waiting");
-  now = 1300;
+  now = 600;
   await store.submit(raster, frame, camera);
   await first;
   await store.submit(raster, frame, camera);
   expect(infer).toHaveBeenCalledTimes(1);
-  expect(store.read(camera, 1300)?.heightAt(center)).toBeCloseTo(40, 0);
-  expect(store.status(camera, 3500)).toBe("ready");
-  expect(store.status(camera, 3501)).toBe("delayed");
+  expect(store.read(camera, 600)?.heightAt(center)).toBeCloseTo(40, 0);
+  expect(store.status(camera, 1150)).toBe("ready");
+  expect(store.status(camera, 1151)).toBe("delayed");
   expect(store.color()).toBeUndefined();
   expect(store.read({ ...camera }, now)).toBeUndefined();
-  expect(store.read(camera, 1299)).toBeUndefined();
-  expect(store.read(camera, 3501)).toBeUndefined();
+  expect(store.read(camera, 599)).toBeUndefined();
+  expect(store.read(camera, 1151)).toBeUndefined();
 });
 
 it("reports a failed request, retries and clears the error after calibration", async () => {
@@ -346,13 +354,15 @@ it("reports a failed request, retries and clears the error after calibration", a
 it("locks one player tone even when the camera label is reversed", async () => {
   const store = videoObservations();
   const spread = image.map((p, i) => ({ ...p, x: i === 17 ? 0.6 : p.x }));
-  await store.submit(
-    scene(),
-    { ...frame, hands: frame.hands.map((h) => ({ ...h, image: spread })) },
-    camera,
-  );
+  const world = handSurface(false, "open").frame.hands[0]?.world;
+  const scanned = {
+    ...frame,
+    hands: frame.hands.map((h) => ({ ...h, image: spread, world })),
+  };
+  for (const atMs of [100, 200, 300])
+    await store.submit(scene(), { ...scanned, atMs }, camera);
   expect(store.color()).toBeUndefined();
-  await store.submit(scene(), { ...frame, atMs: 2300 }, camera);
+  await store.submit(scene(), { ...scanned, atMs: 2300 }, camera);
   expect(store.color()).toBe(0xb45d10);
 });
 

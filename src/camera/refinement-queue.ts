@@ -44,6 +44,7 @@ export function refinementQueue(
   create: () => WorkerPort = worker,
   telemetry?: { report: Report; handMode: () => HandMode },
   now = () => performance.now(),
+  scanning: () => boolean = () => true,
 ) {
   const profiles = manoProfiles();
   const waiting: Job[] = [];
@@ -79,8 +80,11 @@ export function refinementQueue(
       origin.height !== size.height
     );
   }
+  function wanted() {
+    return scanning() || !profiles.locked();
+  }
   function offer(pair: DepthPair, patches: RefinedFrame["hands"]) {
-    if (measuring !== undefined) return;
+    if (measuring !== undefined || !wanted()) return;
     if (vision.status("wilor") !== "active") return;
     if (!patches.some((patch) => patch.rgb.length)) return;
     if (!pair.aligned.hands.some((h) => h.cloudAnchored)) return;

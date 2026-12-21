@@ -71,33 +71,68 @@ function pixel(camera: Camera, frame: Raster, i: number) {
   };
 }
 
-function samples(camera: Camera, frame: DepthFrame, mask?: Uint8Array) {
+function inside(rect: PixelRect | undefined, frame: Raster, at: number) {
+  if (!rect) return true;
+  const x = at % frame.width;
+  const y = Math.floor(at / frame.width);
+  return (
+    x >= rect.left &&
+    x < rect.left + rect.width &&
+    y >= rect.top &&
+    y < rect.top + rect.height
+  );
+}
+
+function samples(
+  camera: Camera,
+  frame: DepthFrame,
+  mask?: Uint8Array,
+  rect?: PixelRect,
+) {
   const seen = new Set<number>();
   return anchors.flatMap((p) => {
     const { x, y, depth } = project(camera, p);
     if (!(depth > 0)) return [];
     const at = index(frame, { x: x / camera.width, y: y / camera.height });
-    if (at < 0 || seen.has(at) || mask?.[at]) return [];
+    if (at < 0 || seen.has(at) || mask?.[at] || !inside(rect, frame, at))
+      return [];
     seen.add(at);
     const value = Number(frame.inverse[at]);
     if (!Number.isFinite(value)) return [];
-    const sample = backProject(camera, pixel(camera, frame, at), p.y);
-    const q = 1 / project(camera, sample).depth;
-    return q > 0 ? [{ q, value, height: p.y }] : [];
+    const uv = pixel(camera, frame, at);
+    const q = 1 / project(camera, backProject(camera, uv, p.y)).depth;
+    if (!(q > 0)) return [];
+    return [{ q, value, height: p.y, weight: Math.abs(ray(camera, uv).y) }];
   });
 }
 
 type Samples = ReturnType<typeof samples>;
+type Weighted = { value: number; weight: number };
+
+export function weightedMedian(items: Weighted[]) {
+  const sorted = items.toSorted((a, b) => a.value - b.value);
+  const half = sorted.reduce((sum, item) => sum + item.weight, 0) / 2;
+  let total = 0;
+  for (const item of sorted) {
+    total += item.weight;
+    if (total >= half) return item.value;
+  }
+  return NaN;
+}
 
 function robustGain(pairs: Samples, spread: number) {
-  const slopes: number[] = [];
+  const slopes: Weighted[] = [];
   for (const a of pairs) {
     for (const b of pairs) {
       if (b.q - a.q > spread * a.q)
-        slopes.push((b.value - a.value) / (b.q - a.q));
+        slopes.push({
+          value: (b.value - a.value) / (b.q - a.q),
+          weight: Math.min(a.weight, b.weight),
+        });
     }
   }
-  return slopes.length < Math.min(10, pairs.length) ? NaN : median(slopes);
+  if (slopes.length < Math.min(10, pairs.length)) return NaN;
+  return weightedMedian(slopes);
 }
 
 function shallowGain(pairs: Samples, distance: number) {
@@ -118,17 +153,50 @@ function estimateGain(pairs: Samples) {
   return robustGain(pairs, 0.01);
 }
 
-function calibrate(camera: Camera, frame: DepthFrame, mask?: Uint8Array) {
-  const pairs = samples(camera, frame, mask);
+export const strictErrorMm = 15;
+export const relaxedErrorMm = 2.5 * pitchMm;
+
+function misfit(p: Samples[number], gain: number, bias: number) {
+  return Math.abs(gain / (p.value - bias) - 1 / p.q);
+}
+
+function affine(pairs: Samples) {
   if (pairs.length < 5) return;
   const gain = estimateGain(pairs);
   if (!(gain > 0)) return;
-  const bias = median(pairs.map((p) => p.value - gain * p.q));
-  const error = median(
-    pairs.map((p) => Math.abs(gain / (p.value - bias) - 1 / p.q)),
+  const bias = weightedMedian(
+    pairs.map((p) => ({ value: p.value - gain * p.q, weight: p.weight })),
   );
-  if (!(error < 2.5 * pitchMm)) return;
-  return (value: number) => gain / (value - bias);
+  const error = weightedMedian(
+    pairs.map((p) => ({ value: misfit(p, gain, bias), weight: p.weight })),
+  );
+  return { gain, bias, error, pairs };
+}
+
+type Fit = NonNullable<ReturnType<typeof affine>>;
+
+function refit({ pairs, gain, bias }: Fit) {
+  const kept = pairs.filter((p) => misfit(p, gain, bias) < strictErrorMm);
+  return kept.length < pairs.length ? affine(kept) : undefined;
+}
+
+function accepted(fit: Fit) {
+  if (fit.error < strictErrorMm) return fit;
+  const tight = refit(fit);
+  if (tight && tight.error < strictErrorMm) return tight;
+  return fit.error < relaxedErrorMm ? fit : undefined;
+}
+
+function calibrate(
+  camera: Camera,
+  frame: DepthFrame,
+  mask?: Uint8Array,
+  rect?: PixelRect,
+) {
+  const first = affine(samples(camera, frame, mask, rect));
+  const fit = first && accepted(first);
+  if (!fit) return;
+  return (value: number) => fit.gain / (value - fit.bias);
 }
 
 function projection(camera: Camera, frame: DepthFrame) {
@@ -218,7 +286,7 @@ export function pointCloud(
 ) {
   const size = frame.width * frame.height;
   if (frame.inverse.length !== size || frame.rgba.length !== 4 * size) return;
-  const depthOf = crop?.depthOf ?? calibrate(camera, frame, mask);
+  const depthOf = calibrate(camera, frame, mask, crop?.rect) ?? crop?.depthOf;
   if (!depthOf) return;
   return projectCloud(camera, frame, depthOf, mask, crop?.rect, bounds);
 }

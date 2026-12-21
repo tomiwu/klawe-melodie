@@ -97,15 +97,25 @@ function bind(point: Vector3, bones: Segment[]) {
   return weights.map((w) => ({ ...w, weight: w.weight / sum }));
 }
 
-function motion(bones: Segment[], target: Vector3[], orientation: Quaternion) {
-  return segments(target).map((bone, i) => {
-    const direction = (bones[i] as Segment).direction
+function motion(
+  bones: Segment[],
+  target: Vector3[],
+  orientation: Quaternion,
+  scale: number,
+) {
+  const joints = [at(target, 0).clone()];
+  return segments(target).map((aim, i) => {
+    const rest = bones[i] as Segment;
+    const start = at(joints, i % 4 ? i : 0);
+    const delta = aim.direction
       .clone()
-      .applyQuaternion(orientation);
+      .multiplyScalar(rest.delta.length() * scale);
+    joints.push(start.clone().add(delta));
+    const direction = rest.direction.clone().applyQuaternion(orientation);
     const rotation = new Quaternion()
-      .setFromUnitVectors(direction, bone.direction)
+      .setFromUnitVectors(direction, aim.direction)
       .multiply(orientation);
-    return { ...bone, rotation };
+    return { start, delta, rotation };
   });
 }
 
@@ -123,7 +133,7 @@ export function bindMano(mesh: Surface, prepared?: ReturnType<typeof bind>[]) {
   ) {
     const target = targetMm.map(vector);
     const { rotation } = similarity(joints, target);
-    const moved = motion(bones, target, rotation);
+    const moved = motion(bones, target, rotation, scale);
     weights.forEach((blend, i) => {
       point.copy(offset);
       for (const w of blend) {

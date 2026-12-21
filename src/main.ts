@@ -158,11 +158,14 @@ const report: Report = (sample) => {
 const vision = localVision(visionClient({ origin: visionUrl(query), report }));
 if (localCloud && handMode === "mano") signals.set("wilorModel", true);
 vision.sync(signals.state());
-const refinement = refinementQueue(vision, undefined, {
-  report,
-  handMode: () => handMode,
-});
 const anatomy = handScan();
+const refinement = refinementQueue(
+  vision,
+  undefined,
+  { report, handMode: () => handMode },
+  undefined,
+  anatomy.scanning,
+);
 function makeObservations(
   infer?: Parameters<typeof videoObservations>[0],
   debugFlag?: boolean,

@@ -162,6 +162,8 @@ function refine(
   };
 }
 
+export const lockFrames = 4;
+
 export function manoProfiles() {
   const profiles = new Map<string, ManoProfile>();
   const identity = (key: string, side: string) => `${key}:${side}`;
@@ -174,6 +176,9 @@ export function manoProfiles() {
   }
   return {
     update,
+    locked: () =>
+      profiles.size > 0 &&
+      [...profiles.values()].every((p) => p.frames >= lockFrames),
     read: (hand: Hand) => profiles.get(identity(handKey(hand), hand.side)),
     clear: () => {
       profiles.clear();

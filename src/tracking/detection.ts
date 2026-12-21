@@ -11,6 +11,7 @@ import { midiToNoteEvent } from "../input/bus";
 import { backProject, nominal, project, type Camera } from "../world/camera";
 import type { Tag } from "../camera/aruco";
 import { lift } from "../world/lift";
+import { depthBias } from "../world/rigid-hand";
 import { pixel, registration } from "../world/registration";
 import { keyAt, pitchMm } from "../world/keys";
 import { inView } from "../world/snapshot";
@@ -210,6 +211,7 @@ function tracking({
   function outside(pitch: number) {
     return pitch < 36 || pitch > 96 || !inView(pose.camera(), keyAt(pitch, 1));
   }
+  const rootBias = depthBias();
   function boneProfile(hand: TrackedHand) {
     if (!on().bonePerspective) return undefined;
     return (
@@ -260,7 +262,7 @@ function tracking({
     const unique = new Map<string, Hand>();
     for (const h of visible(frame).toSorted((a, b) => a.score - b.score)) {
       const hand = pose.locked()
-        ? lift(pose.camera(), h, boneProfile(h))
+        ? lift(pose.camera(), h, boneProfile(h), rootBias)
         : measure(h, map);
       sources?.set(hand, h);
       unique.set(handKey(hand), hand);

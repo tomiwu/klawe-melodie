@@ -79,7 +79,7 @@ export function alignDepth(
   };
 }
 
-export const depthTimeoutMs = 2200;
+export const depthTimeoutMs = 550;
 
 export function liveDepth(atMs: number, now: number) {
   const age = now - atMs;

@@ -9,9 +9,9 @@ from unittest.mock import Mock
 import numpy as np
 
 if __package__:
-    from .local_depth import BINARY, DepthHandler, dimensions
+    from .local_depth import BINARY, DepthHandler, dimensions, model_size, side_limit
 else:
-    from local_depth import BINARY, DepthHandler, dimensions
+    from local_depth import BINARY, DepthHandler, dimensions, model_size, side_limit
 
 
 class Session:
@@ -41,15 +41,56 @@ class DepthTest(unittest.TestCase):
 
     def test_full_frame_and_crop(self):
         for path, size, shape in [
-            ("/depth", 259 * 147, (1, 3, 294, 518)),
-            ("/depth?width=120&height=80", 120 * 80, (1, 3, 154, 238)),
-            ("/depth?width=76&height=74", 76 * 74, (1, 3, 154, 154)),
+            ("/depth", 259 * 147, (1, 3, 140, 252)),
+            ("/depth?width=120&height=80", 120 * 80, (1, 3, 84, 126)),
+            ("/depth?width=76&height=74", 76 * 74, (1, 3, 70, 70)),
+            ("/depth?width=518&height=294", 518 * 294, (1, 3, 140, 252)),
         ]:
             status, body = self.post(path, size * 4)
             self.assertEqual(status, 200)
             self.assertEqual(self.session.shape, shape)
             self.assertEqual(len(body), size * 4)
             np.testing.assert_allclose(np.frombuffer(body, "<f4"), 1, atol=1e-6)
+
+    def test_max_side_option(self):
+        self.server.max_side = 126
+        status, _ = self.post("/depth", 259 * 147 * 4)
+        self.assertEqual(status, 200)
+        self.assertEqual(self.session.shape, (1, 3, 70, 126))
+
+    def test_model_size_keeps_aspect_and_never_exceeds_limit(self):
+        self.assertEqual((model_size(259, 259), model_size(147, 259)), (252, 140))
+        self.assertEqual((model_size(14, 518), model_size(518, 518)), (14, 252))
+        self.assertEqual(model_size(100, 100, 98), 98)
+        self.assertEqual(model_size(40, 40), 42)
+        self.assertEqual(side_limit("255"), 252)
+        self.assertEqual(side_limit("3"), 14)
+
+    def test_health(self):
+        headers = {"Host": "127.0.0.1:8765", "Origin": "http://localhost:5173"}
+        self.connection.request("GET", "/health", headers=headers)
+        response = self.connection.getresponse()
+        self.assertEqual(response.status, 200)
+        self.assertEqual(response.getheader("Access-Control-Allow-Origin"), "http://localhost:5173")
+        self.assertEqual(response.getheader("Content-Type"), "application/json")
+        self.assertEqual(json.loads(response.read()), {"status": "ok", "max_side": 252})
+        self.server.max_side = 126
+        self.connection.request("GET", "/health", headers={"Host": "localhost:8765"})
+        response = self.connection.getresponse()
+        self.assertIsNone(response.getheader("Access-Control-Allow-Origin"))
+        self.assertEqual(json.loads(response.read())["max_side"], 126)
+
+    def test_health_rejects_foreign_hosts_origins_and_paths(self):
+        for path, headers, status in [
+            ("/health", {"Host": "example.com"}, 403),
+            ("/health", {"Host": "127.0.0.1:8765", "Origin": "https://example.com"}, 403),
+            ("/depth", {"Host": "127.0.0.1:8765"}, 404),
+            ("/other", {"Host": "127.0.0.1:8765"}, 404),
+        ]:
+            self.connection.request("GET", path, headers=headers)
+            response = self.connection.getresponse()
+            response.read()
+            self.assertEqual(response.status, status)
 
     def test_dimension_limits(self):
         self.assertEqual(dimensions("width=14&height=14"), (14, 14))

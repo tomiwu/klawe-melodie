@@ -11,6 +11,7 @@ import {
 import { handSurface, view } from "../../test/support/hand-surface";
 import { similarity, type Surface } from "../hands3d/mano";
 import {
+  lockFrames,
   manoProfiles,
   modelRequest,
   prepareModels,
@@ -76,7 +77,7 @@ function sample(side: Side = "R", shape: "curl" | "open" = "curl") {
   return { pair, mesh, hand };
 }
 
-function setup() {
+function setup(scanning?: () => boolean) {
   const send = vi.fn<(frame: ReturnType<typeof frameData>) => void>();
   const stop = vi.fn();
   const worker: WorkerPort = {
@@ -108,6 +109,7 @@ function setup() {
     () => worker,
     { report, handMode: () => "mano" },
     () => now,
+    scanning,
   );
   function finish(patch: Partial<RefinedFrame> = {}) {
     const input = send.mock.calls.at(-1)?.[0];
@@ -362,4 +364,33 @@ it("keeps the measured cloud, moves the mesh with the live pose, and coasts only
   expect(surface.visible).toBe(true);
   layer.update(pipeline.update(exit, 800), 100, view);
   expect(layer.group.children).toHaveLength(0);
+});
+
+it("queries WiLoR only while scanning or until the shape locks, and again after a re-scan", () => {
+  let scanning = true;
+  const { queue, finish, offer, reply } = setup(() => scanning);
+  const { pair, mesh, hand } = sample();
+  const measure = (id: number) => {
+    queue.submit({ ...pair, captureId: id }, vi.fn());
+    const before = offer.mock.calls.length;
+    finish();
+    if (offer.mock.calls.length > before) reply(mesh);
+  };
+  for (let id = 1; id <= lockFrames; id++) {
+    expect(queue.profiles.locked()).toBe(false);
+    measure(id);
+  }
+  expect(offer).toHaveBeenCalledTimes(lockFrames);
+  expect(queue.profiles.locked()).toBe(true);
+  scanning = false;
+  measure(10);
+  expect(offer).toHaveBeenCalledTimes(lockFrames);
+  expect(queue.profiles.read(hand)?.frames).toBe(lockFrames);
+  queue.reset();
+  measure(11);
+  expect(offer).toHaveBeenCalledTimes(lockFrames + 1);
+  scanning = true;
+  queue.reset();
+  measure(12);
+  expect(offer).toHaveBeenCalledTimes(lockFrames + 2);
 });

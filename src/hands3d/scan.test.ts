@@ -1,10 +1,11 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { handSurface, view } from "../../test/support/hand-surface";
 import { videoObservations } from "../camera/depth";
 import { fixtureFrame } from "../camera/fixture";
-import type { TrackedHand } from "../camera/types";
+import type { Joint, TrackedHand } from "../camera/types";
 import { detector } from "../tracking/detection";
-import { handScan } from "./scan";
+import { handScan, proportions } from "./scan";
+import { browserStorage, scanKey } from "./scan-storage";
 
 it("locks independent hand sizes and equally weights each hand for the player tone", () => {
   const scan = handScan();
@@ -123,4 +124,118 @@ it("does not end a live re-scan on a MIDI note or unlock when tracking resets", 
   });
   expect(anatomy.scanning()).toBe(true);
   expect(camera(2700).hands[0]?.profile).toBeUndefined();
+});
+
+function memory(initial?: string) {
+  const data = new Map<string, string>(initial ? [[scanKey, initial]] : []);
+  return {
+    data,
+    getItem: (key: string) => data.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      data.set(key, value);
+    },
+    removeItem: (key: string) => {
+      data.delete(key);
+    },
+  };
+}
+
+const adult = handSurface(false, "open").frame.hands[0] as TrackedHand;
+
+it("does not lock while no valid profile exists and locks once samples arrive", () => {
+  const scan = handScan(memory());
+  const blind: TrackedHand = { ...adult, world: undefined };
+  for (let i = 0; i < 5; i++) scan.add("R", blind, 1000 * i);
+  expect(scan.scanning()).toBe(true);
+  expect(scan.lock()).toBe(false);
+  expect(scan.profile("R")).toBeUndefined();
+  scan.add("R", adult, 6000);
+  scan.add("R", adult, 6100);
+  expect(scan.scanning()).toBe(true);
+  scan.add("R", adult, 6200);
+  scan.add("R", adult, 9000);
+  expect(scan.scanning()).toBe(false);
+  expect(scan.profile("R")?.widthMm).toBeCloseTo(95);
+});
+
+it("accepts a narrow palm seen from the side", () => {
+  const world = adult.world ?? [];
+  const index = world[5] as Joint;
+  const narrow = world.map((p, i) =>
+    i === 17 ? { ...index, x: index.x + 0.02 } : p,
+  );
+  const width = proportions(narrow, 1000)?.widthMm ?? 0;
+  expect(width).toBeCloseTo(20);
+  expect(
+    proportions(
+      world.map((p, i) => (i === 17 ? index : p)),
+      1000,
+    ),
+  ).toBeUndefined();
+});
+
+it("keeps the locked proportions and tone across a reload and clears them on re-scan", () => {
+  const storage = memory();
+  const scan = handScan(storage);
+  for (let i = 0; i < 4; i++) {
+    scan.add("R", adult, 100 * i);
+    scan.tint("R", 0x805030);
+  }
+  expect(storage.data.has(scanKey)).toBe(false);
+  scan.add("R", adult, 2300);
+  expect(storage.data.has(scanKey)).toBe(true);
+  const reloaded = handScan(storage);
+  expect(reloaded.scanning()).toBe(false);
+  expect(reloaded.profile("R")).toEqual(scan.profile("R"));
+  expect(reloaded.color()).toBe(0x805030);
+  reloaded.rescan();
+  expect(reloaded.scanning()).toBe(true);
+  expect(reloaded.profile("R")).toBeUndefined();
+  expect(storage.data.has(scanKey)).toBe(false);
+  expect(handScan(storage).scanning()).toBe(true);
+});
+
+it("ignores damaged or unavailable storage", () => {
+  const bad = ["{", "[]", "7", '{"":{"profiles":{"R":{"widthMm":1}}}}'];
+  for (const text of bad) expect(handScan(memory(text)).scanning()).toBe(true);
+  const broken = {
+    getItem: () => {
+      throw new Error("blocked");
+    },
+    setItem: () => {
+      throw new Error("full");
+    },
+    removeItem: () => {
+      throw new Error("blocked");
+    },
+  };
+  const scan = handScan(broken);
+  for (let i = 0; i < 4; i++) scan.add("R", adult, 100 * i);
+  scan.add("R", adult, 2300);
+  expect(scan.scanning()).toBe(false);
+  scan.rescan();
+  expect(scan.scanning()).toBe(true);
+  expect(handScan(undefined).scanning()).toBe(true);
+});
+
+it("restores a stored hand without a tone and reads the global storage when present", () => {
+  const saved = JSON.stringify({
+    "": {
+      profiles: {
+        R: { widthMm: 60, lengthMm: 80, fingersMm: [50, 60, 65, 60, 45] },
+      },
+    },
+  });
+  const restored = handScan(memory(saved));
+  expect(restored.profile("R")?.lengthMm).toBe(80);
+  expect(restored.color()).toBeUndefined();
+  expect(browserStorage()).toBeUndefined();
+  const stub = memory(saved);
+  vi.stubGlobal("localStorage", stub);
+  try {
+    expect(browserStorage()).toBe(stub);
+    expect(handScan().scanning()).toBe(false);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
