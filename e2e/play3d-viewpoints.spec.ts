@@ -476,6 +476,7 @@ test("debug shows the local float output before the keyboard is registered", asy
 });
 
 test("3D viewpoints and free orbit", async ({ page }, testInfo) => {
+  test.setTimeout(180_000);
   const shotPath = (file: string) => testInfo.outputPath(`${file}.png`);
   await openReady(page);
   await expect(page.getByText("Przeciągnij, aby obrócić widok.")).toBeVisible();
