@@ -85,7 +85,7 @@ it.each(handModes)(
   },
 );
 
-it("moves procedural joints onto nearby RGB samples without pulling the cloud or the source pose", async () => {
+it("keeps traced joints on the measured pose despite surface and key offsets", async () => {
   const data = new Uint8Array(readFileSync("public/hands/right.glb"));
   const rig = bind((await new GLTFLoader().parseAsync(data.buffer, "")).scene);
   const { output, points } = handSurface(false, "open");
@@ -115,13 +115,17 @@ it("moves procedural joints onto nearby RGB samples without pulling the cloud or
       mode: "procedural",
       patches: [],
     });
-    rig.apply(moved, { trace: true });
+    expect(moved).toBe(smooth.output);
+    rig.apply(moved, {
+      trace: true,
+      fusion: { contact: () => ({ point: inset, weight: 1 }) },
+    });
   }
   expect(rig.root.visible).toBe(true);
   rig.landmarks().forEach((p, i) => {
     const target = new Vector3().fromArray(positionsMm, i * 3);
-    expect(target.distanceTo(toWorld(p))).toBeLessThan(0.01);
-    expect(target.distanceTo(toWorld(hand.joints[i] as Joint))).toBeCloseTo(15);
+    expect(target.distanceTo(toWorld(p))).toBeCloseTo(15);
+    expect(p.distanceTo(hand.joints[i] as Joint)).toBeLessThan(0.0001);
   });
   expect(layer.update(smooth, 100, { mode: "cloud" })?.hands[0]).toBe(
     smooth.output?.hands[0],

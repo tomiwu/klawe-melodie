@@ -4,6 +4,8 @@ import {
   type Measurements,
   type ModelRequest,
 } from "../hands3d/mano-profile";
+import type { HandMode } from "../play3d/hand-mode";
+import type { Report } from "../tracking/telemetry";
 import { liveDepth } from "../world/alignment";
 import { cameraMoved } from "../world/environment-cloud";
 import type { Camera } from "../world/camera";
@@ -21,7 +23,7 @@ export type WorkerPort = {
   onerror: Worker["onerror"];
 };
 
-type Job = { pair: DepthPair; publish: PublishDepth };
+type Job = { pair: DepthPair; publish: PublishDepth; start: number };
 
 function worker() {
   return new Worker(new URL("./refinement-worker.ts", import.meta.url), {
@@ -40,6 +42,8 @@ function unmirror({ width, height, rgba }: Raster) {
 export function refinementQueue(
   vision: Pick<LocalVision, "refine" | "status">,
   create: () => WorkerPort = worker,
+  telemetry?: { report: Report; handMode: () => HandMode },
+  now = () => performance.now(),
 ) {
   const profiles = manoProfiles();
   const waiting: Job[] = [];
@@ -105,7 +109,7 @@ export function refinementQueue(
       return;
     }
     if (!pending || !matches(data, pending.pair)) return;
-    const { pair, publish } = pending;
+    const { pair, publish, start } = pending;
     latest = {
       ...data,
       scene: { ...data.scene, heightAt: pair.pixels.heightAt },
@@ -116,6 +120,11 @@ export function refinementQueue(
     if (data.hands.some((h) => h.rgb.length)) hand++;
     pending = undefined;
     publish(pair, latest.scene);
+    telemetry?.report({
+      kind: "refinement",
+      ms: now() - start,
+      handMode: telemetry.handMode(),
+    });
     advance();
     offer(pair, data.hands);
   }
@@ -135,7 +144,7 @@ export function refinementQueue(
       height: pair.raster.height,
     };
     if (waiting.length >= 3) waiting.shift();
-    waiting.push({ pair, publish });
+    waiting.push({ pair, publish, start: now() });
     advance();
   }
   function read(now: number) {

@@ -1,10 +1,12 @@
 import { expect, it, vi } from "vitest";
+import { Vector3 } from "three";
 import { handSurface, view } from "../../test/support/hand-surface";
 import type { Hand, Output } from "../tracking/session";
 import { alignDepth, depthAnchors } from "../world/alignment";
 import { environmentCloud } from "../world/environment-cloud";
 import { pitchMm } from "../world/keys";
 import { videoObservations, type DepthPair } from "./depth";
+import type { Joint } from "./types";
 
 function first(output?: Output) {
   const hand = output?.hands[0];
@@ -79,10 +81,19 @@ it.each([160, 200, 400, 500, 620, 650, 900, 2200])(
     expect(moved?.held).toBe(live.held);
     const hand = first(moved);
     expect(hand.cloudAnchored).toBe(true);
+    const bias = new Vector3()
+      .subVectors(
+        fitted.depthWrist as Joint,
+        first(pair.pose).joints[0] as Joint,
+      )
+      .clampLength(0, 12 / pitchMm);
+    expect(bias.length()).toBeGreaterThan(0);
     hand.joints.forEach((point, i) => {
-      expect(point.x).toBeCloseTo(Number(fitted.joints[i]?.x) + 3);
-      expect(point.y).toBeCloseTo(Number(fitted.joints[i]?.y));
-      expect(point.z).toBeCloseTo(Number(fitted.joints[i]?.z));
+      const delta = new Vector3().subVectors(
+        point,
+        first(live).joints[i] as Joint,
+      );
+      expect(delta.distanceTo(bias)).toBeLessThan(1e-6);
     });
     expect(hand.tips[0]?.measured).toBe(hand.joints[4]);
     expect(store.read(view, now)).toBeDefined();
@@ -90,7 +101,10 @@ it.each([160, 200, 400, 500, 620, 650, 900, 2200])(
     expect(store.status(view, now + 2200)).toBe("ready");
     expect(store.status(view, now + 2201)).toBe("delayed");
     expect(first(store.align(live, now - 1)).cloudAnchored).toBeUndefined();
-    expect(first(store.align(live, now + 2201)).cloudAnchored).toBeUndefined();
+    const stale = first(store.align(live, now + 2201));
+    expect(stale.cloudAnchored).toBeUndefined();
+    expect(stale.joints).toBe(first(live).joints);
+    expect(stale.profile).toBe(hand.profile);
     expect(store.read(view, now + 2201)).toBeUndefined();
     expect(store.depth(now + 2201)).toBeUndefined();
   },
@@ -217,21 +231,68 @@ it("smooths the residual across refreshes and never renews it on a failed fit", 
   const fitted = (x: number) => shifted(output, x, { cloudAnchored: true });
   const wrist = (at: number) =>
     Number(first(anchors.apply(output, at)).joints[0]?.x);
-  anchors.update(output, fitted(1), 100, 720);
+  anchors.update(output, fitted(0.25), 100, 720);
   const before = wrist(720);
   for (let t = 740; t < 1350; t += 20) wrist(t);
-  anchors.update(output, fitted(3), 730, 1350);
+  anchors.update(output, fitted(0.5), 730, 1350);
   const after = wrist(1350);
-  expect(after - before).toBeCloseTo(1);
+  expect(after - before).toBeCloseTo(0.25);
   expect(wrist(1350)).toBe(after);
   expect((wrist(1370) - after) * pitchMm).toBeLessThan(3.6);
   anchors.update(output, fitted(-1), 730, 1400);
   for (let t = 1400; t < 1980; t += 20) wrist(t);
   anchors.update(output, fitted(Infinity), 1360, 1980);
-  expect(wrist(1980) - before).toBeCloseTo(3);
+  expect(wrist(1980) - before).toBeCloseTo(0.5);
   const lost = shifted(output, 0, { state: "lost" });
   anchors.update(lost, lost, 2450, 2460);
   expect(first(anchors.apply(lost, 2460)).cloudAnchored).toBeUndefined();
-  expect(wrist(2460) - before).toBeCloseTo(3);
+  expect(wrist(2460) - before).toBeCloseTo(0.5);
   expect(first(anchors.apply(output, 3551)).cloudAnchored).toBeUndefined();
+});
+
+it("keeps each player's current articulation during delayed depth updates", () => {
+  const { output } = handSurface(false, "open");
+  const anchors = depthAnchors();
+  function moving(t: number) {
+    const hands = [-1, 1].map((sign) => {
+      const hand = first(shifted(output, (sign * t) / 500));
+      const joints = hand.joints.map((p, i) => ({
+        ...p,
+        y: p.y + (i / 50) * Math.sin(t / 80),
+      }));
+      return { ...hand, playerId: String(sign), joints };
+    });
+    return { ...output, t, hands };
+  }
+  for (let now = 600; now <= 2400; now += 40) {
+    if (now % 600 === 0) {
+      const capture = moving(now - 600);
+      const hands = capture.hands.map((hand) => ({
+        ...hand,
+        cloudAnchored: true,
+        joints: hand.joints.map((p, i) => ({
+          ...p,
+          x: p.x + Number(hand.playerId) * 0.25,
+          z: p.z + (i % 2),
+        })),
+      }));
+      anchors.update(capture, { ...capture, hands }, capture.t, now);
+    }
+    const current = moving(now);
+    const corrected = anchors.apply(current, now);
+    corrected.hands.forEach((hand, index) => {
+      const expected = current.hands[index] as Hand;
+      const fraction =
+        1 - (1 + (now - 600) * 0.012) * Math.exp(-(now - 600) * 0.012);
+      hand.joints.forEach((p, i) => {
+        const point = expected.joints[i] as Joint;
+        expect(p.x - point.x).toBeCloseTo(
+          Number(hand.playerId) * fraction * 0.25,
+          9,
+        );
+        expect(p.y).toBe(point.y);
+        expect(p.z).toBe(point.z);
+      });
+    });
+  }
 });

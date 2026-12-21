@@ -1,4 +1,5 @@
 import argparse
+import logging
 import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Lock
@@ -7,6 +8,11 @@ from urllib.parse import parse_qsl
 import cv2
 import numpy as np
 import onnxruntime as ort
+
+if __package__:
+    from .local_model_runtime import request_log
+else:
+    from local_model_runtime import request_log
 
 
 ADDRESS = ("127.0.0.1", 8765)
@@ -96,6 +102,11 @@ class DepthHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_POST(self):
+        mode = "crop" if "?" in self.path else "full"
+        with request_log("depth", mode=mode, pointCount=0) as metrics:
+            self.post_depth(metrics)
+
+    def post_depth(self, metrics):
         if not self.check_request():
             return
         if self.headers.get_all("Content-Type") != [BINARY] or "Content-Encoding" in self.headers:
@@ -118,9 +129,11 @@ class DepthHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(result)))
         self.end_headers()
         self.wfile.write(result)
+        metrics.update(status="ok", pointCount=len(result) // 4)
 
 
 def main():
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
     parser = argparse.ArgumentParser(description="Run Depth Anything V2 Small on this computer.")
     parser.add_argument("--model", required=True, help="Specify the path to the ONNX model.")
     args = parser.parse_args()

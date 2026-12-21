@@ -3,6 +3,7 @@ import base64
 import binascii
 import importlib.util
 import json
+import logging
 import math
 import re
 import shlex
@@ -18,9 +19,9 @@ from pathlib import Path
 from threading import Lock
 
 if __package__:
-    from .local_model_runtime import DEVICES, detect_device, log_failure
+    from .local_model_runtime import DEVICES, detect_device, log_failure, request_log
 else:
-    from local_model_runtime import DEVICES, detect_device, log_failure
+    from local_model_runtime import DEVICES, detect_device, log_failure, request_log
 
 
 HOST_ADDRESS = "127.0.0.1"
@@ -317,7 +318,7 @@ def run_mirage(server, frame):
             return {"available": False, "reason": "mirage failed to run"}
 
 
-def run_wilor(server, frame):
+def run_wilor(server, frame, metrics):
     backend = server.wilor
     if not backend.available:
         return unavailable(backend)
@@ -327,6 +328,8 @@ def run_wilor(server, frame):
             hands = backend.predict(crop(frame.image, frame.roi))
             return restrict_wilor(hands)
         except Exception as error:
+            if isinstance(error, TimeoutError):
+                metrics["status"] = "timeout"
             log_failure(backend.name, getattr(backend, "device", "unknown"), started, error)
             return {"available": False, "reason": "wilor-mini failed to run"}
 
@@ -410,6 +413,13 @@ class VisionHandler(BaseHTTPRequestHandler):
             raise BadRequest
 
     def do_POST(self):
+        if self.path == "/wilor":
+            with request_log("wilor", handsReturned=0, hasMesh=False) as metrics:
+                self.post_frame(metrics)
+        else:
+            self.post_frame(None)
+
+    def post_frame(self, metrics):
         if not self.check_request():
             return
         if self.path not in ("/mirage", "/wilor"):
@@ -423,8 +433,15 @@ class VisionHandler(BaseHTTPRequestHandler):
         except BadRequest:
             self.send_error(400)
             return
-        run = run_mirage if self.path == "/mirage" else run_wilor
-        self.send_json(run(self.server, frame))
+        if metrics is None:
+            self.send_json(run_mirage(self.server, frame))
+            return
+        result = run_wilor(self.server, frame, metrics)
+        self.send_json(result)
+        if result["available"]:
+            hands = result["hands"]
+            mesh = any(len(hand.get("vertices", [])) == VERTEX_COUNT for hand in hands)
+            metrics.update(status="ok", handsReturned=len(hands), hasMesh=mesh)
 
 
 class VisionServer(ThreadingHTTPServer):
@@ -436,6 +453,7 @@ class VisionServer(ThreadingHTTPServer):
 
 
 def main():
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
     parser = argparse.ArgumentParser(description="Run local Mirage and WiLoR-mini helpers on this computer.")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="Specify the loopback port.")
     parser.add_argument("--device", choices=DEVICES, default="auto", help="Select the WiLoR-mini device.")

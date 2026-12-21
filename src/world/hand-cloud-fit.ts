@@ -80,13 +80,13 @@ function rejectSpikes(delta: Offsets, center: number) {
 
 function complete(delta: Offsets) {
   const center = typical(delta);
-  if (center === undefined) return false;
+  if (center === undefined) return;
   rejectSpikes(delta, center);
-  if (delta.filter((v) => v !== undefined).length < 3) return false;
+  if (delta.filter((v) => v !== undefined).length < 3) return;
   const palm = typical([0, 1, 5, 9, 13, 17].map((i) => delta[i])) ?? center;
   delta[0] ??= palm;
   for (let start = 1; start < 21; start += 4) fillChain(delta, start, palm);
-  return true;
+  return palm;
 }
 
 function regularize(
@@ -105,19 +105,35 @@ function regularize(
   ).map(toStage);
 }
 
-export function fitCloud(
+export function depthFit(
   hand: Hand,
   camera: Camera,
   cloud?: PointCloud,
   reference?: HandFrame,
-): Joint[] | undefined {
+) {
   if (!cloud?.surfaceAt || hand.joints.length !== 21) return;
   const delta = offsets(camera, hand, cloud.surfaceAt, reference);
-  if (!complete(delta)) return;
+  const palm = complete(delta);
+  if (palm === undefined) return;
+  const wrist = toWorld(hand.joints[0] as Joint);
+  const depthWrist = liftJoint(
+    camera,
+    project(camera, wrist),
+    wrist.y + palm * pitchMm,
+  );
   const points = hand.joints.map((p, i) => {
     const pixel = project(camera, toWorld(p));
     const height = (p.y + Number(delta[i])) * pitchMm;
     return toWorld(liftJoint(camera, pixel, height));
   });
-  return regularize(points, hand, camera, cloud);
+  return { joints: regularize(points, hand, camera, cloud), depthWrist };
+}
+
+export function fitCloud(
+  hand: Hand,
+  camera: Camera,
+  cloud?: PointCloud,
+  reference?: HandFrame,
+) {
+  return depthFit(hand, camera, cloud, reference)?.joints;
 }

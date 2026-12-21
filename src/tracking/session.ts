@@ -2,7 +2,7 @@ import type { Detection } from "../camera/detect";
 import type { RawResult } from "../camera/landmarks";
 import type { Homography } from "../camera/homography";
 import type { Pose } from "../hands3d/retarget";
-import { handScan, type Proportions } from "../hands3d/scan";
+import { handScan, type Proportions } from "../hands3d/scan.ts";
 import type { NoteEvent } from "../input/bus";
 import type { parseMessage } from "../midi/parse";
 import type { Calibration } from "../camera/mapping";
@@ -14,12 +14,14 @@ import type { Offset } from "../world/tags";
 import type { Tag } from "../camera/aruco";
 import type { Controls } from "./display";
 import type { SyncSummary } from "./sync";
+import type { Telemetry, VisibilityReason } from "./telemetry";
 
 export type Id = { side: Side; finger: 1 | 2 | 3 | 4 | 5 };
 export type Tip = Id & { measured: Joint; under: number | null };
 export type Hand = HandIdentity & {
   profile?: Proportions;
   cloudAnchored?: boolean;
+  depthWrist?: Joint;
   seenMs?: number;
   state: "tracked" | "stale" | "lost";
   scale: number;
@@ -68,6 +70,7 @@ export type Input =
       estimatedTime: boolean;
       raw?: RawResult;
       inferenceMs?: number;
+      detectMs?: number;
       presentedFrames?: number;
     }
   | {
@@ -86,6 +89,7 @@ export type Input =
     };
 export type Sample =
   | Input
+  | Telemetry
   | { kind: "controls"; value: Controls }
   | { kind: "midiRaw"; event: RecordedEvent }
   | {
@@ -117,6 +121,8 @@ export type Sample =
   | {
       kind: "render";
       t: number;
+      visibilityReason?: VisibilityReason;
+      trackedInZone?: boolean;
       pads: (Id & Joint & { unreachable?: boolean })[];
       poses?: Pose[];
     }

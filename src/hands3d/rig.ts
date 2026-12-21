@@ -18,6 +18,7 @@ import {
 import { clamp, DEFAULT_THUMB, type ThumbConfig } from "./kinematics";
 import { extendWrist, lengthen, taper, volume } from "./shape";
 import { knuckles, nails, tint } from "./skin";
+import { defaultProportions } from "../tracking/anatomical-span";
 import type { Hand, Id, Output, Tip } from "../tracking/session";
 import type { Joint, Side } from "../camera/types";
 import { blackRise } from "../play3d/keyboard";
@@ -572,10 +573,10 @@ export function bind(model: Object3D) {
       fade(visibility);
       root.visible = shows(hand, visibility);
       if (!output || !hand || !root.visible) return clear();
-      if (last === output && !state.fusion) return pads;
-      const contacts = hand.tips.map((t) =>
-        contactFor(t, output, state.fusion),
-      );
+      if (last === output && !state.fusion && !state.trace) return pads;
+      const contacts = state.trace
+        ? []
+        : hand.tips.map((t) => contactFor(t, output, state.fusion));
       smooth = smoothResidual(
         smooth,
         predictHandResidual(hand, pressedPitches(output, side)),
@@ -588,9 +589,9 @@ export function bind(model: Object3D) {
         residual.thumbCurl,
         state.trace,
       );
-      last = output;
-      if (channels.measured && hand.profile) {
-        const { widthMm, lengthMm } = hand.profile;
+      last = state.trace ? undefined : output;
+      if (channels.measured && (hand.profile || state.trace)) {
+        const { widthMm, lengthMm } = hand.profile ?? defaultProportions;
         const scale = Math.sqrt((widthMm * lengthMm) / palmArea);
         const goals = traceHand(
           root,

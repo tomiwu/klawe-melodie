@@ -1,4 +1,3 @@
-/// <reference types="vite/client" />
 import { createApp, type AppAction } from "./app";
 import { createBus, type NoteBus, type NoteEvent } from "./input/bus";
 import { pl } from "./i18n/pl";
@@ -61,6 +60,7 @@ import {
   type Decision,
 } from "./tracking/session";
 import { isInput, noteRow, replay } from "./tracking/replay";
+import { renderVisibility, type Report } from "./tracking/telemetry";
 import {
   sessionName,
   videoName,
@@ -152,10 +152,16 @@ let localCloud = cloudMode === "local" && loopback;
 const parsedSignals = parseSignals(query);
 const signals = signalController(parsedSignals.signals);
 const cues = visualCues(signals.isOn);
-const vision = localVision(visionClient({ origin: visionUrl(query) }));
+const report: Report = (sample) => {
+  if (log.active()) log.add(sample);
+};
+const vision = localVision(visionClient({ origin: visionUrl(query), report }));
 if (localCloud && handMode === "mano") signals.set("wilorModel", true);
 vision.sync(signals.state());
-const refinement = refinementQueue(vision);
+const refinement = refinementQueue(vision, undefined, {
+  report,
+  handMode: () => handMode,
+});
 const anatomy = handScan();
 function makeObservations(
   infer?: Parameters<typeof videoObservations>[0],
@@ -169,6 +175,7 @@ function makeObservations(
     mode,
     anatomy,
     refinement,
+    report,
   );
   next.setActive(signals.isOn("depthModel"));
   return next;
@@ -724,6 +731,14 @@ async function loadPlayView(
         generated.update(undefined, [], []);
         scene.skeleton.update([]);
         showStatus("camera");
+        if (log.active())
+          publish({
+            kind: "render",
+            t: log.time(now),
+            pads: [],
+            poses,
+            visibilityReason: "disabled",
+          });
         return;
       }
       const source =
@@ -786,6 +801,12 @@ async function loadPlayView(
             kind: "render",
             t: log.time(now),
             pads,
+            ...renderVisibility(
+              poses,
+              output?.hands,
+              cloudVisible && opacity > 0,
+              state === "ready",
+            ),
             poses: log.active() ? poses : [],
           });
         }
@@ -837,6 +858,7 @@ async function loadPlayView(
           kind: "render",
           t: log.time(now),
           pads,
+          ...renderVisibility(poses, output?.hands),
           poses: log.active() ? poses.map((p) => ({ ...p })) : [],
         });
     }
@@ -2951,10 +2973,12 @@ async function openSource(
         : browserSchedule,
       detect: (nowMs) => {
         sampleStart = nowMs;
-        const raw: RawResult =
-          video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA
-            ? { landmarks: [], handedness: [] }
-            : landmarker.detectForVideo(video, nowMs);
+        const ready = video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA;
+        const start = performance.now();
+        const raw: RawResult = ready
+          ? landmarker.detectForVideo(video, nowMs)
+          : { landmarks: [], handedness: [] };
+        const detectMs = performance.now() - start;
         const frame = toHandFrame(
           raw,
           metadata?.captureTime ?? metadata?.presentationTime ?? nowMs,
@@ -2974,7 +2998,7 @@ async function openSource(
           frame: { ...refined, atMs: log.time(frame.atMs) },
           imageSize: [video.videoWidth, video.videoHeight],
           raw,
-          inferenceMs: log.time(nowMs),
+          ...(ready && { inferenceMs: log.time(nowMs), detectMs }),
           estimatedTime: metadata?.captureTime === undefined,
           ...(metadata && { presentedFrames: metadata.presentedFrames }),
         });

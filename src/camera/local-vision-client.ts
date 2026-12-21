@@ -1,3 +1,8 @@
+import {
+  timeRequest,
+  type Report,
+  type RequestTime,
+} from "../tracking/telemetry";
 import { parseMirage, type MirageResult } from "./mirage-signal";
 import { isRecord, unavailable } from "./vision-parse";
 import { parseWilor, type WilorResult } from "./wilor-signal";
@@ -87,6 +92,7 @@ interface Deps<T> {
   readonly parse: (value: unknown) => T | undefined;
   readonly now: () => number;
   readonly notify: () => void;
+  readonly report?: (time: RequestTime, value?: T) => void;
 }
 
 function channel<T>(deps: Deps<T>) {
@@ -153,10 +159,15 @@ function channel<T>(deps: Deps<T>) {
     const request = new AbortController();
     pending = request;
     const signal = deadline(request, warm ? WARM_MS : COLD_MS);
-    const value = await deps
-      .call(`/${deps.model}`, signal, body)
-      .then((raw) => (unavailable(raw) ? undefined : deps.parse(raw)))
-      .catch(() => undefined);
+    const run = async () => {
+      const raw = await deps.call(`/${deps.model}`, signal, body);
+      return unavailable(raw) ? undefined : deps.parse(raw);
+    };
+    const value = await timeRequest<T | undefined>(
+      deps.now,
+      run,
+      deps.report,
+    ).catch(() => undefined);
     if (request.signal.aborted) return;
     pending = undefined;
     if (value === undefined) {
@@ -210,6 +221,7 @@ export interface VisionOptions {
   readonly origin: string;
   readonly fetcher?: Fetcher;
   readonly now?: () => number;
+  readonly report?: Report;
 }
 
 export function visionClient(options: VisionOptions) {
@@ -233,6 +245,15 @@ export function visionClient(options: VisionOptions) {
       ...shared,
       model: "wilor",
       parse: parseWilor,
+      report(time, value) {
+        const hands = value?.hands ?? [];
+        options.report?.({
+          kind: "wilor",
+          ...time,
+          handsReturned: hands.length,
+          hasMesh: hands.some((hand) => hand.vertices?.length === 778),
+        });
+      },
     }),
     subscribe: (listener: () => void) => {
       listeners.add(listener);
