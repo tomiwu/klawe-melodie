@@ -34,6 +34,13 @@ function scene(mirrored = true) {
   return { rgba, inverse, width, height };
 }
 
+function centerCrop(inverse: Float32Array) {
+  return Float32Array.from({ length: 42 * 42 }, (_, i) => {
+    const row = 52 + Math.floor(i / 42);
+    return Number(inverse[row * width + 108 + (i % 42)]);
+  });
+}
+
 it.each([true, false])(
   "recovers a plane and a raised sample for mirror %s",
   (mirrored) => {
@@ -114,6 +121,7 @@ it("shows only the environment if a live depth request fails or expires", async 
   for (const atMs of [100, 300, 500])
     await store.submit(raster, { atMs, hands: [] }, camera);
   raster.rgba[4 * middle] = 222;
+  infer.mockResolvedValueOnce(centerCrop(raster.inverse));
   await store.submit(raster, { ...frame, atMs: 700 }, camera);
   const cloud = store.read(camera, 1000);
   expect(cloud?.rgb.includes(222)).toBe(true);
@@ -131,6 +139,67 @@ it("shows only the environment if a live depth request fails or expires", async 
   expect(store.read(next, 1200)).toBeUndefined();
   expect(store.read(camera, 1200)).toBeUndefined();
 });
+
+it("projects only the crop and resets immediately after a move", async () => {
+  const raster = scene();
+  const infer = vi.fn().mockResolvedValue(raster.inverse);
+  const store = videoObservations(infer, true, () => 500);
+  for (const atMs of [0, 180, 360])
+    await store.submit(raster, { atMs, hands: [] }, camera);
+  const crop = centerCrop(raster.inverse).map((v) => v * 2 + 1);
+  infer.mockResolvedValueOnce(crop);
+  await store.submit(raster, { ...frame, atMs: 420 }, camera);
+  expect(infer).toHaveBeenLastCalledWith(
+    expect.objectContaining({ width: 42, height: 42 }),
+  );
+  const cloud = store.read(camera, 500);
+  expect(cloud?.heightAt(center)).toBeCloseTo(40, 0);
+  expect(cloud?.heightAt({ x: 0.1, y: 0.1 })).toBeUndefined();
+  expect(store.depth(500)?.roi?.width).toBeCloseTo(42 / width);
+  expect(store.depth(500)?.inverse).toHaveLength(width * height);
+  const moved = { ...camera, center: { ...camera.center, x: 20 } };
+  await store.submit(raster, { ...frame, atMs: 421 }, moved);
+  expect(infer).toHaveBeenLastCalledWith(raster);
+  expect(store.depth(500)?.roi).toBeUndefined();
+  await store.submit(raster, { ...frame, atMs: 481 }, moved);
+  expect(infer).toHaveBeenCalledTimes(5);
+  store.setRefreshMode("full");
+  expect(store.refreshMode()).toBe("full");
+  await store.submit(raster, { ...frame, atMs: 482 }, moved);
+  expect(infer).toHaveBeenCalledTimes(6);
+});
+
+it.each([400, 404])(
+  "retries a rejected crop as a full frame after HTTP %i",
+  async (status) => {
+    const raster = scene();
+    const post = vi.fn((url: string) => {
+      const response = url.includes("?")
+        ? new Response(null, { status })
+        : new Response(raster.inverse.buffer);
+      return Promise.resolve(response);
+    });
+    vi.stubGlobal("fetch", post);
+    try {
+      const store = videoObservations(inferDepth, true, () => 600);
+      for (const atMs of [0, 180, 360, 420, 480, 600])
+        await store.submit(raster, { ...frame, atMs }, camera);
+      const url = "http://127.0.0.1:8765/depth";
+      expect(post.mock.calls.map(([address]) => address)).toEqual([
+        url,
+        url,
+        url,
+        `${url}?width=42&height=42`,
+        url,
+        url,
+      ]);
+      expect(store.status(camera, 600)).toBe("ready");
+      expect(store.depth(600)?.roi).toBeUndefined();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);
 
 it("discards an in-flight result on reset and permits immediate capture", async () => {
   const raster = scene();

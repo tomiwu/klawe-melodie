@@ -2,7 +2,39 @@ import { readFileSync } from "node:fs";
 import { expect, it, vi } from "vitest";
 import { videoObservations } from "../camera/depth";
 import { nominal } from "../world/camera";
-import { depthOptions, depthPixels, fixtureDepth } from "./depth-map";
+import {
+  depthOptions,
+  depthPixels,
+  depthRefresh,
+  fixtureDepth,
+} from "./depth-map";
+
+it.each([
+  ["", "auto"],
+  ["auto", "auto"],
+  ["invalid", "auto"],
+  ["full", "full"],
+])("selects the depth refresh mode for %s", (value, expected) => {
+  expect(depthRefresh(new URLSearchParams({ depthRefresh: value }))).toBe(
+    expected,
+  );
+});
+
+it("outlines only the crop perimeter in auto mode", () => {
+  const inverse = new Float32Array(100).fill(3);
+  const map = { width: 10, height: 10, inverse };
+  const roi = { x: 0.2, y: 0.3, width: 0.8, height: 0.5 };
+  const plain = depthPixels(map);
+  expect(depthPixels({ ...map, roi }, "full")).toEqual(plain);
+  const outline = depthPixels({ ...map, roi });
+  for (let i = 0; i < 100; i++) {
+    const x = i % 10;
+    const y = Math.floor(i / 10);
+    const edge = x === 2 || x === 9 || y === 3 || y === 7;
+    const changed = outline[i * 4] !== plain[i * 4];
+    expect(changed).toBe(edge && x >= 2 && y >= 3 && y <= 7);
+  }
+});
 
 it.each([
   ["depth=1&cloud=fixture", false, false],

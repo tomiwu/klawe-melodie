@@ -1,5 +1,10 @@
 import type { Camera } from "./camera";
-import type { PixelCloud, PointCloud, Raster } from "./point-cloud";
+import {
+  eachPixel,
+  type PixelCloud,
+  type PointCloud,
+  type Raster,
+} from "./point-cloud";
 import { poseDelta } from "./solver";
 
 export const stableFrames = 3;
@@ -78,21 +83,10 @@ function skip(map: Grid, i: number) {
   if (Number(map.weight[i]) < stableFrames) map.weight[i] = 0;
 }
 
-function merge(map: Grid, cloud: PixelCloud, mask?: Uint8Array) {
-  const capacity = cloud.positionsMm.length + map.positions.length;
-  const positions = new Float32Array(capacity);
-  const rgb = new Uint8Array(capacity);
+function savedPoints(map: Grid): PointCloud | undefined {
+  const positions = new Float32Array(map.positions.length);
+  const rgb = new Uint8Array(positions.length);
   let end = 0;
-  cloud.offsets.forEach((offset, i) => {
-    if (offset < 0 || mask?.[i]) skip(map, i);
-    else if (refine(map, i, cloud, offset)) return;
-    if (offset < 0) return;
-    for (let c = 0; c < 3; c++) {
-      positions[end] = Number(cloud.positionsMm[offset + c]);
-      rgb[end++] = Number(cloud.rgb[offset + c]);
-    }
-  });
-  const start = end;
   map.weight.forEach((weight, i) => {
     if (weight < stableFrames) return;
     for (let c = 0; c < 3; c++) {
@@ -100,14 +94,49 @@ function merge(map: Grid, cloud: PixelCloud, mask?: Uint8Array) {
       rgb[end++] = Math.round(Number(map.colors[3 * i + c]));
     }
   });
-  const background: PointCloud | undefined =
-    start === end
-      ? undefined
-      : {
-          positionsMm: positions.subarray(start, end),
-          rgb: rgb.subarray(start, end),
-          heightAt: () => undefined,
-        };
+  if (!end) return;
+  return {
+    positionsMm: positions.subarray(0, end),
+    rgb: rgb.subarray(0, end),
+    heightAt: () => undefined,
+  };
+}
+
+function merge(
+  map: Grid,
+  cloud: PixelCloud,
+  mask?: Uint8Array,
+  saved?: PointCloud,
+) {
+  const capacity = cloud.positionsMm.length + map.positions.length;
+  const positions = new Float32Array(capacity);
+  const rgb = new Uint8Array(capacity);
+  let end = 0;
+  function add(i: number) {
+    const offset = Number(cloud.offsets[i]);
+    if (offset < 0) {
+      skip(map, i);
+      return;
+    }
+    if (mask?.[i]) skip(map, i);
+    else if (isBackground(i, offset)) return;
+    for (let c = 0; c < 3; c++) {
+      positions[end] = Number(cloud.positionsMm[offset + c]);
+      rgb[end++] = Number(cloud.rgb[offset + c]);
+    }
+  }
+  function isBackground(i: number, offset: number) {
+    if (!cloud.rect) return refine(map, i, cloud, offset);
+    const stable = Number(map.weight[i]) >= stableFrames;
+    return stable && matches(map, i, cloud, offset);
+  }
+  eachPixel(cloud, add, cloud.rect);
+  const background = cloud.rect ? saved : savedPoints(map);
+  if (background) {
+    positions.set(background.positionsMm, end);
+    rgb.set(background.rgb, end);
+    end += background.rgb.length;
+  }
   return {
     background,
     combined: {
@@ -122,9 +151,11 @@ function merge(map: Grid, cloud: PixelCloud, mask?: Uint8Array) {
 export function environmentCloud() {
   let map: Grid | undefined;
   let background: PointCloud | undefined;
+  let learned = false;
   function reset() {
     map = undefined;
     background = undefined;
+    learned = false;
   }
   function changed(camera: Camera, size: Pick<Raster, "width" | "height">) {
     if (!map) return false;
@@ -141,10 +172,22 @@ export function environmentCloud() {
     });
   }
   function update(camera: Camera, cloud: PixelCloud, mask?: Uint8Array) {
-    if (!map || changed(camera, cloud)) map = grid(camera, cloud);
-    const result = merge(map, cloud, mask);
+    if (!map || changed(camera, cloud)) {
+      reset();
+      map = grid(camera, cloud);
+    }
+    const result = merge(map, cloud, mask, background);
     background = result.background;
+    if (background && background.rgb.length >= cloud.rgb.length / 4)
+      learned = true;
     return result.combined;
   }
-  return { update, reset, changed, miss, background: () => background };
+  return {
+    update,
+    reset,
+    changed,
+    miss,
+    learned: () => learned,
+    background: () => background,
+  };
 }

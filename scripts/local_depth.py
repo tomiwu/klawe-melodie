@@ -2,6 +2,7 @@ import argparse
 import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Lock
+from urllib.parse import parse_qsl
 
 import cv2
 import numpy as np
@@ -10,7 +11,6 @@ import onnxruntime as ort
 
 ADDRESS = ("127.0.0.1", 8765)
 WIDTH, HEIGHT = 259, 147
-FRAME_BYTES = WIDTH * HEIGHT * 4
 BINARY = "application/octet-stream"
 LOOPBACK = r"(?:localhost|127\.0\.0\.1)"
 HOST = re.compile(rf"{LOOPBACK}(?::8765)?", re.ASCII | re.IGNORECASE)
@@ -19,14 +19,34 @@ MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
 STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
 
 
-def predict(session, frame):
-    rgba = np.frombuffer(frame, np.uint8).reshape(HEIGHT, WIDTH, 4)
+def dimensions(query):
+    if not query:
+        return WIDTH, HEIGHT
+    pairs = parse_qsl(query, strict_parsing=True, max_num_fields=2, keep_blank_values=True)
+    fields = dict(pairs)
+    if fields.keys() != {"width", "height"}:
+        raise ValueError
+    if not all(re.fullmatch(r"[0-9]{1,3}", value) for value in fields.values()):
+        raise ValueError
+    width, height = int(fields["width"]), int(fields["height"])
+    if not (14 <= width <= 518 and 14 <= height <= 294):
+        raise ValueError
+    return width, height
+
+
+def model_size(length):
+    return max(14, round(2 * length / 14) * 14)
+
+
+def predict(session, frame, width=WIDTH, height=HEIGHT):
+    rgba = np.frombuffer(frame, np.uint8).reshape(height, width, 4)
     rgb = cv2.cvtColor(rgba, cv2.COLOR_RGBA2RGB)
-    resized = cv2.resize(rgb, (2 * WIDTH, 2 * HEIGHT), interpolation=cv2.INTER_CUBIC)
+    size = model_size(width), model_size(height)
+    resized = cv2.resize(rgb, size, interpolation=cv2.INTER_CUBIC)
     pixels = (resized.astype(np.float32) / 255.0 - MEAN) / STD
     tensor = np.ascontiguousarray(pixels.transpose(2, 0, 1)[None])
     depth = session.run(["predicted_depth"], {"pixel_values": tensor})[0][0]
-    result = cv2.resize(depth, (WIDTH, HEIGHT), interpolation=cv2.INTER_CUBIC)
+    result = cv2.resize(depth, (width, height), interpolation=cv2.INTER_CUBIC)
     return result.astype("<f4", copy=False).tobytes()
 
 
@@ -47,8 +67,14 @@ class DepthHandler(BaseHTTPRequestHandler):
             if len(origins) != 1 or not match or int(match[1] or 0) > 65535:
                 self.send_error(403)
                 return False
-        if self.path != "/depth":
+        path, _, query = self.path.partition("?")
+        if path != "/depth":
             self.send_error(404)
+            return False
+        try:
+            self.width, self.height = dimensions(query)
+        except ValueError:
+            self.send_error(400)
             return False
         return True
 
@@ -75,15 +101,16 @@ class DepthHandler(BaseHTTPRequestHandler):
         if self.headers.get_all("Content-Type") != [BINARY] or "Content-Encoding" in self.headers:
             self.send_error(415)
             return
-        if self.headers.get_all("Content-Length") != [str(FRAME_BYTES)] or "Transfer-Encoding" in self.headers:
+        length = self.width * self.height * 4
+        if self.headers.get_all("Content-Length") != [str(length)] or "Transfer-Encoding" in self.headers:
             self.send_error(400)
             return
-        frame = self.rfile.read(FRAME_BYTES)
-        if len(frame) != FRAME_BYTES:
+        frame = self.rfile.read(length)
+        if len(frame) != length:
             self.send_error(400)
             return
         with self.server.inference_lock:
-            result = predict(self.server.session, frame)
+            result = predict(self.server.session, frame, self.width, self.height)
         self.send_response(200)
         self.send_cors()
         self.send_header("Cache-Control", "no-store")

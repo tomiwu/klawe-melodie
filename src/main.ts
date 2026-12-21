@@ -31,6 +31,7 @@ import {
   depthOptions,
   depthGradient,
   depthPixels,
+  depthRefresh,
   fixtureDepth,
 } from "./play3d/depth-map";
 import { environmentCloud } from "./world/environment-cloud";
@@ -129,6 +130,7 @@ const localCloud =
   cloudMode === "local" &&
   ["localhost", "127.0.0.1"].includes(location.hostname);
 let observations = videoObservations();
+observations.setRefreshMode(depthRefresh(query));
 const offline = query.get("offline") === "1";
 const trackKey = "klawe-melodie.track";
 let cameraFound = false;
@@ -276,8 +278,34 @@ function exposeForTests(
   }
 }
 
+function refreshControl() {
+  const ui = pl.play3d;
+  const group = document.createElement("div");
+  group.className = "depth-refresh";
+  group.setAttribute("role", "group");
+  group.setAttribute("aria-label", ui.depthRefresh);
+  group.append(makeText("span", "refresh-label", ui.depthRefresh));
+  const options = (["auto", "full"] as const).map((mode) => {
+    const button = makeText("button", `refresh-${mode}`, ui.refresh[mode]);
+    button.addEventListener("click", () => {
+      observations.setRefreshMode(mode);
+      update();
+    });
+    group.append(button);
+    return { button, mode };
+  });
+  function update() {
+    const active = observations.refreshMode();
+    for (const { button, mode } of options)
+      button.setAttribute("aria-pressed", String(active === mode));
+  }
+  update();
+  return group;
+}
+
 function depthPanel(container: HTMLElement, toolbar: HTMLElement) {
   const ui = pl.play3d;
+  const preview = synthetic || (!localCloud && initialView === "realistic");
   const button = makeText("button", "depth", ui.depth);
   const panel = document.createElement("figure");
   panel.className = "depth-map";
@@ -285,7 +313,7 @@ function depthPanel(container: HTMLElement, toolbar: HTMLElement) {
   const status = makeText(
     "p",
     "depth-status",
-    localCloud || synthetic ? ui.depthWaiting : ui.depthSetup,
+    localCloud || preview ? ui.depthWaiting : ui.depthSetup,
   );
   const canvas = document.createElement("canvas");
   canvas.setAttribute("role", "img");
@@ -298,6 +326,7 @@ function depthPanel(container: HTMLElement, toolbar: HTMLElement) {
   panel.append(caption, status);
   toolbar.append(button);
   let previous: DepthMap | undefined;
+  let previousMode = observations.refreshMode();
   let example: DepthMap | undefined;
   let loading = false;
   function show(on: boolean) {
@@ -307,7 +336,7 @@ function depthPanel(container: HTMLElement, toolbar: HTMLElement) {
       return;
     }
     container.append(panel);
-    if (!synthetic || example || loading) return;
+    if (!preview || example || loading) return;
     loading = true;
     void fixtureDepth()
       .then((map) => {
@@ -326,22 +355,24 @@ function depthPanel(container: HTMLElement, toolbar: HTMLElement) {
   show(depthVisible);
   return (live: DepthMap | undefined) => {
     if (!panel.isConnected || !context) return;
-    const map = synthetic ? example : live;
-    if (previous === map) return;
+    const map = preview ? example : live;
+    const mode = observations.refreshMode();
+    if (previous === map && previousMode === mode) return;
     previous = map;
+    previousMode = mode;
     if (!map) {
       caption.textContent = ui.depthModel;
       panel.replaceChildren(caption, status);
       return;
     }
     if (!canvas.isConnected) {
-      caption.textContent = `${ui.depthModel} · ${synthetic ? ui.depthExample : ui.depthLive}`;
+      caption.textContent = `${ui.depthModel} · ${preview ? ui.depthExample : ui.depthLive}`;
       canvas.width = map.width;
       canvas.height = map.height;
       panel.replaceChildren(caption, canvas, legend);
     }
     context.putImageData(
-      new ImageData(depthPixels(map), map.width, map.height),
+      new ImageData(depthPixels(map, mode), map.width, map.height),
       0,
       0,
     );
@@ -716,6 +747,7 @@ async function loadPlayView(
       overlays.append(completion);
     }
     const updateDepth = debug ? depthPanel(container, overlays) : undefined;
+    overlays.append(refreshControl());
     toolbar.append(status, hint);
     showCloud(cloudVisible);
     showPressed(scene.viewpoint());
@@ -2473,6 +2505,8 @@ async function openSource(
     observations = videoObservations(
       localCloud ? inferDepth : undefined,
       debug,
+      undefined,
+      observations.refreshMode(),
     );
     let sampleStart = 0;
     return {
@@ -2525,7 +2559,7 @@ async function openSource(
         return frame;
       },
       close: () => {
-        observations = videoObservations();
+        observations.reset();
         landmarker.close();
         release();
       },

@@ -12,6 +12,25 @@ export interface DepthFrame extends Raster {
   inverse: Float32Array;
 }
 
+export interface PixelRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+export function eachPixel(
+  frame: Pick<Raster, "width" | "height">,
+  visit: (i: number) => void,
+  rect?: PixelRect,
+) {
+  const { left, top, width, height } = rect ?? { ...frame, left: 0, top: 0 };
+  for (let y = top; y < top + height; y++) {
+    const start = y * frame.width + left;
+    for (let i = start; i < start + width; i++) visit(i);
+  }
+}
+
 export interface PointCloud {
   positionsMm: Float32Array;
   rgb: Uint8Array;
@@ -23,6 +42,7 @@ export interface PixelCloud extends PointCloud {
   width: number;
   height: number;
   offsets: Int32Array;
+  rect?: PixelRect;
 }
 
 function index(frame: Raster, uv: Point) {
@@ -158,18 +178,30 @@ export function pointCloud(
   camera: Camera,
   frame: DepthFrame,
   mask?: Uint8Array,
-): PixelCloud | undefined {
+  crop?: { rect: PixelRect; depthOf: (value: number) => number },
+) {
   const size = frame.width * frame.height;
   if (frame.inverse.length !== size || frame.rgba.length !== 4 * size) return;
-  const depthOf = calibrate(camera, frame, mask);
+  const depthOf = crop?.depthOf ?? calibrate(camera, frame, mask);
   if (!depthOf) return;
+  return projectCloud(camera, frame, depthOf, mask, crop?.rect);
+}
+
+function projectCloud(
+  camera: Camera,
+  frame: DepthFrame,
+  depthOf: (value: number) => number,
+  mask?: Uint8Array,
+  rect?: PixelRect,
+): PixelCloud & { depthOf: typeof depthOf } {
   const point = projection(camera, frame);
-  const positions = new Float32Array(size * 3);
-  const colors = new Uint8Array(size * 3);
-  const offsets = new Int32Array(size).fill(-1);
+  const area = rect ?? frame;
+  const positions = new Float32Array(area.width * area.height * 3);
+  const colors = new Uint8Array(positions.length);
+  const offsets = new Int32Array(frame.width * frame.height).fill(-1);
   let count = 0;
-  frame.inverse.forEach((value, i) => {
-    const depth = depthOf(value);
+  function add(i: number) {
+    const depth = depthOf(Number(frame.inverse[i]));
     if (!(depth > 0)) return;
     const p = point(i, depth);
     if (!inBounds(p)) return;
@@ -177,8 +209,11 @@ export function pointCloud(
     positions.set([p.x, p.y, p.z], count);
     colors.set(frame.rgba.subarray(i * 4, i * 4 + 3), count);
     count += 3;
-  });
+  }
+  eachPixel(frame, add, rect);
   return {
+    rect,
+    depthOf,
     width: frame.width,
     height: frame.height,
     offsets,

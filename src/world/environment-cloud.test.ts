@@ -33,6 +33,28 @@ function room() {
   return environment;
 }
 
+it("reuses the learned room and drops live points outside a new crop", () => {
+  const environment = environmentCloud();
+  for (let i = 0; i < 2; i++) environment.update(camera, pixels(0, -50));
+  expect(environment.learned()).toBe(false);
+  environment.update(camera, pixels(0, -50));
+  expect(environment.learned()).toBe(true);
+  const saved = environment.background();
+  const patch = (left: number) => ({
+    ...pixels(60, 75),
+    rect: { left, top: 0, width: 1, height: 1 },
+  });
+  const left = environment.update(camera, patch(0));
+  expect([...left.positionsMm]).toEqual([0, 60, -55, 0, 0, -55, 40, -50, -55]);
+  const right = environment.update(camera, patch(1));
+  expect([...right.positionsMm]).toEqual([
+    40, 75, -55, 0, 0, -55, 40, -50, -55,
+  ]);
+  expect(environment.background()).toBe(saved);
+  environment.reset();
+  expect(environment.learned()).toBe(false);
+});
+
 it("averages position and color but measures height from the live frame", () => {
   const environment = environmentCloud();
   environment.update(camera, pixels(6));

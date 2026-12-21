@@ -301,6 +301,8 @@ export const pl = {
       fixture: "Przygotowuję przykładową chmurę punktów…",
     },
     depth: "Mapa głębokości",
+    depthRefresh: "Odświeżanie głębi",
+    refresh: { auto: "Auto (dłonie)", full: "Pełna klatka" },
     depthModel: "Depth Anything V2 Small",
     depthExample: "Przykład",
     depthLive: "Na żywo",
