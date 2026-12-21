@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "deny": [
+      "Bash(git push:*)",
+      "Bash(gh pr create:*)",
+      "Bash(gh pr merge:*)",
+      "Bash(cat .sandcastle/.env:*)",
+      "Read(./.sandcastle/.env)"
+    ],
+    "allow": []
+  }
+}

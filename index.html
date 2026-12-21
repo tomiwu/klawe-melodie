@@ -1,0 +1,793 @@
+<!doctype html>
+<html lang="pl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Klawe Melodie</title>
+    <style>
+      #stage {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        display: block;
+        background: #121212;
+      }
+      #stage[hidden] {
+        display: none;
+      }
+      #hand {
+        position: fixed;
+        inset: 0;
+        z-index: 0;
+        background: #0b0b10;
+      }
+      #hand[hidden] {
+        display: none;
+      }
+      #hand canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+        touch-action: none;
+        user-select: none;
+      }
+      #hand .viewpoints {
+        position: absolute;
+        top: 12px;
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 2;
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        align-items: center;
+        gap: 6px 8px;
+        max-width: calc(100vw - 360px);
+        padding: 6px 10px;
+        border-radius: 14px;
+        background: rgba(12, 14, 20, 0.62);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        backdrop-filter: blur(8px);
+        color: #eceff1;
+        font:
+          13px system-ui,
+          sans-serif;
+        pointer-events: auto;
+      }
+      #hand .viewpoints button {
+        font: inherit;
+        color: inherit;
+        padding: 5px 12px;
+        border-radius: 9px;
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        background: rgba(255, 255, 255, 0.06);
+        cursor: pointer;
+      }
+      #hand .viewpoints button[aria-pressed="true"] {
+        background: #5ec8ff;
+        border-color: #5ec8ff;
+        color: #08121a;
+      }
+      #hand .viewpoints p {
+        margin: 0;
+        flex-basis: 100%;
+        text-align: center;
+        font-size: 11px;
+        opacity: 0.7;
+      }
+      @media (max-width: 900px) {
+        #hand .viewpoints {
+          max-width: calc(100vw - 24px);
+          top: 64px;
+        }
+      }
+      body.hand-on #app {
+        pointer-events: none;
+        color: #eceff1;
+      }
+      body.hand-on #app button {
+        pointer-events: auto;
+      }
+      #app {
+        position: relative;
+        z-index: 1;
+        font-family: system-ui, sans-serif;
+        padding: 16px;
+        box-sizing: border-box;
+      }
+      body:has(#keyboard:not([hidden])) #app {
+        padding-bottom: 136px;
+      }
+      #app button {
+        min-width: 64px;
+        min-height: 64px;
+        padding: 8px 20px;
+        margin: 4px;
+        font-size: 22px;
+        border: 3px solid #37474f;
+        border-radius: 16px;
+        background: #fff;
+        cursor: pointer;
+      }
+      #app button[aria-pressed="true"] {
+        background: #fdd835;
+        border-color: #212121;
+        font-weight: 700;
+      }
+      #app .choices {
+        display: flex;
+        flex-wrap: wrap;
+        margin: 8px 0;
+      }
+      #app .slider,
+      #app .switch {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        min-height: 64px;
+        font-size: 22px;
+      }
+      #app .field {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        font-size: 22px;
+      }
+      #app input[type="text"] {
+        min-height: 64px;
+        padding: 0 12px;
+        font-size: 22px;
+        box-sizing: border-box;
+        border: 3px solid #37474f;
+        border-radius: 12px;
+      }
+      #app [data-id="tree-warning"] {
+        color: #b71c1c;
+        font-size: 20px;
+      }
+      #app .slider input[type="range"] {
+        flex: 1;
+        min-height: 64px;
+        max-width: 420px;
+      }
+      #app .switch input {
+        width: 40px;
+        height: 40px;
+      }
+      #app.home {
+        min-height: 100vh;
+        color: #3b2a20;
+        background:
+          radial-gradient(circle at 12% 8%, #fff3d6 0, transparent 38%),
+          radial-gradient(circle at 90% 0, #ffe3d6 0, transparent 34%), #fbf4e4;
+      }
+      #app.home header {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 6px;
+      }
+      #app.home h1 {
+        margin: 0;
+        font-size: 44px;
+        line-height: 1.1;
+        color: #1b5e3b;
+        letter-spacing: 0.5px;
+      }
+      #app.home .squares {
+        display: flex;
+        gap: 6px;
+        opacity: 0.85;
+      }
+      #app.home .square {
+        width: 30px;
+        height: 30px;
+        border-radius: 50%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 12px;
+        box-shadow: 0 1px 3px rgba(60, 40, 20, 0.3);
+      }
+      #app.home main {
+        max-width: 960px;
+        margin: 0 auto;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 10px;
+      }
+      #app.home main > p {
+        margin: 0;
+      }
+      #app.home [data-id="chip"] {
+        display: inline-block;
+        padding: 6px 16px;
+        border-radius: 999px;
+        background: #fff;
+        border: 2px solid #e6d6b4;
+        color: #5d4a3a;
+        font-size: 16px;
+      }
+      #app.home [data-id="message"] {
+        max-width: 640px;
+        padding: 12px 20px;
+        border-radius: 16px;
+        background: #fff;
+        border: 2px solid #e6d6b4;
+        font-size: 20px;
+        text-align: center;
+      }
+      #app.home [data-id="tree-warning"] {
+        padding: 8px 16px;
+        border-radius: 12px;
+        background: #fdecea;
+        font-size: 18px;
+      }
+      #app .carols {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 14px;
+        width: 100%;
+        margin: 4px 0;
+      }
+      #app .carol {
+        position: relative;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        margin: 0;
+        min-height: 96px;
+        padding: 12px 18px 12px 22px;
+        text-align: left;
+        font-size: 24px;
+        font-weight: 700;
+        line-height: 1.2;
+        color: #fff;
+        border: 0;
+        border-radius: 22px;
+        box-shadow:
+          0 5px 0 rgba(0, 0, 0, 0.18),
+          0 8px 16px rgba(60, 40, 20, 0.18);
+        transition:
+          transform 0.12s,
+          box-shadow 0.12s;
+      }
+      #app .carol.tone-0 {
+        background: #2e7d4f;
+      }
+      #app .carol.tone-1 {
+        background: #c0392b;
+      }
+      #app .carol.tone-2 {
+        background: #a86f00;
+      }
+      #app .carol.tone-3 {
+        background: #1f6f78;
+      }
+      #app .carol[aria-pressed="true"],
+      #app .carol[aria-pressed="true"]:hover {
+        color: #fff;
+        font-weight: 700;
+        outline: 4px solid #ffd54a;
+        outline-offset: 2px;
+      }
+      #app .carol:hover {
+        transform: translateY(-2px);
+        filter: brightness(1.08);
+      }
+      #app .carol:active {
+        transform: translateY(3px);
+        box-shadow: 0 2px 0 rgba(0, 0, 0, 0.18);
+      }
+      #app .carol::after {
+        content: "▶" / "";
+        flex: none;
+        width: 44px;
+        height: 44px;
+        border-radius: 50%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 18px;
+        padding-left: 3px;
+        box-sizing: border-box;
+        background: rgba(255, 255, 255, 0.92);
+        color: #3b2a20;
+      }
+      #app button[data-id="play"] {
+        min-width: 260px;
+        min-height: 72px;
+        margin: 4px 0 0;
+        font-size: 30px;
+        font-weight: 800;
+        color: #fff;
+        background: #c0392b;
+        border: 0;
+        border-radius: 999px;
+        box-shadow:
+          0 5px 0 #8e2a20,
+          0 8px 16px rgba(60, 40, 20, 0.2);
+      }
+      #app button[data-id="play"]:hover {
+        filter: brightness(1.08);
+      }
+      #app button[data-id="play"]:active {
+        transform: translateY(3px);
+        box-shadow: 0 2px 0 #8e2a20;
+      }
+      #app .settings {
+        width: 100%;
+        max-width: 720px;
+        margin-top: 4px;
+        border-radius: 18px;
+        background: #fff;
+        border: 2px solid #e6d6b4;
+      }
+      #app .settings summary {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 64px;
+        font-size: 22px;
+        font-weight: 700;
+        color: #5d4a3a;
+        cursor: pointer;
+        border-radius: 16px;
+      }
+      #app .settings summary:hover {
+        background: #fbf4e4;
+      }
+      #app .settings[open] summary {
+        border-bottom: 2px solid #e6d6b4;
+        border-radius: 16px 16px 0 0;
+      }
+      #app .settings-body {
+        padding: 12px 20px 20px;
+      }
+      #app .settings-body > span {
+        display: block;
+        margin-top: 8px;
+        font-size: 22px;
+        font-weight: 700;
+      }
+      #app .settings-body section {
+        margin-top: 8px;
+        padding-top: 4px;
+        border-top: 2px dashed #e6d6b4;
+      }
+      #app .settings-body h3 {
+        margin: 8px 0 0;
+        color: #1b5e3b;
+      }
+      @media (max-width: 760px) {
+        #app .carols {
+          grid-template-columns: repeat(2, 1fr);
+        }
+      }
+      /* The on-screen keyboard (PRD D22). Hidden: display none, no space. */
+      #keyboard {
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        height: 120px;
+        z-index: 2;
+        display: block;
+        background: #121212;
+      }
+      #keyboard[hidden] {
+        display: none;
+      }
+      /* The canvas gives the keyboard its space when the keyboard is shown.
+         A canvas is a replaced element: "height: auto" would not stretch it
+         between "top" and "bottom", so the height is explicit. The target row
+         at the bottom of the canvas then touches the top of the keyboard. */
+      body:has(#keyboard:not([hidden])) #stage {
+        height: calc(100% - 120px);
+      }
+      #keyboard .key {
+        position: absolute;
+        top: 0;
+        box-sizing: border-box;
+        touch-action: none;
+        user-select: none;
+        border: 1px solid #555;
+        border-radius: 0 0 6px 6px;
+      }
+      #keyboard .white {
+        height: 100%;
+        background: #fafafa;
+      }
+      #keyboard .black {
+        height: 60%;
+        background: #000000;
+        z-index: 1;
+      }
+      #keyboard .strip {
+        position: absolute;
+        left: 15%;
+        right: 15%;
+        bottom: 8px;
+        height: 12px;
+        border-radius: 3px;
+      }
+      #keyboard .shortcut {
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 26px;
+        text-align: center;
+        font: bold 14px sans-serif;
+        pointer-events: none;
+      }
+      #keyboard .white .shortcut {
+        color: #333;
+      }
+      #keyboard .black .shortcut {
+        bottom: 6px;
+        color: #eee;
+      }
+      /* The hidden MIDI monitor (PRD D21). */
+      #monitor {
+        position: fixed;
+        top: 0;
+        right: 0;
+        width: min(420px, 100%);
+        max-height: 100%;
+        overflow: auto;
+        box-sizing: border-box;
+        padding: 8px;
+        z-index: 10;
+        background: rgba(0, 0, 0, 0.85);
+        color: #eee;
+        font-size: 12px;
+      }
+      #midi-toast {
+        position: fixed;
+        left: 50%;
+        bottom: 24px;
+        transform: translateX(-50%);
+        z-index: 30;
+        max-width: calc(100% - 32px);
+        padding: 14px 24px;
+        border: 3px solid #fff;
+        border-radius: 16px;
+        background: #0d1b2a;
+        color: #fff;
+        font:
+          700 24px system-ui,
+          sans-serif;
+        text-align: center;
+        pointer-events: none;
+      }
+      #midi-toast[hidden] {
+        display: none;
+      }
+      #app .settings-body ul[data-id="midi-controls-legend"] {
+        margin: 4px 0 0;
+        padding-left: 20px;
+        font-size: 16px;
+        line-height: 1.5;
+      }
+      #monitor[hidden] {
+        display: none;
+      }
+      body:has(#monitor:not([hidden]) section) #camera {
+        right: min(430px, 42vw);
+      }
+      body:has(#monitor:not([hidden]) section) #hand {
+        right: min(420px, 41vw);
+      }
+      body[data-lab="live"] #hand {
+        bottom: 120px;
+      }
+      #monitor:has(section) {
+        width: min(420px, 41vw);
+        height: 100vh;
+        padding: 18px;
+        background: #101927;
+        font: 13px/1.5 system-ui;
+        font-variant-numeric: tabular-nums;
+      }
+      #monitor button {
+        background: #283e58;
+        color: white;
+        margin: 2px;
+        border: 1px solid #456281;
+        border-radius: 6px;
+        padding: 8px 10px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      #monitor button:disabled {
+        opacity: 0.5;
+      }
+      #monitor section {
+        border-bottom: 1px solid #53657b;
+        padding-bottom: 12px;
+      }
+      #monitor h3 {
+        font-size: 19px;
+        color: #86e6d1;
+        margin: 0 0 8px;
+      }
+      #monitor section canvas {
+        width: 100%;
+        display: block;
+      }
+      #monitor .world {
+        position: fixed;
+        inset: 0 min(420px, 41vw) 0 0;
+        background: #0a1019;
+        color: #a5c2de;
+        z-index: 1;
+      }
+      #monitor .world canvas {
+        height: 100%;
+        touch-action: none;
+      }
+      #monitor .world figcaption {
+        pointer-events: none;
+        position: absolute;
+        left: 4%;
+        bottom: 4%;
+        padding: 12px;
+        white-space: pre-line;
+        background: #0a1019cc;
+        border-left: 2px solid #86e6d1;
+      }
+      #monitor section div {
+        max-height: 150px;
+        overflow: auto;
+      }
+      #monitor fieldset {
+        min-inline-size: 0;
+        border: 1px solid #456281;
+        background: #17273b;
+        margin: 0 0 8px;
+        border-radius: 8px;
+        padding: 12px;
+      }
+      #monitor fieldset > button {
+        color: #102439;
+        background: #86e6d1;
+        font-weight: bold;
+      }
+      #monitor select {
+        width: 100%;
+        margin-bottom: 6px;
+        padding: 6px;
+      }
+      #monitor input {
+        width: 54px;
+        margin-left: 8px;
+      }
+      #monitor input[type="range"] {
+        width: 42%;
+        vertical-align: middle;
+        accent-color: #86e6d1;
+      }
+      #monitor fieldset select[aria-label] {
+        width: auto;
+        margin: 6px 0 0;
+      }
+      #monitor button[aria-pressed="true"] {
+        color: #102439;
+        background: #86e6d1;
+      }
+      #monitor output,
+      #monitor [data-marked] {
+        color: #ffd072;
+        display: block;
+      }
+      #monitor summary {
+        cursor: pointer;
+      }
+      #monitor pre {
+        margin: 8px 0 0;
+        white-space: pre-wrap;
+      }
+      #camera {
+        position: fixed;
+        top: 8px;
+        right: 8px;
+        width: 220px;
+        z-index: 3;
+        box-sizing: border-box;
+        padding: 8px;
+        border-radius: 12px;
+        background: rgba(0, 0, 0, 0.7);
+        color: #fff;
+        font-family: system-ui, sans-serif;
+        font-size: 18px;
+      }
+      #camera[hidden],
+      #camera .preview[hidden] {
+        display: none;
+      }
+      #camera.setup {
+        width: min(460px, 94vw);
+        max-height: 95vh;
+        overflow: auto;
+        color: #e8efff;
+        background: rgba(10, 12, 18, 0.92);
+        padding: 12px;
+        box-shadow: 0 8px 36px #0006;
+      }
+      #camera.setup h2 {
+        margin: 0 0 12px;
+      }
+      #camera.setup p:not(:empty) {
+        background: #ffe17a;
+        color: #102449;
+        padding: 10px;
+        border-radius: 8px;
+      }
+      #camera.setup button {
+        margin-right: 8px;
+        border: 0;
+        border-radius: 8px;
+        padding: 8px 16px;
+      }
+      #camera.setup button:last-child {
+        background: #ed6300;
+        color: white;
+        font-weight: bold;
+      }
+      #camera .preview {
+        position: relative;
+        width: 100%;
+        aspect-ratio: 4 / 3;
+      }
+      #camera video {
+        transform: scaleX(-1);
+      }
+      #camera .preview video,
+      #camera .preview canvas {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+      }
+      #camera button {
+        min-height: 40px;
+        margin-top: 6px;
+        font-size: 16px;
+      }
+      #camera p {
+        margin: 6px 0 0;
+      }
+      #camera [data-id="camera-feedback"] {
+        font-size: 24px;
+        font-weight: 700;
+      }
+      #camera [data-kind="right"] {
+        color: #66bb6a;
+      }
+      #camera [data-kind="wrong"] {
+        color: #ffca28;
+      }
+      #keyboard .key[data-target] {
+        background: #ffcb19;
+        outline: 4px solid #ffd600;
+        outline-offset: -4px;
+      }
+      #keyboard .key[data-pressed] {
+        filter: invert(0.25) brightness(0.8);
+      }
+      body:has(#monitor:not([hidden]) section) #app {
+        margin-right: min(420px, 41vw);
+      }
+      body:has(#monitor:not([hidden]) section):has(#keyboard:not([hidden]))
+        #app {
+        height: calc(100vh - 136px);
+        padding-bottom: 16px;
+        overflow: auto;
+      }
+      body:has(#monitor:not([hidden]) section) #keyboard {
+        right: min(420px, 41vw);
+      }
+      #monitor button:hover:enabled {
+        border-color: #86e6d1;
+      }
+      #monitor article strong {
+        color: #86e6d1;
+        font-size: 17px;
+      }
+      #monitor article p {
+        color: white;
+        font: 650 22px/1.3 system-ui;
+        margin: 8px 0;
+      }
+      #monitor article small:not(:empty) {
+        display: block;
+        color: #ffdc79;
+        font-size: 14px;
+        margin-bottom: 10px;
+      }
+      #monitor fieldset:has(article:not(:empty)) {
+        position: sticky;
+        top: 0;
+        z-index: 1;
+        border-color: #86e6d1;
+        font-size: 0;
+      }
+      #monitor fieldset:has(article:not(:empty)) > :not(article),
+      #monitor fieldset:has(article:empty):has(button:disabled),
+      #monitor:has(.capturing) > :not(section),
+      #monitor .capturing > p,
+      #monitor .capturing > button:not(.during-capture) {
+        display: none;
+      }
+      #monitor .capturing > button.during-capture {
+        margin-top: 8px;
+      }
+      #monitor .capturing > button.during-capture:first-of-type,
+      #monitor .capturing > button:disabled + button.during-capture {
+        background: #9f3947;
+      }
+      #monitor output:not(:empty) {
+        padding: 6px 0;
+      }
+      #monitor aside {
+        margin: 12px 0;
+        overflow-wrap: anywhere;
+      }
+      #monitor:has(section) > pre {
+        max-height: 150px;
+        overflow: auto;
+      }
+      body[data-lab="live"] #camera.setup:not([hidden]) {
+        width: min(54vw, 520px);
+        max-height: calc(50vh - 70px);
+        font-size: 16px;
+      }
+      body[data-lab="live"] #camera.setup .preview {
+        float: left;
+        margin-right: 14px;
+        width: min(48%, 35vh);
+      }
+      body[data-lab="live"] #camera.setup h2 {
+        font-size: 19px;
+        margin-bottom: 4px;
+      }
+      body[data-lab="live"] #camera.setup p:not(:empty) {
+        overflow: hidden;
+        padding: 6px;
+      }
+      body[data-lab="live"] #camera.setup button {
+        padding: 6px 10px;
+        min-height: 34px;
+      }
+      body.fixture[data-lab="live"] #camera.setup {
+        width: fit-content;
+      }
+      body.fixture #camera .preview,
+      body.fixture #camera [data-id="camera-toggle"],
+      body.fixture #camera [data-id="camera-message"],
+      body.fixture #camera h2,
+      body.fixture #camera:not(.setup),
+      body[data-lab="free"].fixture #camera {
+        display: none;
+      }
+      body[data-lab="live"] #camera:not(.setup) {
+        max-width: min(54vw, 30vh);
+        max-height: calc(50vh - 70px);
+        overflow: auto;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <canvas id="stage" hidden></canvas>
+    <div id="keyboard" hidden></div>
+    <div id="hand" hidden></div>
+    <div id="monitor" hidden></div>
+    <div id="camera" hidden></div>
+    <div id="midi-toast" role="status" aria-live="polite" hidden></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
