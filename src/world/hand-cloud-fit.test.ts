@@ -70,11 +70,12 @@ it.each([
       () => 130,
     );
     await store.submit(sample.raster, sample.frame, view);
-    const output = store.align(sample.output, 140);
+    for (let t = 140; t < 1000; t += 20) store.align(sample.output, t);
+    const output = store.align(sample.output, 1000);
     const hand = handOf(output);
     expect(hand.cloudAnchored).toBe(true);
     const pipeline = handPipeline();
-    const filtered = pipeline.update(output, 140);
+    const filtered = pipeline.update(output, 1000);
     rig.apply(filtered.output);
     const after = errorsMm(rig.landmarks(), sample);
     expect(after.mean).toBeLessThan(before.mean * 0.1);
@@ -114,8 +115,8 @@ it.each([
         normal.dot(new Vector3(0, 1, 0).applyQuaternion(rig.root.quaternion)),
       ),
     ).toBeGreaterThan(0.999);
-    expect(handOf(store.align(sample.output, 720)).cloudAnchored).toBe(true);
-    const stale = handOf(store.align(sample.output, 1601));
+    expect(handOf(store.align(sample.output, 2330)).cloudAnchored).toBe(true);
+    const stale = handOf(store.align(sample.output, 2331));
     expect(stale.cloudAnchored).toBeUndefined();
     expect(stale.profile).toBe(hand.profile);
     expect(stale.joints).toBe(handOf(sample.output).joints);

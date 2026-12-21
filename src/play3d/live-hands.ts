@@ -16,6 +16,14 @@ import type { Hand } from "../tracking/session";
 import { pitchMm, toStage, toWorld } from "../world/keys";
 import type { HandPatch } from "../world/refinement";
 import { cloudLayer } from "./cloud";
+import type { HandMode } from "./hand-mode";
+import { surfaceGrip } from "./surface-grip";
+
+type Representation = {
+  mode: HandMode;
+  profile?: (hand: Hand) => ManoProfile | undefined;
+  patches?: HandPatch[];
+};
 
 function manoLayer() {
   const positions = new Float32Array(778 * 3);
@@ -34,9 +42,14 @@ function manoLayer() {
   mesh.frustumCulled = false;
   mesh.visible = false;
   let current: ManoProfile | undefined;
-  function update(joints: Joint[], opacity: number, profile?: ManoProfile) {
-    mesh.visible = !!profile && opacity > 0.01;
-    if (!profile) return;
+  function update(
+    joints: Joint[],
+    opacity: number,
+    enabled: boolean,
+    profile = current,
+  ) {
+    mesh.visible = enabled && !!profile && opacity > 0;
+    if (!profile || !mesh.visible) return;
     if (current?.mesh !== profile.mesh)
       geometry.setIndex(profile.mesh.faces.flat());
     current = profile;
@@ -51,7 +64,12 @@ function manoLayer() {
 
 function handLayer() {
   const surface = manoLayer();
+  const grip = surfaceGrip();
   const cloud = cloudLayer();
+  const landmarks = {
+    positionsMm: new Float32Array(21 * 3),
+    rgb: new Uint8Array(21 * 3).fill(215),
+  };
   const { points } = cloud;
   const group = new Group();
   group.add(surface.mesh, points);
@@ -78,18 +96,27 @@ function handLayer() {
     });
     attribute.needsUpdate = true;
   }
-  function update(
-    hand: Hand,
-    opacity: number,
-    patch?: HandPatch,
-    profile?: ManoProfile,
-  ) {
+  function select(hand: Hand, patches?: HandPatch[]) {
+    if (hand.state === "stale") return previous;
+    const patch = patches?.find((p) => p.key === handKey(hand));
+    return patch?.indices.length ? patch : previous;
+  }
+  function showLandmarks(joints: Joint[]) {
+    cloud.update(landmarks, true);
+    const attribute = points.geometry.getAttribute("position");
+    joints.forEach(({ x, y, z }, i) => attribute.setXYZ(i, x, y, z));
+    attribute.needsUpdate = true;
+  }
+  function update(hand: Hand, opacity: number, view: Representation) {
     const joints = hand.joints.map(toWorld);
-    surface.update(joints, opacity, profile);
-    points.visible = !!patch?.indices.length;
+    const patch = select(hand, view.patches);
+    surface.update(joints, opacity, view.mode === "mano", view.profile?.(hand));
+    points.visible = !!patch || !surface.mesh.visible;
     points.material.opacity = opacity;
     if (patch) move(patch, joints);
-    group.visible = points.visible || surface.mesh.visible;
+    else if (points.visible) showLandmarks(joints);
+    group.visible = opacity > 0;
+    return view.mode === "procedural" ? grip(hand, patch) : hand;
   }
   function dispose() {
     group.removeFromParent();
@@ -98,16 +125,10 @@ function handLayer() {
       part.material.dispose();
     }
   }
-  function select(hand: Hand, patches?: HandPatch[]) {
-    if (!patches) {
-      previous = undefined;
-      return;
-    }
-    if (hand.state === "stale") return previous;
-    return patches.find((p) => p.key === handKey(hand));
-  }
-  return { group, update, select, dispose };
+  return { group, update, dispose };
 }
+
+const identity = (hand: Hand) => `${handKey(hand)}:${hand.side}`;
 
 function directions(joints: Joint[]) {
   const direction = new Vector3();
@@ -153,40 +174,38 @@ export function liveHands() {
     layers.set(key, layer);
     return layer;
   }
-  function update(
-    filtered: Calm,
-    opacity: number,
-    patches?: HandPatch[],
-    profile?: (hand: Hand) => ManoProfile | undefined,
-  ) {
-    const active = new Set<string>();
-    for (const hand of filtered.output?.hands ?? []) {
-      const key = handKey(hand);
-      const layer = obtain(key);
-      active.add(key);
-      const patch = layer.select(hand, patches);
-      const model = hand.cloudAnchored ? profile?.(hand) : undefined;
-      layer.update(
-        hand,
-        (weight(filtered, hand) * opacity) / 100,
-        patch,
-        model,
-      );
-    }
+  function prune(active: Set<string>) {
     for (const [key, layer] of layers) {
       if (active.has(key)) continue;
       layer.dispose();
       layers.delete(key);
     }
   }
+  function update(filtered: Calm, opacity: number, view: Representation) {
+    const active = new Set<string>();
+    const hands = filtered.output?.hands.map((hand) => {
+      const key = identity(hand);
+      active.add(key);
+      return obtain(key).update(
+        hand,
+        (weight(filtered, hand) * opacity) / 100,
+        view,
+      );
+    });
+    prune(active);
+    if (filtered.output && hands) return { ...filtered.output, hands };
+  }
   function poses(filtered: Calm) {
     return (filtered.output?.hands ?? []).map((hand) =>
       pose(
         filtered,
         hand,
-        group.visible && !!layers.get(handKey(hand))?.group.visible,
+        group.visible && !!layers.get(identity(hand))?.group.visible,
       ),
     );
   }
-  return { group, update, poses };
+  function reset() {
+    prune(new Set());
+  }
+  return { group, update, poses, reset };
 }

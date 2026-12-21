@@ -147,6 +147,7 @@ export function refinementQueue(
     reset,
     miss,
     read,
+    epoch: () => generation,
     changed,
     progress: () => ({
       scene,

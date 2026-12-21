@@ -28,11 +28,15 @@ The package downloads its weights on the first run. Both `scripts/local_vision_m
 
 Each hand has a side from `is_right`, a confidence (0.6 if absent), 21 joints and 778 vertices in millimeters, 1538 triangle index triples and, when available, 10 shape coefficients. The server reverses the winding for the mirrored left surface.
 
-## Compare the two live views
+## Compare the three live views
 
-Start `python3 scripts/local_depth.py --model /path/to/model.onnx` on port 8765 and the vision server below. Open the app on loopback with `?view=cloud&hands=mano` or `?view=cloud&hands=cloud`, enable the camera and register the keyboard. Use the two hand buttons in the 3D toolbar to switch without restarting the camera. Add `&debug=1&depth=1` to inspect the region and refresh rate.
+Start `python3 scripts/local_depth.py --model /path/to/model.onnx` on port 8765. For MANO, also start the vision server below. Open the app on loopback, enable the camera and register the keyboard. Use the 3D toolbar to change the hand view without a camera restart. Add `&debug=1&depth=1` to inspect the region and refresh rate.
 
-The mesh button enables WiLoR. Switching back hides the mesh but keeps refining the profile. Turn off the WiLoR signal to stop requests. If WiLoR is unavailable the app keeps the RGB cloud. The optional room server on port 8766 is not needed for continuous depth fusion. See [the capture and refinement decision](adr/0021-paired-hands.md).
+- `?view=cloud&hands=mano`: Show the RGB points and the last fitted WiLoR surface.
+- `?view=cloud&hands=procedural`: Fit the procedural rig to the RGB points.
+- `?view=cloud&hands=cloud`: Show only the points.
+
+Before the first fit, the app shows the tracked landmarks as points. The MANO button enables WiLoR. The other modes hide the MANO mesh but keep profile updates active. Turn off the WiLoR signal to stop requests. No mode needs the optional room server on port 8766. See [the live hand decision](adr/0022-live-hand-continuity.md).
 
 ## Start the server
 

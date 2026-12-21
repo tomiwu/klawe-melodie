@@ -46,8 +46,8 @@ function thumbAngle(hand: Hand) {
   return base && tip ? Math.atan2(tip.x - base.x, base.z - tip.z) : 0;
 }
 
-function measuredChains(hand: Hand) {
-  if (!hand.cloudAnchored || hand.joints.length !== 21) return;
+function measuredChains(hand: Hand, trace = hand.cloudAnchored) {
+  if (!trace || hand.joints.length !== 21) return;
   return Array.from({ length: 5 }, (_, i) => {
     const start = i * 4 + 1;
     return hand.joints
@@ -56,10 +56,15 @@ function measuredChains(hand: Hand) {
   });
 }
 
-export function control(hand: Hand, tuck: number, curl: number): HandControl {
+export function control(
+  hand: Hand,
+  tuck: number,
+  curl: number,
+  trace?: boolean,
+): HandControl {
   const wrist = new Vector3();
   if (hand.joints[0]) wrist.copy(hand.joints[0]);
-  const measured = measuredChains(hand);
+  const measured = measuredChains(hand, trace);
   const height = knuckle(hand, 2).y;
   const outer = (knuckle(hand, 1).y + knuckle(hand, 4).y) / 2;
   return {

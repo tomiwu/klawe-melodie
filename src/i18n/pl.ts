@@ -351,11 +351,12 @@ export const pl = {
     representation: "Widok dłoni",
     hands: {
       mano: "Z siatką (MANO / WiLoR)",
+      procedural: "Proceduralna (przyklejona do chmury)",
       cloud: "Bez siatki (sama chmura)",
     },
     refining: (scene: number, hand: number, model: number) =>
       `Doskonalenie: scena ${String(scene)} kl. · dłoń ${String(hand)} kl. · MANO ${String(model)} kl.`,
-    wilorOffline: "WiLoR (:8767) niedostępny — wyświetlam chmurę",
+    wilorOffline: "WiLoR (:8767) niedostępny — brak nowych pomiarów siatki",
     wilorWaiting: "Czekam na dopasowanie siatki WiLoR (:8767)…",
     cloud: "Chmura punktów",
     complete: "Uzupełnij punkty",

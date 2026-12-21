@@ -14,7 +14,7 @@ export function handPipeline(
   depression?: Depression,
   coast = false,
 ) {
-  const filter = handFilter(true);
+  const filter = handFilter(true, coast);
   let zone: ZoneState = new Map();
   let last: Output | undefined;
   const fusion = midiFusion(physics, depression);

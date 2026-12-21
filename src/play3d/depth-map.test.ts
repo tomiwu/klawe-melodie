@@ -100,12 +100,12 @@ it("shows raw local output before registration and when the metric fit fails", a
   now = 800;
   await store.submit(raster, { ...frame, atMs: 800 }, camera);
   expect(store.depth(900)?.inverse).toBe(inverse);
-  expect(store.depth(2001)).toBeUndefined();
+  expect(store.depth(2701)).toBeUndefined();
   now = 4000;
   await store.submit(raster, { ...frame, atMs: now });
   expect(store.depth(3999)).toBeUndefined();
   expect(store.depth(4001)?.inverse).toBe(inverse);
-  expect(store.depth(5501)).toBeUndefined();
+  expect(store.depth(6201)).toBeUndefined();
   const normal = videoObservations(infer, false, () => 100);
   await normal.submit(raster, frame);
   expect(normal.depth(100)).toBeUndefined();

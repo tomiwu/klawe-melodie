@@ -128,7 +128,7 @@ it("shows only the environment if a live depth request fails or expires", async 
   expect(cloud?.rgb.includes(222)).toBe(true);
   expect(cloud?.rgb.includes(180)).toBe(true);
   expect(store.read(camera, 4001)?.rgb.includes(222)).toBe(false);
-  expect(store.status(camera, 4001)).toBe("waiting");
+  expect(store.status(camera, 4001)).toBe("delayed");
   infer.mockRejectedValueOnce(Error());
   await store.submit(raster, { ...frame, atMs: 900 }, camera);
   const saved = store.read(camera, 1100);
@@ -297,7 +297,7 @@ it("rejects a single foreground pixel and keeps MIDI intact", () => {
   expect(next).toBe(output);
 });
 
-it("expires slow dynamic depth by capture time for the same camera", async () => {
+it("expires slow dynamic depth by response time for the same camera", async () => {
   const raster = scene();
   const infer = vi.fn().mockResolvedValue(raster.inverse);
   let now = 100;
@@ -312,12 +312,12 @@ it("expires slow dynamic depth by capture time for the same camera", async () =>
   await store.submit(raster, frame, camera);
   expect(infer).toHaveBeenCalledTimes(1);
   expect(store.read(camera, 1300)?.heightAt(center)).toBeCloseTo(40, 0);
-  expect(store.status(camera, 1600)).toBe("delayed");
-  expect(store.status(camera, 1601)).toBe("waiting");
+  expect(store.status(camera, 3500)).toBe("ready");
+  expect(store.status(camera, 3501)).toBe("delayed");
   expect(store.color()).toBeUndefined();
   expect(store.read({ ...camera }, now)).toBeUndefined();
   expect(store.read(camera, 1299)).toBeUndefined();
-  expect(store.read(camera, 1601)).toBeUndefined();
+  expect(store.read(camera, 3501)).toBeUndefined();
 });
 
 it("reports a failed request, retries and clears the error after calibration", async () => {

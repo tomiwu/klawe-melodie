@@ -159,7 +159,7 @@ it("bounds outstanding frames, skips old captures, and invalidates delayed model
   });
   expect(queue.read(99)).toBeUndefined();
   expect(queue.read(100)?.hands[0]?.indices.length).toBeGreaterThan(21 * 9);
-  expect(queue.read(1601)).toBeUndefined();
+  expect(queue.read(2301)).toBeUndefined();
   expect(queue.learned()).toBe(true);
   expect(queue.background()?.positionsMm.length).toBeGreaterThan(0);
   expect(queue.changed(view, pair.raster)).toBe(false);
@@ -232,9 +232,13 @@ it("keeps the static model visible when dynamic depth fails and updates the same
   expect(store.status(view, now)).toBe("unavailable");
   expect(store.depth(now)).toBeUndefined();
   expect(queue.read(now)).toBeUndefined();
+  expect(store.align(pair.pose, now)?.hands[0]?.cloudAnchored).toBe(true);
+  expect(queue.profiles.read(hand)?.frames).toBe(3);
   expect(store.read(view, now)).toBe(queue.background());
   store.reset();
   expect(queue.read(now)).toBeUndefined();
+  expect(queue.profiles.read(hand)).toBeUndefined();
+  expect(store.align(pair.pose, now)?.hands[0]?.cloudAnchored).toBeUndefined();
 });
 
 function measurements(pair: DepthPair, result: WilorResult) {
@@ -291,7 +295,12 @@ it("keeps the measured cloud, moves the mesh with the live pose, and coasts only
   const layer = liveHands();
   const pipeline = handPipeline(() => false, undefined, true);
   const filtered = pipeline.update(pair.aligned, 100);
-  layer.update(filtered, 100, hands, profiles.read);
+  const view = {
+    mode: "mano",
+    patches: hands,
+    profile: profiles.read,
+  } as const;
+  layer.update(filtered, 100, view);
   expect(layer.poses(filtered)[0]?.bones).toHaveLength(15);
   expect(layer.poses(filtered)[0]?.visible).toBe(true);
   const parts = layer.group.children[0]?.children;
@@ -314,24 +323,31 @@ it("keeps the measured cloud, moves the mesh with the live pose, and coasts only
     ...hand,
     joints: hand.joints.map((p) => ({ ...p, x: p.x + dx })),
   });
-  const moved = { ...pair.aligned, hands: [shifted(1)] };
-  layer.update({ ...filtered, output: moved }, 100, hands, profiles.read);
+  const moved = {
+    ...pair.aligned,
+    hands: [{ ...shifted(1), cloudAnchored: false }],
+  };
+  layer.update({ ...filtered, output: moved }, 100, { mode: "mano" });
+  expect(surface.visible).toBe(true);
+  expect(points.visible).toBe(true);
   expect(position.getX(0) - x).toBeCloseTo(pitchMm);
-  layer.update(filtered, 100, hands);
+  layer.update(filtered, 100, { mode: "cloud", patches: [] });
   expect(surface.visible).toBe(false);
   expect(points.visible).toBe(true);
   const exit = { ...pair.aligned, hands: [shifted(100)] };
-  const coasting = pipeline.update(exit, 210);
+  expect(pipeline.update(exit, 400).fade(hand)).toBe(1);
+  const coasting = pipeline.update(exit, 625);
   expect(coasting.output?.hands[0]?.state).toBe("stale");
   expect(coasting.output?.hands[0]?.joints).toEqual(
     filtered.output?.hands[0]?.joints,
   );
   expect(coasting.fade(hand)).toBeCloseTo(0.5);
-  layer.update(coasting, 100, []);
+  layer.update(coasting, 100, { mode: "cloud", patches: [] });
   expect(points.visible).toBe(true);
   expect(points.material.opacity).toBeCloseTo(0.5 * filtered.visibility.L);
-  layer.update(coasting, 100);
-  expect(layer.poses(coasting)[0]?.visible).toBe(false);
-  layer.update(pipeline.update(exit, 321), 100, hands, profiles.read);
+  layer.update(coasting, 100, { mode: "mano" });
+  expect(layer.poses(coasting)[0]?.visible).toBe(true);
+  expect(surface.visible).toBe(true);
+  layer.update(pipeline.update(exit, 800), 100, view);
   expect(layer.group.children).toHaveLength(0);
 });

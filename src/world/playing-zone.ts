@@ -6,15 +6,16 @@ const keys = board().flatMap((key) => key.top);
 const left = Math.min(...keys.map((p) => p.x)) - 50;
 const right = Math.max(...keys.map((p) => p.x)) + 50;
 const back = Math.min(...keys.map((p) => p.z));
-const front = Math.max(...keys.map((p) => p.z)) + 140;
-const graceMs = 220;
+const front = Math.max(...keys.map((p) => p.z)) + 180;
+const holdMs = 350;
+const fadeMs = 350;
 
 function inside(v: number, low: number, high: number, margin: number) {
   return v >= low - margin && v <= high + margin;
 }
 
 export function overKeys({ x, y, z }: Joint, visible: boolean) {
-  const margin = visible ? 20 : 0;
+  const margin = visible ? 40 : 0;
   return (
     inside(x, left, right, margin) &&
     inside(y, 0, 240, margin) &&
@@ -34,14 +35,14 @@ export type ZoneState = Map<string, { hand: Hand; atMs: number }>;
 export function zoneOpacity(zone: ZoneState, hand: Hand, now: number) {
   const last = zone.get(handKey(hand));
   if (!last) return 0;
-  const t = Math.min(1, Math.max(0, (now - last.atMs) / graceMs));
+  const t = Math.min(1, Math.max(0, (now - last.atMs - holdMs) / fadeMs));
   return 1 - t * t * (3 - 2 * t);
 }
 
 function recent(previous: ZoneState, now: number) {
   const next: ZoneState = new Map();
   for (const [key, { hand, atMs }] of previous) {
-    if (now >= atMs && now - atMs <= graceMs)
+    if (now >= atMs && now - atMs < holdMs + fadeMs)
       next.set(key, { hand: { ...hand, state: "stale" }, atMs });
   }
   return next;

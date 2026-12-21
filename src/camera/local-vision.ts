@@ -56,6 +56,7 @@ export function localVision(
     const refined = refineWithMirage(
       frame.hands,
       client.mirage.read(at, frame.atMs),
+      paired,
     );
     const posed = paired
       ? refined

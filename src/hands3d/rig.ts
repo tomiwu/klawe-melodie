@@ -89,7 +89,11 @@ export function padSnapshot(
   };
 }
 
-export type RigState = { visibility?: number; fusion?: Fusion };
+export type RigState = {
+  visibility?: number;
+  fusion?: Fusion;
+  trace?: boolean;
+};
 
 function contactFor(
   tip: Tip,
@@ -578,7 +582,12 @@ export function bind(model: Object3D) {
         LEARNED_RIG_PARAMS.temporalAlpha,
       );
       const residual = smooth;
-      const channels = control(hand, residual.thumbTuck, residual.thumbCurl);
+      const channels = control(
+        hand,
+        residual.thumbTuck,
+        residual.thumbCurl,
+        state.trace,
+      );
       last = output;
       if (channels.measured && hand.profile) {
         const { widthMm, lengthMm } = hand.profile;

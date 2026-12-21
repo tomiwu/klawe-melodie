@@ -13,6 +13,7 @@ import { handScan } from "../hands3d/scan";
 import {
   alignDepth,
   depthAnchors,
+  depthTimeoutMs,
   handSizes,
   liveDepth,
 } from "../world/alignment";
@@ -218,9 +219,9 @@ export function videoObservations(
   let pending: Submission | undefined;
   let current: Camera | undefined;
   let due = 0;
-  let raw: (DepthMap & { atMs: number; capturedAtMs: number }) | undefined;
-  let latest:
-    { cloud: PointCloud; capturedAtMs: number; readyAtMs: number } | undefined;
+  let lastResponseMs: number | undefined;
+  let raw: (DepthMap & { atMs: number }) | undefined;
+  let latest: { cloud: PointCloud; readyAtMs: number } | undefined;
   let unavailable = false;
   let active = true;
   let unaligned = false;
@@ -233,6 +234,7 @@ export function videoObservations(
     pending = undefined;
     current = undefined;
     latest = undefined;
+    lastResponseMs = undefined;
     raw = undefined;
     unaligned = false;
     unavailable = false;
@@ -242,7 +244,6 @@ export function videoObservations(
     environment.miss();
     baseline = undefined;
     latest = undefined;
-    anchors.clear();
   }
   function publish(
     { pose, aligned, capturedAtMs }: DepthPair,
@@ -251,7 +252,7 @@ export function videoObservations(
     const readyAtMs = nowMs();
     if (!liveDepth(capturedAtMs, readyAtMs)) return;
     anchors.update(pose, aligned, capturedAtMs, readyAtMs);
-    latest = { cloud, capturedAtMs, readyAtMs };
+    latest = { cloud, readyAtMs };
   }
   function fit(
     token: Submission,
@@ -303,6 +304,7 @@ export function videoObservations(
     const data = restore(sample, mask, baseline);
     const roi = rect && normalizedRoi(rect, raster);
     const atMs = nowMs();
+    lastResponseMs = atMs;
     refreshes = refreshes.filter((t) => atMs - t < 1000);
     refreshes.push(atMs);
     raw = {
@@ -311,7 +313,6 @@ export function videoObservations(
       height,
       roi,
       atMs,
-      capturedAtMs: token.capturedAtMs,
       hz: refreshes.length,
     };
     calibrate(token, data, mask, rect);
@@ -337,6 +338,7 @@ export function videoObservations(
     rect?: PixelRect,
   ) {
     pending = token;
+    lastResponseMs ??= nowMs();
     function valid() {
       return token === pending && liveDepth(token.capturedAtMs, nowMs());
     }
@@ -415,12 +417,7 @@ export function videoObservations(
     if (!on) reset();
   }
   function dynamic(now: number) {
-    if (
-      latest &&
-      now >= latest.readyAtMs &&
-      liveDepth(latest.capturedAtMs, now)
-    )
-      return latest;
+    if (latest && liveDepth(latest.readyAtMs, now)) return latest;
   }
   function read(camera: Camera | undefined, now: number) {
     if (!active || !camera || camera !== current) return;
@@ -434,8 +431,9 @@ export function videoObservations(
     return liveStatus(now);
   }
   function liveStatus(now: number) {
-    const live = dynamic(now);
-    if (live) return now - live.capturedAtMs > 500 ? "delayed" : "ready";
+    if (lastResponseMs !== undefined && now - lastResponseMs > depthTimeoutMs)
+      return "delayed";
+    if (dynamic(now)) return "ready";
     return unaligned ? "calibrating" : "waiting";
   }
   function align(output: Output | undefined, now: number) {
@@ -446,12 +444,11 @@ export function videoObservations(
       pending ? new Map(sizes) : sizes,
       scan,
     );
-    if (!live?.registered || live.camera !== current || !dynamic(now))
-      return live;
+    if (!live?.registered || live.camera !== current) return live;
     return anchors.apply(live, now);
   }
   function depth(now: number) {
-    if (raw && now >= raw.atMs && liveDepth(raw.capturedAtMs, now)) return raw;
+    if (raw && liveDepth(raw.atMs, now)) return raw;
   }
   function setRefreshMode(next: RefreshMode) {
     if (scheduler.refreshMode() !== next) pending = undefined;

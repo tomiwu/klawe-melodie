@@ -130,17 +130,16 @@ function translation(last: Hand | undefined, hand: Hand, dt: number) {
   return Math.sign(dx) * Math.min(travel, SWEEP_SPEED * dt);
 }
 
-function follow(track: Track, hand: Hand, dt: number): Hand {
-  if (hand.cloudAnchored !== track.last?.cloudAnchored) {
+function follow(track: Track, hand: Hand, dt: number, metric: boolean): Hand {
+  const bounded = !metric && !hand.cloudAnchored;
+  if (!metric && hand.cloudAnchored !== track.last?.cloudAnchored) {
     track.joints = bank();
     track.tips = bank();
   }
   track.origin += translation(track.last, hand, dt);
   const step = Math.max(MIN_STEP, MAX_SPEED * dt);
   const measured = track.tips(
-    hand.tips.map((tip) =>
-      hand.cloudAnchored ? tip.measured : bound(tip.measured),
-    ),
+    hand.tips.map((tip) => (bounded ? bound(tip.measured) : tip.measured)),
     dt,
     step,
     track.origin,
@@ -149,7 +148,7 @@ function follow(track: Track, hand: Hand, dt: number): Hand {
     ...hand,
     scale: track.scale.next(hand.scale, dt),
     joints: track.joints(
-      hand.cloudAnchored ? hand.joints : hand.joints.map(boundJoint),
+      bounded ? hand.joints.map(boundJoint) : hand.joints,
       dt,
       step,
       track.origin,
@@ -173,11 +172,11 @@ function live(track: Track, hand: Hand | undefined): hand is Hand {
   return fresh(track, hand);
 }
 
-function observe(track: Track, hand: Hand, dt: number) {
+function observe(track: Track, hand: Hand, tick: Tick) {
   track.away = 0;
   track.seen = Math.max(track.seen, hand.seenMs ?? track.seen);
-  track.visibility = rise(track.visibility, dt);
-  track.last = follow(track, hand, dt);
+  track.visibility = rise(track.visibility, tick.dt);
+  track.last = follow(track, hand, tick.dt, tick.metric);
   return track.last;
 }
 
@@ -194,11 +193,11 @@ function coast(
   return undefined;
 }
 
-type Tick = { dt: number; ms: number; held: boolean };
+type Tick = { dt: number; ms: number; held: boolean; metric: boolean };
 
 function step(track: Track, hand: Hand | undefined, tick: Tick) {
   return live(track, hand)
-    ? observe(track, hand, tick.dt)
+    ? observe(track, hand, tick)
     : coast(track, tick.ms, tick.held);
 }
 
@@ -206,7 +205,7 @@ function holding(output: Output, side: Side) {
   return output.held.some((d) => d.chosen?.side === side);
 }
 
-export function handFilter(clearMissing = false) {
+export function handFilter(clearMissing = false, liveMetric = false) {
   const tracks = new Map<string, Track>();
   let clock = Number.NaN;
   function reset() {
@@ -246,7 +245,12 @@ export function handFilter(clearMissing = false) {
     if (!current && clearMissing) return;
     const side = current?.side ?? track.last?.side;
     if (side)
-      return step(track, current, { dt, ms, held: holding(output, side) });
+      return step(track, current, {
+        dt,
+        ms,
+        held: holding(output, side),
+        metric: liveMetric && !!output.registered,
+      });
   }
   return { update, reset };
 }

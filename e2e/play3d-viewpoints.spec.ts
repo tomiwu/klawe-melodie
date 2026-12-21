@@ -152,7 +152,7 @@ test("a cloud preset without a source shows setup instructions", async ({
   await expect(status).toBeVisible();
 });
 
-test("switches between local MANO and the cloud without loading a procedural hand", async ({
+test("loads the rig only when switching from MANO or cloud to procedural hands", async ({
   page,
 }) => {
   const models: string[] = [];
@@ -177,7 +177,31 @@ test("switches between local MANO and the cloud without loading a procedural han
   await mano.click();
   await expect(page.getByText(ui.wilorOffline)).toBeVisible();
   expect(models).toEqual([]);
+  const procedural = page.getByRole("button", { name: ui.hands.procedural });
+  await procedural.click();
+  await expect(procedural).toHaveAttribute("aria-pressed", "true");
+  await expect(mano).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByText(ui.wilorOffline)).toBeHidden();
+  await expect
+    .poll(() => page.evaluate(() => window.__skinOpacity?.().length))
+    .toBe(2);
+  await cloud.click();
+  await expect(procedural).toHaveAttribute("aria-pressed", "false");
+  await procedural.click();
+  expect(models).toHaveLength(2);
 });
+
+for (const mode of ["procedural", "cloud"] as const) {
+  test(`selects ${mode} hands from the URL`, async ({ page }) => {
+    await page.goto(`./?view=realistic&hands=${mode}&offline=1`);
+    await expect(
+      page.getByRole("button", { name: pl.play3d.hands[mode] }),
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(await page.evaluate(() => window.__skinOpacity?.().length)).toBe(
+      mode === "procedural" ? 2 : 0,
+    );
+  });
+}
 
 test("cloud and realistic presets restore the overlay and fit a narrow screen", async ({
   page,

@@ -100,6 +100,7 @@ import {
 } from "./camera/finger-check";
 import { sourceOf } from "./play3d/canvas-source";
 import { VIEWPOINTS, isCloudView } from "./play3d/camera";
+import { comparisonMode, handModes } from "./play3d/hand-mode";
 import {
   SIGNAL_KEYS,
   parseSignals,
@@ -138,10 +139,9 @@ import type {
 const TICK_MS = 50;
 let mapping = keyboardMap(null, null);
 const query = new URLSearchParams(location.search);
-const hands = query.get("hands");
-let handMode: "mano" | "cloud" = hands === "mano" ? "mano" : "cloud";
-if (!query.has("cloud") && (hands === "mano" || hands === "cloud"))
-  query.set("cloud", "local");
+const hands = comparisonMode(query);
+let handMode = hands ?? "cloud";
+if (!query.has("cloud") && hands) query.set("cloud", "local");
 const { debug, visible: depthVisible } = depthOptions(query);
 const initialView = VIEWPOINTS.find((name) => name === query.get("view"));
 const cloudMode = query.get("cloud");
@@ -571,20 +571,28 @@ async function loadPlayView(
     exposeForTests(scene);
     const { loadPair } = await import("./hands3d/rig");
     const { setVideoSkinTint } = await import("./hands3d/skin");
-    const rigs = localCloud
-      ? []
-      : await loadPair().catch((error: unknown) => {
+    const rigs: Awaited<ReturnType<typeof loadPair>> = [];
+    let loading: Promise<void> | undefined;
+    function ensureRigs() {
+      loading ??= loadPair()
+        .then((pair) => {
+          for (const rig of pair) {
+            rig.root.visible = false;
+            rig.onFade(scene.opacity.add(rig.root));
+            scene.handModels.add(rig.root);
+            rigs.push(rig);
+          }
+        })
+        .catch((error: unknown) => {
           console.error("Hand models unavailable", error);
-          return [];
         });
-    for (const rig of rigs) {
-      rig.root.visible = false;
-      rig.onFade(scene.opacity.add(rig.root));
-      scene.handModels.add(rig.root);
+      return loading;
     }
+    if (!localCloud || handMode === "procedural") await ensureRigs();
     const { completionLayer } = await import("./play3d/cloud");
     const { liveHands } = await import("./play3d/live-hands");
     const tracked = liveHands();
+    let epoch = refinement.epoch();
     scene.scene.add(tracked.group);
     const { cloudFixture } = await import("./play3d/cloud-fixture");
     const layer = scene.cloud;
@@ -711,6 +719,7 @@ async function loadPlayView(
         poses = [];
         scene.setContacts([], { L: 0, R: 0 }, opacity);
         calm.reset();
+        tracked.reset();
         layer.update(undefined, false);
         generated.update(undefined, [], []);
         scene.skeleton.update([]);
@@ -737,25 +746,36 @@ async function loadPlayView(
       if (measured) {
         for (const rig of rigs) rig.root.visible = false;
         const state = observations.status(camera, now);
-        const current =
-          state === "ready" || state === "delayed"
-            ? refinement.read(now)
-            : undefined;
-        const mesh = handMode === "mano" && vision.status("wilor") === "active";
-        tracked.group.visible = cloudVisible && depthOn;
-        tracked.update(
-          smooth,
-          opacity,
-          current?.hands,
-          mesh && current ? refinement.profiles.read : undefined,
-        );
+        if (epoch !== refinement.epoch()) {
+          tracked.reset();
+          epoch = refinement.epoch();
+        }
+        tracked.group.visible = cloudVisible;
+        const projected = tracked.update(smooth, opacity, {
+          mode: handMode,
+          patches: refinement.read(now)?.hands,
+          profile: refinement.profiles.read,
+        });
+        if (handMode === "procedural" && projected) {
+          for (const rig of rigs) {
+            if (rig.root.parent !== tracked.group) tracked.group.add(rig.root);
+            const hand = projected.hands.find((h) => h.side === rig.side);
+            rig.apply(projected, {
+              trace: true,
+              visibility: hand
+                ? smooth.visibility[rig.side] * smooth.fade(hand)
+                : 0,
+            });
+            setVideoSkinTint(rig.root, observations.color(hand?.playerId));
+          }
+        }
         scene.setContacts([], smooth.visibility, opacity);
         updateCloud(cloud);
         layer.points.material.depthTest = true;
         showStatus(state);
-        poses = tracked.poses(smooth);
+        poses = tracked.poses({ ...smooth, output: projected });
         if (log.active() || observe) {
-          const pads = (smooth.output?.hands ?? []).flatMap((h) =>
+          const pads = (projected?.hands ?? []).flatMap((h) =>
             h.tips.map((t) => ({
               side: t.side,
               finger: t.finger,
@@ -771,6 +791,9 @@ async function loadPlayView(
         }
         return;
       }
+      for (const rig of rigs)
+        if (rig.root.parent !== scene.handModels)
+          scene.handModels.add(rig.root);
       const pads = rigs.flatMap((rig) =>
         rig.apply(smooth.output, {
           visibility: smooth.visibility[rig.side],
@@ -949,13 +972,14 @@ async function loadPlayView(
     comparison.setAttribute("aria-label", pl.play3d.representation);
     if (!synthetic && loopback)
       toolbar.append(comparison, progress, meshStatus);
-    const handOptions = (["mano", "cloud"] as const).map((mode) => {
+    const handOptions = handModes.map((mode) => {
       const button = makeText("button", `hands-${mode}`, pl.play3d.hands[mode]);
       button.addEventListener("click", () => {
         handMode = mode;
         localCloud = true;
         signals.set("depthModel", true);
         if (mode === "mano") signals.set("wilorModel", true);
+        if (mode === "procedural") void ensureRigs();
         showCloud(true);
         updateComparison();
       });
@@ -1160,6 +1184,7 @@ async function loadPlayView(
         view.stop();
         observations.setPreview(false);
         calm.reset();
+        tracked.reset();
         poses = [];
         scene.scene.environmentIntensity = 0.62;
         for (const rig of rigs) rig.root.visible = false;
