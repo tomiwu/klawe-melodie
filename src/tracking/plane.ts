@@ -2,6 +2,7 @@ import type { Detection } from "../camera/detect";
 import { keyboardTransform, type Calibration } from "../camera/mapping";
 import { project, type Homography } from "../camera/homography";
 import type { Joint, Point, TrackedHand } from "../camera/types";
+import { identityOf } from "../camera/types";
 import { BLACK_PITCHES, WHITE_PITCHES, keyX } from "../hand/layout";
 import { isBlackKey } from "../notes/colours";
 import type { Hand, Id } from "./session";
@@ -78,8 +79,7 @@ export function measure(h: TrackedHand, map: ReturnType<typeof plane>): Hand {
   });
   return {
     side,
-    playerId: h.playerId,
-    handId: h.handId,
+    ...identityOf(h),
     state: "tracked",
     scale: 4,
     joints,

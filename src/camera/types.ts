@@ -46,3 +46,15 @@ export interface Range {
   readonly low: number;
   readonly high: number;
 }
+
+export function identityOf({
+  playerId,
+  handId,
+}: Pick<HandIdentity, "playerId" | "handId">): Pick<
+  HandIdentity,
+  "playerId" | "handId"
+> {
+  return Object.fromEntries(
+    Object.entries({ playerId, handId }).filter(([, v]) => v !== undefined),
+  );
+}
