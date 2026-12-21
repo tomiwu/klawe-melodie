@@ -1,14 +1,21 @@
-import { Group, PerspectiveCamera, Scene, type Camera } from "three";
+import {
+  DirectionalLight,
+  Group,
+  PerspectiveCamera,
+  Scene,
+  type Camera,
+} from "three";
 import { cloudLayer } from "./cloud";
 import { roomLayer } from "./room-layer";
 import { skeletonOverlay } from "./skeleton";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { HandCue } from "../hand/guide";
 import type { HandPose } from "../hand/motion";
 import type { GameScene } from "../render/blocks";
 import { NO_FEEDBACK } from "../render/pads";
 import { handOpacity } from "./opacity";
-import type { PlayScene } from "./scene";
+import { nominal } from "../world/camera";
+import { createPlayScene, type PlayScene } from "./scene";
 import {
   MAX_PIXEL_RATIO,
   MAX_STEP_MS,
@@ -16,7 +23,7 @@ import {
   createPlayView,
 } from "./view";
 
-function setup(withControls = true) {
+function setup(withControls = true, fast = false) {
   let now = 0;
   let callback: (() => void) | null = null;
   const fits: number[] = [];
@@ -52,7 +59,10 @@ function setup(withControls = true) {
     camera: new PerspectiveCamera(),
     keys: new Map(),
     lanes: new Map(),
-    fit: (aspect: number) => fits.push(aspect),
+    fit: (aspect: number) => {
+      fits.push(aspect);
+      return { camera: scene.camera, transform: "", clipPath: "" };
+    },
     update: (next: GameScene | null, nowMs: number) => {
       order.push("update");
       updates.push(next);
@@ -83,6 +93,7 @@ function setup(withControls = true) {
   };
   const view = createPlayView({
     scene,
+    fast,
     controls: withControls
       ? { update: () => order.push("controls") }
       : undefined,
@@ -195,6 +206,104 @@ describe("play view", () => {
     expect(rendered).toHaveLength(1);
   });
 
+  it("caps a fast backing surface even without a WebGL renderer", () => {
+    const { view, frame, resized } = setup(false, true);
+    view.start();
+    frame();
+    expect(resized).toEqual([{ width: 900, height: 300 }]);
+  });
+
+  it("uses the latest registration and logs only after submission", () => {
+    const scene = createPlayScene();
+    scene.setViewpoint("matched");
+    const source = nominal(1200, 600);
+    const registeredCamera = vi.fn(() => source);
+    const style = { transform: "", clipPath: "" };
+    const order: string[] = [];
+    const renderer = {
+      domElement: { style },
+      setPixelRatio: vi.fn(),
+      render: vi.fn<(scene: Scene, camera: Camera) => void>(() => {
+        order.push("submit");
+      }),
+    };
+    const resize = vi.fn();
+    let frame: () => void = () => undefined;
+    const view = createPlayView({
+      scene,
+      fast: true,
+      registeredCamera,
+      sceneAt: () => {
+        order.push("update");
+        return null;
+      },
+      cue: () => null,
+      renderer,
+      controls: { update: () => order.push("controls") },
+      beforeRender: () => order.push("prepare"),
+      afterRender: () => order.push("logged"),
+      surface: {
+        cssSize: () => ({ width: 600, height: 600 }),
+        pixelRatio: () => 2,
+        resize,
+      },
+      clock: { now: () => 12 },
+      requestFrame: (callback) => {
+        frame = callback;
+        return 1;
+      },
+      cancelFrame: () => undefined,
+    });
+    view.start();
+    frame();
+    frame();
+    expect(registeredCamera).toHaveBeenCalledTimes(2);
+    expect(order).toEqual([
+      "update",
+      "prepare",
+      "submit",
+      "logged",
+      "update",
+      "prepare",
+      "submit",
+      "logged",
+    ]);
+    expect(style).toEqual({
+      transform: "scaleX(-1)",
+      clipPath: "inset(25% 0%)",
+    });
+    expect(renderer.render.mock.calls[0]?.[1]).not.toBe(scene.camera);
+    expect(renderer.setPixelRatio).toHaveBeenCalledWith(1);
+    expect(resize).toHaveBeenCalledWith({ width: 600, height: 600 });
+    const sun = scene.scene.children.find(
+      (light) => light instanceof DirectionalLight && light.castShadow,
+    );
+    expect(sun).toMatchObject({ shadow: { mapSize: { x: 1024, y: 1024 } } });
+    registeredCamera.mockReturnValue({ ...source, mirrored: false });
+    frame();
+    expect(style.transform).toBe("");
+    expect(renderer.render.mock.calls[2]?.[1]).toBe(scene.camera);
+    scene.setViewpoint("side");
+    frame();
+    expect(registeredCamera).toHaveBeenCalledTimes(3);
+    expect(style.clipPath).toBe("");
+    expect(order.slice(-4)).toEqual([
+      "controls",
+      "prepare",
+      "submit",
+      "logged",
+    ]);
+    view.stop();
+  });
+
+  it("still draws the matched fallback before a camera is connected", () => {
+    const { scene, view, frame, order } = setup();
+    scene.viewpoint = () => "matched";
+    view.start();
+    frame();
+    expect(order).toEqual(["hand", "update", "render"]);
+  });
+
   it("stops the loop", () => {
     const { view, frame, rendered, cancelled } = setup();
     view.start();
@@ -219,5 +328,6 @@ describe("pixel ratio", () => {
     expect(cappedPixelRatio(3)).toBe(2);
     expect(cappedPixelRatio(1.5)).toBe(1.5);
     expect(cappedPixelRatio(0.5)).toBe(1);
+    expect(cappedPixelRatio(3, true)).toBe(1);
   });
 });

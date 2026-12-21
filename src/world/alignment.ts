@@ -4,6 +4,9 @@ import { defaultProportions } from "../tracking/anatomical-span";
 import type { Hand, Output } from "../tracking/session";
 import type { Camera } from "./camera";
 import { depthBias } from "./depth-bias";
+import { depthTimeoutMs, liveDepth } from "./live-depth";
+
+export { depthTimeoutMs, liveDepth } from "./live-depth";
 import { depthFit } from "./hand-cloud-fit";
 import { pitchMm } from "./keys";
 import type { PointCloud } from "./point-cloud";
@@ -77,13 +80,6 @@ export function alignDepth(
     ...output,
     hands,
   };
-}
-
-export const depthTimeoutMs = 2200;
-
-export function liveDepth(atMs: number, now: number) {
-  const age = now - atMs;
-  return age >= 0 && age <= depthTimeoutMs;
 }
 
 type Correction = {

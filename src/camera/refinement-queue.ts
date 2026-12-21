@@ -1,12 +1,8 @@
-import {
-  manoProfiles,
-  modelRequest,
-  type Measurements,
-  type ModelRequest,
-} from "../hands3d/mano-profile";
+import type { Measurements, manoProfiles } from "../hands3d/mano-profile";
+import { modelRequest, type ModelRequest } from "../hands3d/model-request";
 import type { HandMode } from "../play3d/hand-mode";
 import type { Report } from "../tracking/telemetry";
-import { liveDepth } from "../world/alignment";
+import { liveDepth } from "../world/live-depth";
 import { cameraMoved } from "../world/environment-cloud";
 import type { Camera } from "../world/camera";
 import type { PointCloud, Raster } from "../world/point-cloud";
@@ -21,6 +17,14 @@ export type WorkerPort = {
   onmessage:
     ((event: MessageEvent<RefinedFrame | Measurements>) => void) | null;
   onerror: Worker["onerror"];
+};
+
+export type ProfileStore = ReturnType<typeof manoProfiles>;
+
+const idleProfiles: ProfileStore = {
+  update: () => false,
+  read: () => undefined,
+  clear: () => undefined,
 };
 
 type Job = { pair: DepthPair; publish: PublishDepth; start: number };
@@ -44,8 +48,9 @@ export function refinementQueue(
   create: () => WorkerPort = worker,
   telemetry?: { report: Report; handMode: () => HandMode },
   now = () => performance.now(),
+  initial: ProfileStore = idleProfiles,
 ) {
-  const profiles = manoProfiles();
+  let profiles = initial;
   const waiting: Job[] = [];
   let generation = 0;
   let scene = 0;
@@ -150,8 +155,15 @@ export function refinementQueue(
   function read(now: number) {
     return latest && liveDepth(latest.capturedAtMs, now) ? latest : undefined;
   }
+  function attach(next: ProfileStore) {
+    profiles.clear();
+    profiles = next;
+  }
   return {
-    profiles,
+    profiles: {
+      read: (hand: Parameters<ProfileStore["read"]>[0]) => profiles.read(hand),
+    },
+    attach,
     submit,
     reset,
     miss,

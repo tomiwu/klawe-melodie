@@ -2,6 +2,7 @@ import { Group, Sprite, SpriteMaterial, type Texture } from "three";
 import { fingerX } from "../hand/layout";
 import type { HandCue } from "../hand/guide";
 import type { HandPose } from "../hand/motion";
+import { teacherHand } from "../hands3d/teacher";
 import type { Hand as Side } from "../songs/types";
 import { FINGERS, type BadgeSet } from "./badges";
 import { keyContact } from "../world/keys";
@@ -46,7 +47,12 @@ export function teacherCommand(guide: HandState, pitch: number) {
     },
   }));
   const output: Output = {
-    hands: [{ side, tips, joints: [], scale: 4, state: "tracked" }],
+    hands: [
+      teacherHand(
+        { side, tips, joints: [], scale: 4, state: "tracked" },
+        guide.down,
+      ),
+    ],
     held: [],
     changes: [],
     t: 0,

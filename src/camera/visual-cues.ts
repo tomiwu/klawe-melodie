@@ -68,6 +68,8 @@ export function shaded(hand: TrackedHand, scene: Scene): TrackedHand {
 export function visualCues(isOn: Enabled) {
   const reference = keyboardReference();
   const flow = flowTracker();
+  let opticalFlowMs = 0;
+  let silhouetteMs = 0;
   let shading: ReadonlyMap<number, number> = EMPTY;
   let known: { camera: Camera; boxes: KeyBox[] } | undefined;
   function boxesFor(camera: Camera) {
@@ -75,7 +77,12 @@ export function visualCues(isOn: Enabled) {
     return known.boxes;
   }
   function track(raster: Pixels, frame: HandFrame) {
-    if (isOn("opticalFlow")) return flow.update(raster, frame.hands);
+    if (isOn("opticalFlow")) {
+      const start = performance.now();
+      const hands = flow.update(raster, frame.hands);
+      opticalFlowMs = performance.now() - start;
+      return hands;
+    }
     flow.reset();
     return frame.hands;
   }
@@ -87,7 +94,9 @@ export function visualCues(isOn: Enabled) {
   }
   function mask(current: Scene | undefined): Mask | undefined {
     if (!current || !isOn("handSilhouette")) return undefined;
+    const start = performance.now();
     const found = silhouette(current.raster, current.reference);
+    silhouetteMs = performance.now() - start;
     return usable(found) ? found : undefined;
   }
   function clip(hands: readonly TrackedHand[], found: Mask | undefined) {
@@ -111,6 +120,7 @@ export function visualCues(isOn: Enabled) {
     frame: HandFrame,
     camera?: Camera,
   ): HandFrame {
+    opticalFlowMs = silhouetteMs = 0;
     if (!raster) return frame;
     const tracked = track(raster, frame);
     if (!SCENE_SIGNALS.some(isOn)) {
@@ -123,6 +133,7 @@ export function visualCues(isOn: Enabled) {
   }
   return {
     process,
+    timing: () => ({ opticalFlowMs, silhouetteMs }),
     depression: (pitch: number) =>
       isOn("keyShading") ? shading.get(pitch) : undefined,
     reset() {

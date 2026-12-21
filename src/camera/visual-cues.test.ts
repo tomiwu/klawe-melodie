@@ -73,11 +73,14 @@ it("changes nothing without a camera raster", () => {
   const cues = cuesWith(ALL);
   const input = frame([hand()]);
   expect(cues.process(undefined, input, camera)).toBe(input);
+  expect(cues.timing()).toEqual({ opticalFlowMs: 0, silhouetteMs: 0 });
 });
 
 it("never makes a hand or a key press when no hand was seen", () => {
   const cues = warmed(ALL);
   const out = cues.process(ringShadow(2), frame([]), camera);
+  expect(cues.timing().opticalFlowMs).toBeGreaterThanOrEqual(0);
+  expect(cues.timing().silhouetteMs).toBeGreaterThanOrEqual(0);
   expect(out.hands).toEqual([]);
   const next = cues.process(ringShadow(2), frame([]), camera);
   expect(next.hands).toEqual([]);

@@ -15,6 +15,7 @@ const LABELS = {
   front: "Z przodu",
   cloud: pl.play3d.viewpoints.cloud,
   realistic: pl.play3d.viewpoints.realistic,
+  matched: pl.play3d.viewpoints.matched,
 } as const;
 type Name = keyof typeof LABELS;
 

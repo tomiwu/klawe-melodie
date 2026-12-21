@@ -4,6 +4,47 @@ import type { Hand } from "./session";
 
 export type RequestTime = { ms: number; status: "ok" | "error" | "timeout" };
 
+export type CameraTiming = {
+  captureId?: number;
+  sourceTimestampMs?: number;
+  timestampSource?: "capture" | "presentation" | "callback";
+  presentedFrames?: number;
+  frameRate?: number;
+  frameAcquireMs?: number;
+  workerEnqueueMs?: number;
+  workerStartMs?: number;
+  delegate?: "GPU" | "CPU";
+  inferenceMs?: number;
+  detectMs?: number;
+  inferenceSize?: [number, number];
+  rasterMs?: number;
+  opticalFlowMs?: number;
+  silhouetteMs?: number;
+  cueMs?: number;
+  workerPublishMs?: number;
+  mainReceiveMs?: number;
+};
+
+export type RenderTiming = {
+  poseCaptureId?: number;
+  predictionHorizonMs?: number;
+  rootSolveMs?: number;
+  ikMs?: number;
+  meshUpdateMs?: number;
+  renderSubmitMs?: number;
+  gpuFrameMs?: number;
+  gpuDisjoint?: boolean;
+  profileVersion?: string | number;
+  trackId?: string | number;
+  visibilityReason?: VisibilityReason;
+};
+
+export type MidiTiming = {
+  midiDispatchMs?: number;
+  keyStateUpdatedMs?: number;
+  assignmentCompletedMs?: number;
+};
+
 export type Telemetry =
   | (RequestTime & {
       kind: "depth";

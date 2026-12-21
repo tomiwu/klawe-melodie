@@ -111,6 +111,22 @@ function orientChain(rest: Vector3[], points: Vector3[]) {
   });
 }
 
+function metacarpal(wrist: Vector3, rest: Vector3[]) {
+  const knuckle = (rest[1] as Vector3).clone().sub(wrist);
+  const base = (rest[0] as Vector3).clone().sub(wrist);
+  const length = knuckle.length();
+  knuckle.normalize();
+  return (point: Vector3) => {
+    const delta = point.clone().sub(wrist);
+    const scale = delta.length() / length;
+    const turn = new Quaternion().setFromUnitVectors(
+      knuckle,
+      delta.normalize(),
+    );
+    return base.clone().multiplyScalar(scale).applyQuaternion(turn).add(wrist);
+  };
+}
+
 function reachPad(points: Vector3[], delta: Vector3) {
   const base = (points[0] as Vector3).clone();
   const lengths = points
@@ -144,6 +160,10 @@ export function fingerChain(
   const pad = padReader(mesh, chain);
   const parent = (chain[0] as Bone).parent as Bone;
   const original = chain.map((b) => b.position.clone());
+  const wrist = parent.worldToLocal(
+    (bones[0] as Bone).getWorldPosition(new Vector3()),
+  );
+  const palmBase = metacarpal(wrist, original);
   const resize = anatomy(bones, chain, finger);
   let rest = original;
   let profile: Proportions | undefined;
@@ -186,14 +206,7 @@ export function fingerChain(
   }
   function follow(points: Vector3[]) {
     const positions = points.map((p) => p.clone().applyMatrix4(inverse));
-    if (finger) {
-      const shift = (positions[0] as Vector3)
-        .clone()
-        .sub(original[1] as Vector3);
-      positions.unshift(
-        (original[0] as Vector3).clone().addScaledVector(shift, 0.35),
-      );
-    }
+    if (finger) positions.unshift(palmBase(positions[0] as Vector3));
     apply({ positions, rotations: orientChain(original, positions) });
     for (const bone of chain) bone.updateMatrixWorld(true);
   }

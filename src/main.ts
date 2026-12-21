@@ -16,8 +16,26 @@ import {
   textColourOf,
 } from "./notes/colours";
 import { drawFrame, drawGame, type GameScene } from "./render/blocks";
-import { toHandFrame, type RawResult } from "./camera/landmarks";
+import { scanWanted } from "./camera/scan-policy";
+import { toHandFrame } from "./camera/landmarks";
+import { openTracker } from "./camera/hand-tracking-client";
+import type {
+  FrameStamp,
+  TrackingResult,
+} from "./camera/hand-tracking-protocol";
 import { visualCues } from "./camera/visual-cues";
+import { browserDepth } from "./camera/browser-depth-client";
+import type { DepthStatus } from "./camera/browser-depth-protocol";
+import { depthSource } from "./camera/depth-source";
+import {
+  DEPTH_SOURCES,
+  FLAG_KEYS,
+  liveOptionsStore,
+  resolveLiveOptions,
+  writeQuery,
+  type LiveOptions,
+} from "./live-options";
+import { liveOptionsView } from "./ui/live-options-view";
 import {
   visionClient,
   visionUrl,
@@ -26,7 +44,7 @@ import {
 import { localVision } from "./camera/local-vision";
 import { refinementQueue } from "./camera/refinement-queue";
 import { parseMessage } from "./midi/parse";
-import type { HandFrame } from "./camera/types";
+import { handKey, type HandFrame } from "./camera/types";
 import { fixtureFrame } from "./camera/fixture";
 import { handScan } from "./hands3d/scan";
 import {
@@ -99,10 +117,12 @@ import {
   type Source,
 } from "./camera/finger-check";
 import { sourceOf } from "./play3d/canvas-source";
+import { gpuTimer, type TimerExtension } from "./play3d/gpu-timer";
 import { VIEWPOINTS, isCloudView } from "./play3d/camera";
-import { comparisonMode, handModes } from "./play3d/hand-mode";
+import { comparisonMode, handModes, type HandMode } from "./play3d/hand-mode";
 import {
   SIGNAL_KEYS,
+  liveSignals,
   parseSignals,
   signalController,
   type SignalKey,
@@ -111,6 +131,7 @@ import { createPointerKeys, toNdc } from "./play3d/pointer";
 import type { PlayScene } from "./play3d/scene";
 import { createStage, type StageView } from "./play3d/stage";
 import { createLoop, type Loop, type Surface } from "./render/loop";
+import type { LivePipeline } from "./signal/pipeline";
 import { createComputerKeys } from "./ui/computer-keys";
 import {
   connectKeyboard,
@@ -140,17 +161,31 @@ const TICK_MS = 50;
 let mapping = keyboardMap(null, null);
 const query = new URLSearchParams(location.search);
 const hands = comparisonMode(query);
-let handMode = hands ?? "cloud";
-if (!query.has("cloud") && hands) query.set("cloud", "local");
+const fast = query.get("latency") === "fast";
+let instant: LivePipeline | undefined;
+const offline = query.get("offline") === "1";
+const compareModels = offline || query.get("debug") === "1";
+if (
+  compareModels &&
+  !fast &&
+  !query.has("cloud") &&
+  hands &&
+  hands !== "procedural"
+)
+  query.set("cloud", "local");
 const { debug, visible: depthVisible } = depthOptions(query);
 const initialView = VIEWPOINTS.find((name) => name === query.get("view"));
-const cloudMode = query.get("cloud");
+const cloudMode = fast ? null : query.get("cloud");
 const demoCloud = cloudMode === "fixture";
 const synthetic = demoCloud || query.get("hands") === "fixture";
 const loopback = ["localhost", "127.0.0.1"].includes(location.hostname);
 let localCloud = cloudMode === "local" && loopback;
 const parsedSignals = parseSignals(query);
-const signals = signalController(parsedSignals.signals);
+const browserOnly = fast || !(synthetic || localCloud || parsedSignals.panel);
+let handMode: HandMode = browserOnly ? "procedural" : (hands ?? "cloud");
+const signals = signalController(
+  browserOnly ? liveSignals(parsedSignals.signals) : parsedSignals.signals,
+);
 const cues = visualCues(signals.isOn);
 const report: Report = (sample) => {
   if (log.active()) log.add(sample);
@@ -163,6 +198,36 @@ const refinement = refinementQueue(vision, undefined, {
   handMode: () => handMode,
 });
 const anatomy = handScan();
+const liveOptions = liveOptionsStore(
+  resolveLiveOptions(query, localStorage, fast),
+  localStorage,
+  (options) => {
+    const next = writeQuery(new URLSearchParams(location.search), options);
+    history.replaceState(
+      history.state,
+      "",
+      `${location.pathname}?${next.toString()}${location.hash}`,
+    );
+  },
+);
+let depthStatus: DepthStatus = { state: "idle" };
+const depthStatusListeners = new Set<() => void>();
+function setDepthStatus(status: DepthStatus) {
+  depthStatus = status;
+  for (const listener of depthStatusListeners) listener();
+}
+const liveDepth = depthSource({
+  source: () => liveOptions.get().depthSource,
+  local: loopback
+    ? inferDepth
+    : () => Promise.reject(new Error("Local depth unavailable")),
+  browser: (status, source) => browserDepth(status, source),
+  report: setDepthStatus,
+});
+const instantDepth = () =>
+  browserOnly && liveOptions.get().depthSource !== "off";
+const instantFilter = () => browserOnly && liveOptions.get().pointFilter;
+
 function makeObservations(
   infer?: Parameters<typeof videoObservations>[0],
   debugFlag?: boolean,
@@ -176,6 +241,7 @@ function makeObservations(
     anatomy,
     refinement,
     report,
+    instantFilter,
   );
   next.setActive(signals.isOn("depthModel"));
   return next;
@@ -185,9 +251,20 @@ signals.subscribe((state) => {
   observations.setActive(state.depthModel);
   vision.sync(state);
 });
+let depthChoice = liveOptions.get().depthSource;
+function syncLiveOptions(options: LiveOptions) {
+  if (options.depthSource !== depthChoice) {
+    depthChoice = options.depthSource;
+    liveDepth.release();
+    observations.reset();
+    setDepthStatus({ state: "idle" });
+  }
+  if (browserOnly) signals.set("depthModel", options.depthSource !== "off");
+}
+liveOptions.subscribe(syncLiveOptions);
+syncLiveOptions(liveOptions.get());
 let roomShot: { raster: Raster; camera: Camera | undefined } | undefined;
 let roomBackground: PointCloud | undefined;
-const offline = query.get("offline") === "1";
 const trackKey = "klawe-melodie.track";
 let cameraFound = false;
 type Lab = "live" | "free" | "review" | null;
@@ -196,6 +273,7 @@ let liveTargets: number[] = [];
 const reviewed = new Set<number>();
 let highlight: (pitches: number[]) => void;
 let cameraStream: MediaStream | undefined;
+let liveVideo: HTMLVideoElement | undefined;
 let attachVideo: ((stream: MediaStream) => void) | undefined;
 let cameraReady: ((available: boolean) => void) | undefined;
 const trackHands = () =>
@@ -220,6 +298,55 @@ function makeSquare(midi: number): HTMLElement {
   square.setAttribute("aria-label", pl.colourSquareLabel);
   square.textContent = solfegeOf(midi);
   return square;
+}
+
+function liveOptionsStrip(): HTMLElement {
+  const strip = document.createElement("details");
+  strip.className = "live-options";
+  strip.dataset["id"] = "live-options";
+  const summary = document.createElement("summary");
+  const body = document.createElement("div");
+  const label = document.createElement("label");
+  const caption = document.createElement("span");
+  const select = document.createElement("select");
+  select.dataset["id"] = "depth-source";
+  label.append(caption, select);
+  const buttons = FLAG_KEYS.map((key) => {
+    const button = makeText("button", `live-${key}`, "");
+    button.addEventListener("click", () => {
+      liveOptions.toggle(key);
+    });
+    return { key, button };
+  });
+  const status = makeText("p", "depth-status", "");
+  status.setAttribute("role", "status");
+  select.addEventListener("change", () => {
+    const choice = DEPTH_SOURCES.find((value) => value === select.value);
+    if (choice) liveOptions.set({ depthSource: choice });
+  });
+  body.append(label, ...buttons.map(({ button }) => button), status);
+  strip.append(summary, body);
+  function render() {
+    const view = liveOptionsView(liveOptions.get(), depthStatus);
+    summary.textContent = view.title;
+    caption.textContent = view.source.label;
+    select.replaceChildren(
+      ...view.source.choices.map(
+        ({ value, label: text }) => new Option(text, value),
+      ),
+    );
+    select.value = view.source.value;
+    for (const { key, button } of buttons) {
+      const toggle = view.toggles.find((item) => item.key === key);
+      button.textContent = `${toggle?.label ?? ""}: ${toggle?.state ?? ""}`;
+      button.setAttribute("aria-pressed", String(toggle?.on ?? false));
+    }
+    status.textContent = view.status;
+  }
+  liveOptions.subscribe(render);
+  depthStatusListeners.add(render);
+  render();
+  return strip;
 }
 
 function makeText(tag: string, id: string, text: string): HTMLElement {
@@ -509,7 +636,7 @@ function depthPanel(container: HTMLElement, toolbar: HTMLElement) {
   button.addEventListener("click", () => {
     show(!panel.isConnected);
   });
-  show(depthVisible);
+  show(!fast && depthVisible);
   return (live: DepthMap | undefined, enabled: boolean, realistic: boolean) => {
     button.hidden = !debug && !realistic;
     button.toggleAttribute("disabled", !enabled);
@@ -554,16 +681,28 @@ async function loadPlayView(
     const { createPlayScene } = await import("./play3d/scene");
     const { cappedPixelRatio, createPlayView } = await import("./play3d/view");
     const renderer = new three.WebGLRenderer({ antialias: true });
-    renderer.setPixelRatio(cappedPixelRatio(window.devicePixelRatio));
+    const ratio = () => cappedPixelRatio(window.devicePixelRatio, fast);
+    renderer.setPixelRatio(ratio());
     renderer.toneMapping = three.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 0.98;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = three.PCFShadowMap;
     const scene = createPlayScene({
+      fast,
       makeCanvas: () => sourceOf(document.createElement("canvas")),
     });
     if (initialView) scene.setViewpoint(initialView);
     const gl = renderer.getContext();
+    const timer =
+      gl instanceof WebGL2RenderingContext
+        ? gpuTimer(
+            gl,
+            gl.getExtension(
+              "EXT_disjoint_timer_query_webgl2",
+            ) as TimerExtension | null,
+          )
+        : undefined;
+    let finishQuery: ReturnType<ReturnType<typeof gpuTimer>["begin"]>;
     const info = gl.getExtension("WEBGL_debug_renderer_info");
     if (
       info &&
@@ -598,6 +737,8 @@ async function loadPlayView(
     if (!localCloud || handMode === "procedural") await ensureRigs();
     const { completionLayer } = await import("./play3d/cloud");
     const { liveHands } = await import("./play3d/live-hands");
+    const { manoProfiles } = await import("./hands3d/mano-profile");
+    refinement.attach(manoProfiles());
     const tracked = liveHands();
     let epoch = refinement.epoch();
     scene.scene.add(tracked.group);
@@ -605,6 +746,16 @@ async function loadPlayView(
     const layer = scene.cloud;
     const generated = completionLayer(debug);
     scene.scene.add(generated.points);
+    const { rgbMeshLayer } = await import("./play3d/rgb-mesh");
+    let rgbMesh: ReturnType<typeof rgbMeshLayer> | undefined;
+    function meshLayer() {
+      if (rgbMesh || !liveVideo) return rgbMesh;
+      const color = new three.VideoTexture(liveVideo);
+      color.colorSpace = three.SRGBColorSpace;
+      rgbMesh = rgbMeshLayer(color);
+      scene.scene.add(rgbMesh.mesh);
+      return rgbMesh;
+    }
     const fixtureEnvironment = environmentCloud();
     let fixture: PointCloud | undefined;
     let sampled: AlignedHand[] = [];
@@ -616,7 +767,11 @@ async function loadPlayView(
       (synthetic && complete) ||
       isCloudView(scene.viewpoint());
     let poses: Pose[] = [];
-    const { handPipeline } = await import("./signal/pipeline");
+    const { handPipeline, livePipeline } = await import("./signal/pipeline");
+    instant ??= livePipeline(() => ({
+      oneEuro: liveOptions.get().oneEuro,
+      predict: liveOptions.get().prediction,
+    }));
     const { createReplay3d } = await import("./play3d/replay3d");
     const calm = handPipeline(
       () => signals.isOn("midiPhysics"),
@@ -627,6 +782,7 @@ async function loadPlayView(
       scene.mark(pitch, "pressed", on);
     });
     const { GUIDE_Z, teacherCommand } = await import("./play3d/hand");
+    let pendingRender: Extract<Sample, { kind: "render" }> | undefined;
     Object.assign(window, {
       __cloudPoints: () =>
         layer.points.visible
@@ -709,13 +865,88 @@ async function loadPlayView(
         shown && complete ? keys() : [],
       );
     }
+    function showInstant(source: Output | undefined, now: number) {
+      if (!instant) return;
+      const { output, visibility, ...timing } = instant.display(
+        source,
+        log.time(now),
+      );
+      const start = performance.now();
+      const pads = rigs.flatMap((rig) =>
+        rig.apply(output, { trace: true, visibility: visibility[rig.side] }),
+      );
+      scene.setContacts(pads, visibility, opacity);
+      const meshUpdateMs = performance.now() - start;
+      poses = rigs.map(({ side, root, directions }) => {
+        const { x, y, z } = root.position;
+        const hand = output?.hands.find((h) => h.side === side);
+        return {
+          side,
+          position: { x, y, z },
+          finger: null,
+          key: null,
+          weight: visibility[side],
+          yaw: root.rotation.y,
+          roll: root.rotation.z,
+          visible: root.visible,
+          state: root.visible ? "tracked" : "rest",
+          trackingState: hand?.state ?? "lost",
+          get bones() {
+            return directions();
+          },
+        };
+      });
+      if (!log.active() && !observe) return;
+      pendingRender = {
+        kind: "render",
+        t: log.time(now),
+        pads,
+        poses: log.active() ? poses.map((pose) => ({ ...pose })) : [],
+        ...timing,
+        meshUpdateMs,
+        ...renderVisibility(poses, source?.hands, opacity > 0),
+        trackId: output?.hands.map(handKey).join(";"),
+        profileVersion: anatomy.scanning() ? "default" : "locked",
+      };
+    }
+    let instantCloudShown = false;
+    function showInstantCloud(now: number) {
+      const options = liveOptions.get();
+      const wanted = instantDepth() && options.pointCloud;
+      const meshed = instantDepth() && options.rgbMesh;
+      const source = atRender(displayed, log.time(now) - displayOffset);
+      const camera = source?.registered ? source.camera : undefined;
+      const cloud =
+        wanted || meshed ? observations.read(camera, now) : undefined;
+      if (meshed || rgbMesh)
+        meshLayer()?.update({
+          camera,
+          cloud,
+          visible: meshed,
+          filter: options.pointFilter,
+        });
+      if (!wanted) {
+        if (instantCloudShown) updateCloud(undefined);
+        instantCloudShown = false;
+        return;
+      }
+      instantCloudShown = true;
+      updateCloud(cloud);
+    }
     function updateHands(now: number) {
       scene.opacity.set(opacity);
       const upcoming = cue();
       scorePrior = upcoming ? [expectedFrom(upcoming)] : undefined;
       const live = !replay3d.active() && !playbackOutput && lab !== "review";
-      const measured = live && !synthetic;
+      const measured = live && (!synthetic || fast);
       tracked.group.visible = false;
+      if (!(measured && !localCloud && trackHands()))
+        rgbMesh?.update({ visible: false, filter: false });
+      if (measured && !localCloud && trackHands()) {
+        showInstant(displayed, now);
+        showInstantCloud(now);
+        return;
+      }
       updateComparison();
       const depthOn = signals.isOn("depthModel");
       const realistic = scene.viewpoint() === "realistic";
@@ -891,6 +1122,21 @@ async function loadPlayView(
     container.replaceChildren(canvas);
     const view = createPlayView({
       scene,
+      fast,
+      registeredCamera: () =>
+        displayed?.registered ? displayed.camera : undefined,
+      beforeRender: () => {
+        showTeacher();
+        finishQuery =
+          pendingRender && log.active() ? timer?.begin() : undefined;
+      },
+      afterRender: () => {
+        if (!pendingRender) return;
+        const entry = log.add({ ...pendingRender, renderSubmitMs: log.time() });
+        if (entry.kind === "render") finishQuery?.(entry);
+        observe?.(entry);
+        pendingRender = undefined;
+      },
       sceneAt: (now) => {
         updateHands(now);
         return sceneAt(now);
@@ -907,7 +1153,6 @@ async function loadPlayView(
       renderer,
       controls: {
         update: () => {
-          showTeacher();
           orbit.update();
         },
       },
@@ -916,7 +1161,7 @@ async function loadPlayView(
           width: container.clientWidth,
           height: container.clientHeight,
         }),
-        pixelRatio: () => cappedPixelRatio(window.devicePixelRatio),
+        pixelRatio: ratio,
         resize: () => {
           renderer.setSize(
             container.clientWidth,
@@ -992,11 +1237,12 @@ async function loadPlayView(
     meshStatus.setAttribute("role", "status");
     comparison.setAttribute("role", "group");
     comparison.setAttribute("aria-label", pl.play3d.representation);
-    if (!synthetic && loopback)
+    if (!fast && !synthetic && loopback && (!browserOnly || hands))
       toolbar.append(comparison, progress, meshStatus);
     const handOptions = handModes.map((mode) => {
       const button = makeText("button", `hands-${mode}`, pl.play3d.hands[mode]);
       button.addEventListener("click", () => {
+        if (browserOnly) return;
         handMode = mode;
         localCloud = true;
         signals.set("depthModel", true);
@@ -1005,13 +1251,17 @@ async function loadPlayView(
         showCloud(true);
         updateComparison();
       });
+      if (browserOnly && mode !== "procedural")
+        button.toggleAttribute("disabled", true);
       comparison.append(button);
       return { button, mode };
     });
     function updateComparison() {
       if (!comparison.isConnected) return;
       for (const { button, mode } of handOptions) {
-        const active = String(localCloud && handMode === mode);
+        const active = String(
+          (localCloud || mode === "procedural") && handMode === mode,
+        );
         if (button.getAttribute("aria-pressed") !== active)
           button.setAttribute("aria-pressed", active);
       }
@@ -1048,7 +1298,14 @@ async function loadPlayView(
     }
     cloudButton.addEventListener("click", () => {
       showCloud(!cloudVisible);
+      if (browserOnly) liveOptions.set({ pointCloud: cloudVisible });
     });
+    function syncInstantCloud(options: LiveOptions) {
+      if (browserOnly)
+        showCloud(options.pointCloud && options.depthSource !== "off");
+    }
+    liveOptions.subscribe(syncInstantCloud);
+    if (instantDepth()) syncInstantCloud(liveOptions.get());
     overlays.append(cloudButton);
     if (available && debug) {
       completion.addEventListener("click", () => {
@@ -1173,15 +1430,25 @@ async function loadPlayView(
     rooms.setAttribute("role", "group");
     rooms.setAttribute("aria-label", pl.play3d.room.label);
     rooms.append(roomBuild, ...roomButtons.values(), addShot, fuse);
-    void roomControl.select(roomMode(query));
+    void roomControl.select(fast ? "off" : roomMode(query));
     const updateDepth = depthPanel(container, overlays);
     const updateStatus = handStatus(toolbar);
-    signalPanel(toolbar, overlays, parsedSignals.panel);
-    overlays.append(refreshControl());
+    if (!browserOnly) {
+      signalPanel(toolbar, overlays, parsedSignals.panel);
+      overlays.append(refreshControl());
+    }
+    if (browserOnly) container.append(liveOptionsStrip());
+    if (fast) {
+      rooms.remove();
+      overlays.remove();
+      toolbar.append(makeText("span", "latency-fast", pl.latencyFast));
+    }
+    updateStatus(false);
     toolbar.append(roomNote, status, hint);
     showCloud(cloudVisible);
     showPressed(scene.viewpoint());
     container.append(toolbar);
+    updateComparison();
     const locate = (event: PointerEvent): { x: number; y: number } =>
       toNdc(
         { x: event.clientX, y: event.clientY },
@@ -1204,6 +1471,8 @@ async function loadPlayView(
       start: view.start,
       stop: () => {
         view.stop();
+        timer?.clear();
+        rgbMesh?.update({ visible: false, filter: false });
         observations.setPreview(false);
         calm.reset();
         tracked.reset();
@@ -1707,7 +1976,9 @@ let displayOffset = 0;
 const frames = presentation();
 let drawWorld: ((o?: Output) => void) | undefined;
 function present() {
-  displayed = frames.read(controls);
+  displayed = frames.read(
+    fast && lab !== "review" ? { ...controls, latency: 0 } : controls,
+  );
   if (lab === "review") playbackOutput = displayed;
   displayOffset = frames.latestTime() - (displayed?.t ?? 0);
   drawWorld?.(displayed);
@@ -1718,6 +1989,7 @@ function display(output: Output, kind: Entry["kind"]) {
   present();
 }
 function resetDetection() {
+  instant?.reset();
   observations.reset();
   detected = undefined;
   frames.clear();
@@ -1734,7 +2006,17 @@ function publish(sample: Sample) {
   if (isInput(entry)) {
     if (entry.kind === "reset" || entry.kind === "resetOffset")
       observations.reset();
+    if (entry.kind === "reset") instant?.reset();
+    const start = performance.now();
     detected = detect(entry);
+    if (entry.kind === "camera" && !localCloud)
+      instant?.measure(
+        detected,
+        entry.frame.atMs,
+        performance.now() - start,
+        detected.t,
+      );
+    if (entry.kind === "midi") entry.assignmentCompletedMs = log.time();
     if (detected.tagOffset !== tagOffset) {
       tagOffset = detected.tagOffset;
       if (tagOffset) localStorage.setItem(offsetKey, JSON.stringify(tagOffset));
@@ -2809,10 +3091,21 @@ function sessionControls(
   });
   section.append(extra);
   const panel = diagnostics(extra);
+  const refresh = new Map<Entry["kind"], number>();
   observe = (e) => {
     if (log.active() && e.kind === "midi") {
       if (noteRow(e)?.type === "noteOn") lastOn = e.seq;
       capture?.receive(e);
+    }
+    if (
+      fast &&
+      (e.kind === "camera" ||
+        e.kind === "render" ||
+        (e.kind === "output" && !e.value.changes.length))
+    ) {
+      if (extra.hidden || performance.now() < (refresh.get(e.kind) ?? 0))
+        return;
+      refresh.set(e.kind, performance.now() + SYNC_REFRESH_MS);
     }
     if (!clock && (log.active() || !log.session().entries.length))
       panel.show(e);
@@ -2837,7 +3130,18 @@ async function hasCamera(): Promise<boolean> {
 }
 
 const PREFERRED_VIDEO: MediaStreamConstraints = {
-  video: { width: 1280, height: 720, facingMode: "user" },
+  video: {
+    width: 1280,
+    height: 720,
+    frameRate: { ideal: 60 },
+    facingMode: "user",
+    advanced: [
+      { width: 1280, height: 720, frameRate: 60 },
+      { width: 960, height: 540, frameRate: 60 },
+      { width: 640, height: 480, frameRate: 60 },
+      { width: 1280, height: 720, frameRate: 30 },
+    ],
+  },
   audio: false,
 };
 const ANY_VIDEO: MediaStreamConstraints = { video: true, audio: false };
@@ -2873,26 +3177,7 @@ async function openStream(): Promise<MediaStream> {
   }
 }
 
-async function createLandmarker(): Promise<
-  import("@mediapipe/tasks-vision").HandLandmarker
-> {
-  const vision = await import("@mediapipe/tasks-vision");
-  const base = `${import.meta.env.BASE_URL}camera/`;
-  const fileset = await vision.FilesetResolver.forVisionTasks(`${base}wasm`);
-  const options = (delegate: "GPU" | "CPU") => ({
-    baseOptions: { modelAssetPath: `${base}hand_landmarker.task`, delegate },
-    runningMode: "VIDEO" as const,
-    numHands: 2,
-  });
-  try {
-    return await vision.HandLandmarker.createFromOptions(
-      fileset,
-      options("GPU"),
-    );
-  } catch {
-    return vision.HandLandmarker.createFromOptions(fileset, options("CPU"));
-  }
-}
+let captureId = 0;
 
 function stopStream(stream: MediaStream): void {
   for (const track of stream.getTracks()) track.stop();
@@ -2905,10 +3190,30 @@ async function openSource(
   if (synthetic) {
     const start = performance.now();
     const still = new URLSearchParams(location.search).has("still");
+    const sample = (now: number) =>
+      fixtureFrame(now, still ? 3000 : now - start);
+    let animation = 0;
+    function subscribe(emit: (frame: HandFrame) => void) {
+      function draw(now: number) {
+        latest = sample(now);
+        publish({
+          kind: "camera",
+          captureId: ++captureId,
+          frame: { ...latest, atMs: log.time(now) },
+          estimatedTime: false,
+        });
+        emit(latest);
+        animation = requestAnimationFrame(draw);
+      }
+      animation = requestAnimationFrame(draw);
+    }
     return {
-      sampleOnDemand: true,
-      detect: (now) => fixtureFrame(now, still ? 3000 : now - start),
-      close: () => undefined,
+      sampleOnDemand: !fast,
+      subscribe: fast ? subscribe : undefined,
+      detect: sample,
+      close: () => {
+        cancelAnimationFrame(animation);
+      },
     };
   }
   const stream = await openStream();
@@ -2925,105 +3230,156 @@ async function openSource(
     attachVideo?.(stream);
     await video.play();
     signal.throwIfAborted();
-    let metadata: VideoFrameCallbackMetadata | undefined;
-    let next: (() => void) | undefined;
-    const timestamp: VideoFrameRequestCallback = (_, metadata) => {
-      if (signal.aborted || video.srcObject !== stream) return;
-      video.requestVideoFrameCallback(timestamp);
-      recordFrame(metadata);
-      next?.();
-    };
-    function recordFrame(frame: VideoFrameCallbackMetadata) {
-      metadata = frame;
-      if (log.active())
-        log.add({
-          kind: "videoFrame",
-          t: log.time(frame.captureTime ?? frame.presentationTime),
-          estimatedTime: frame.captureTime === undefined,
-          presentationMs: log.time(frame.presentationTime),
-          mediaTime: frame.mediaTime,
-          presentedFrames: frame.presentedFrames,
-        });
-    }
-    const callbacks = typeof video.requestVideoFrameCallback === "function";
-    if (callbacks) video.requestVideoFrameCallback(timestamp);
-    const landmarker = await createLandmarker();
     const capture = videoRaster();
+    let rasterAtMs = -Infinity;
+    function rasterDue(now: number) {
+      if (!browserOnly) return true;
+      if (!instantDepth() || now - rasterAtMs < 80) return false;
+      rasterAtMs = now;
+      return true;
+    }
+    const rasters = new Map<number, { raster: Raster; rasterMs: number }>();
+    const frameRate = stream.getVideoTracks()[0]?.getSettings().frameRate;
+    let emit: (frame: HandFrame) => void = () => undefined;
+    let cancel: () => void = () => undefined;
+    const receive = (result: TrackingResult) => {
+      if (signal.aborted || video.srcObject !== stream) return;
+      const { t, raw, ...timing } = result;
+      const frame = toHandFrame(raw, t);
+      const imageSize: [number, number] = [video.videoWidth, video.videoHeight];
+      if (log.active()) log.session().imageSize = imageSize;
+      const sample = rasters.get(result.captureId);
+      const camera = detected?.registered ? detected.camera : undefined;
+      const start = performance.now();
+      const refined = sample
+        ? vision.process(
+            sample.raster,
+            cues.process(sample.raster, frame, camera),
+            camera,
+            localCloud,
+          )
+        : frame;
+      const { opticalFlowMs, silhouetteMs } = cues.timing();
+      const cueMs = performance.now() - start - opticalFlowMs - silhouetteMs;
+      publish({
+        kind: "camera",
+        frame: { ...refined, atMs: log.time(t) },
+        imageSize,
+        raw,
+        ...timing,
+        frameRate,
+        workerEnqueueMs: log.time(result.workerEnqueueMs),
+        workerStartMs: log.time(result.workerStartMs),
+        workerPublishMs: log.time(result.workerPublishMs),
+        mainReceiveMs: log.time(result.mainReceiveMs),
+        inferenceMs: log.time(result.workerStartMs),
+        estimatedTime: result.timestampSource !== "capture",
+        ...(sample && {
+          rasterMs: sample.rasterMs,
+          opticalFlowMs,
+          silhouetteMs,
+          cueMs,
+        }),
+      });
+      if (sample) {
+        const registered = detected?.registered ? detected.camera : undefined;
+        roomShot = { raster: sample.raster, camera: registered };
+        if (localCloud || instantDepth())
+          void observations.submit(
+            sample.raster,
+            refined,
+            registered,
+            detected,
+          );
+      }
+      video.dataset["frameMs"] = String(Math.round(result.detectMs));
+      video.dataset["inferenceSize"] = result.inferenceSize.join("x");
+      latest = frame;
+      emit(frame);
+    };
+    const base = new URL(import.meta.env.BASE_URL, location.href).href;
+    const tracker = await openTracker(base, receive, () => {
+      cancel();
+      release();
+      cameraReady?.(false);
+    });
+    if (signal.aborted) {
+      tracker.close();
+      signal.throwIfAborted();
+    }
     observations = makeObservations(
-      loopback ? inferDepth : undefined,
+      browserOnly ? liveDepth.infer : loopback ? inferDepth : undefined,
       debug,
       observations.refreshMode(),
     );
-    let sampleStart = 0;
-    return {
-      schedule: callbacks
-        ? (run, delay) => {
-            const due = sampleStart + delay;
-            const cancel = browserSchedule(run, Math.max(500, delay));
-            next = () => {
-              if (!log.active() && performance.now() < due) return;
-              cancel();
-              run();
-            };
-            return () => {
-              cancel();
-              next = undefined;
-            };
-          }
-        : browserSchedule,
-      detect: (nowMs) => {
-        sampleStart = nowMs;
-        const ready = video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA;
-        const start = performance.now();
-        const raw: RawResult = ready
-          ? landmarker.detectForVideo(video, nowMs)
-          : { landmarks: [], handedness: [] };
-        const detectMs = performance.now() - start;
-        const frame = toHandFrame(
-          raw,
-          metadata?.captureTime ?? metadata?.presentationTime ?? nowMs,
-        );
-        if (log.active())
-          log.session().imageSize = [video.videoWidth, video.videoHeight];
-        const raster = capture(video);
-        const camera = detected?.registered ? detected.camera : undefined;
-        const refined = vision.process(
-          raster,
-          cues.process(raster, frame, camera),
-          camera,
-          localCloud,
-        );
-        publish({
-          kind: "camera",
-          frame: { ...refined, atMs: log.time(frame.atMs) },
-          imageSize: [video.videoWidth, video.videoHeight],
-          raw,
-          ...(ready && { inferenceMs: log.time(nowMs), detectMs }),
-          estimatedTime: metadata?.captureTime === undefined,
-          ...(metadata && { presentedFrames: metadata.presentedFrames }),
+    function offer(now: number, meta?: VideoFrameCallbackMetadata) {
+      const t = meta?.captureTime ?? meta?.presentationTime ?? now;
+      const stamp: FrameStamp = {
+        captureId: ++captureId,
+        t,
+        sourceTimestampMs: (meta?.mediaTime ?? video.currentTime) * 1000,
+        timestampSource: meta
+          ? meta.captureTime === undefined
+            ? "presentation"
+            : "capture"
+          : "callback",
+        presentedFrames: meta?.presentedFrames,
+      };
+      const start = performance.now();
+      const raster = rasterDue(start) ? capture(video) : undefined;
+      if (raster) {
+        rasters.set(captureId, { raster, rasterMs: performance.now() - start });
+        rasters.delete(captureId - 4);
+      }
+      tracker.offer(video, stamp);
+    }
+    const timestamp: VideoFrameRequestCallback = (now, meta) => {
+      if (signal.aborted || video.srcObject !== stream) return;
+      const id = video.requestVideoFrameCallback(timestamp);
+      cancel = () => {
+        video.cancelVideoFrameCallback(id);
+      };
+      if (log.active())
+        log.add({
+          kind: "videoFrame",
+          t: log.time(meta.captureTime ?? meta.presentationTime),
+          estimatedTime: meta.captureTime === undefined,
+          presentationMs: log.time(meta.presentationTime),
+          mediaTime: meta.mediaTime,
+          presentedFrames: meta.presentedFrames,
         });
-        if (raster) {
-          const registered = detected?.registered ? detected.camera : undefined;
-          roomShot = { raster, camera: registered };
-          if (localCloud)
-            void observations.submit(raster, refined, registered, detected);
+      offer(now, meta);
+    };
+    let previous = -1;
+    function fallback(now: number) {
+      const id = requestAnimationFrame(fallback);
+      cancel = () => {
+        cancelAnimationFrame(id);
+      };
+      if (video.currentTime === previous || video.readyState < 2) return;
+      previous = video.currentTime;
+      offer(now);
+    }
+    return {
+      subscribe(listener) {
+        emit = listener;
+        if (typeof video.requestVideoFrameCallback !== "function") {
+          fallback(performance.now());
+          return;
         }
-        video.dataset["frameMs"] = String(
-          Math.round(performance.now() - nowMs),
-        );
-        return frame;
+        const id = video.requestVideoFrameCallback(timestamp);
+        cancel = () => {
+          video.cancelVideoFrameCallback(id);
+        };
       },
+      detect: (now) => latest ?? { atMs: now, hands: [] },
       close: () => {
+        cancel();
+        tracker.close();
         roomShot = roomBackground = undefined;
         cues.reset();
         vision.reset();
         observations.reset();
-        observations = makeObservations(
-          undefined,
-          undefined,
-          observations.refreshMode(),
-        );
-        landmarker.close();
         release();
       },
     };
@@ -3111,6 +3467,7 @@ function buildCameraPanel(
     accepted = false;
   let due = 0;
   let scanned = 0;
+  let confirm = false;
   let blocked = false;
   let prompt = "";
   Object.assign(window, {
@@ -3134,8 +3491,10 @@ function buildCameraPanel(
   }
   function finish(use: boolean) {
     accepted = use;
+    confirm = use;
     baseline = hasKeyboard(last) || last?.tags?.length ? last : null;
-    due = 0;
+    due = performance.now() + 500;
+    if (confirm) setTimeout(scan, 510);
     controls(false);
     resetHands();
     cameraReady?.(true);
@@ -3189,8 +3548,19 @@ function buildCameraPanel(
       : "";
   }
   function scan() {
+    const wanted = scanWanted({
+      setup,
+      confirm,
+      free: lab === "free" && runs < 3,
+      fast,
+      ready,
+      browserOnly,
+      registered: Boolean(detected?.registered),
+    });
+    if (!wanted) return;
     if (
       !active ||
+      typeof Worker === "undefined" ||
       !reader ||
       video.readyState < 2 ||
       performance.now() < due ||
@@ -3198,6 +3568,7 @@ function buildCameraPanel(
     )
       return;
     scanned = performance.now();
+    confirm = false;
     due = scanned + 500;
     blocked = !setup && Boolean(latest?.hands.length);
     if (
@@ -3208,9 +3579,28 @@ function buildCameraPanel(
       sample.height = video.videoHeight;
       preview.style.aspectRatio = `${String(sample.width)} / ${String(sample.height)}`;
     }
-    reader.drawImage(video, 0, 0);
     worker ??= startWorker();
     busy = true;
+    if (
+      typeof OffscreenCanvas !== "undefined" &&
+      typeof createImageBitmap === "function"
+    ) {
+      const target = worker;
+      void createImageBitmap(video)
+        .then((image) => {
+          if (target === worker) target.postMessage(image, [image]);
+          else image.close();
+        })
+        .catch(() => {
+          if (target === worker) busy = false;
+        });
+      return;
+    }
+    if (!setup) {
+      busy = false;
+      return;
+    }
+    reader.drawImage(video, 0, 0);
     const image = reader.getImageData(0, 0, sample.width, sample.height);
     worker.postMessage(image, [image.data.buffer]);
   }
@@ -3248,6 +3638,7 @@ function buildCameraPanel(
         worker = null;
         busy = far = false;
         runs = ms = 0;
+        confirm = false;
         baseline = null;
         drift = driftMonitor();
         ready = false;
@@ -3279,7 +3670,7 @@ function buildCameraPanel(
         view.feedback?.text ?? (scanning ? pl.camera.scan : "");
       if (view.feedback) feedback.dataset["kind"] = view.feedback.kind;
       else delete feedback.dataset["kind"];
-      if (context === null) return;
+      if (context === null || preview.hidden) return;
       context.clearRect(0, 0, CAMERA_WIDTH, CAMERA_HEIGHT);
       if (setup && last?.found) {
         context.beginPath();
@@ -3375,6 +3766,7 @@ function buildFingerCheck(container: HTMLElement) {
     },
     open: async () => {
       session = new AbortController();
+      liveVideo = panel.video;
       const source = await openSource(panel.video, session.signal);
       return {
         ...source,
@@ -3615,6 +4007,7 @@ function start(
     showToast(starting ? pl.midiToast.recordingOn : pl.midiToast.recordingOff);
   };
   const app = createApp({
+    browserOnly: fast,
     onToast: showToast,
     onControl: (command) => {
       if (command === "togglePositioning") togglePositioning();
@@ -3634,7 +4027,7 @@ function start(
     onMidiIn: (count) => {
       root.dataset["midiIn"] = String(count);
     },
-    onRawNote: (bytes, stamp, rawStamp) => {
+    onRawNote: (bytes, stamp, rawStamp, dispatch, updated) => {
       const stamped = rawStamp === undefined ? {} : { timeStamp: rawStamp };
       if (lab === "review") return;
       const message = parseMessage(bytes);
@@ -3650,6 +4043,9 @@ function start(
       publish({
         kind: "midi",
         message,
+        midiDispatchMs: log.time(dispatch),
+        keyStateUpdatedMs:
+          updated === undefined ? undefined : log.time(updated),
         event: { t: log.time(stamp), data: [...bytes], ...stamped },
       });
     },

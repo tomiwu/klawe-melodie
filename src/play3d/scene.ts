@@ -22,6 +22,7 @@ import {
   type Intersection,
 } from "three";
 import { colourOf, isMiddleC } from "../notes/colours";
+import type { Camera } from "../world/camera";
 import { keyAt, pitchMm, type Key } from "../world/keys";
 import {
   keys as profile,
@@ -45,10 +46,10 @@ import {
   FRONT_HIT_Y,
   FRONT_TIME_SCALE,
   KEYBOARD_BACK_Z,
-  fitViewpoint,
   isCloudView,
   type Viewpoint,
 } from "./camera";
+import { createProjection, type Display } from "./projection";
 import { HIT_Z } from "./timing";
 import { buildRoom } from "./room";
 import { cloudLayer } from "./cloud";
@@ -76,6 +77,7 @@ const BLACK_HEIGHT = 0.6;
 export const BLACK_RISE = blackRise;
 const LANE_LENGTH = 70;
 export const SHADOW_MAP_SIZE = 2048;
+const FAST_SHADOW_MAP_SIZE = 1024;
 
 const LANE_CENTRE_Z = KEYBOARD_BACK_Z - 0.1 - LANE_LENGTH / 2;
 const BEVEL = 0.038;
@@ -109,7 +111,7 @@ export interface PlayScene {
   bars: () => BarInfo[];
   hand: () => HandState;
   pads: () => PadState[];
-  fit: (aspect: number) => void;
+  fit: (aspect: number, registered?: Camera) => Display;
   viewpoint: () => Viewpoint | "free";
   setViewpoint: (next: Viewpoint) => void;
   setFreeCamera: () => void;
@@ -364,6 +366,13 @@ function buildLights(): Object3D[] {
   ];
 }
 
+export function limitShadows(scene: Scene) {
+  for (const light of scene.children) {
+    if (light instanceof DirectionalLight && light.castShadow)
+      light.shadow.mapSize.clampScalar(1, FAST_SHADOW_MAP_SIZE);
+  }
+}
+
 export function keyOfHits(
   keys: ReadonlyMap<number, Object3D>,
   hits: readonly Pick<Intersection, "object">[],
@@ -410,6 +419,7 @@ function pickMaterial(
 export interface PlayOptions {
   makeCanvas?: () => CanvasSource;
   barPool?: BarPoolOptions;
+  fast?: boolean;
 }
 
 export function createPlayScene(options: PlayOptions = {}): PlayScene {
@@ -443,23 +453,18 @@ export function createPlayScene(options: PlayOptions = {}): PlayScene {
   const notes = new Group();
   notes.add(shared.track.hitLine, pool.group);
   scene.add(lanes.group, notes, ...buildLights());
+  if (options.fast) limitShadows(scene);
   const camera = new PerspectiveCamera(FOV, 1, 1, 600);
   const raycaster = new Raycaster();
   let current: Viewpoint | "free" = "top";
-  let lookAt = { x: centreX, y: 0, z: 0 };
+  const projection = createProjection(camera);
 
-  const fit = (aspect: number): void => {
-    camera.aspect = aspect;
-    if (current !== "free") {
-      const pose = fitViewpoint(current, aspect);
-      lookAt = { ...pose.target };
-      camera.fov = pose.fov;
-      camera.position.set(pose.position.x, pose.position.y, pose.position.z);
-      camera.lookAt(lookAt.x, lookAt.y, lookAt.z);
-    }
-    camera.updateProjectionMatrix();
-    camera.updateMatrixWorld(true);
-  };
+  const fit = (aspect: number, registered?: Camera) =>
+    projection.fit(
+      current,
+      aspect,
+      current === "matched" ? registered : undefined,
+    );
   fit(1);
 
   function showSurfaces() {
@@ -489,19 +494,24 @@ export function createPlayScene(options: PlayOptions = {}): PlayScene {
     showRoom();
   }
 
-  function standTrack(upright: boolean) {
-    notes.visible = !isCloudView(current);
-    lanes.group.visible = !upright && notes.visible;
-    skeleton.group.visible = current === "realistic";
-    showSurfaces();
-    showRoom();
+  function orientNotes(upright: boolean) {
     notes.rotation.x = upright ? Math.PI / 2 : 0;
-    notes.scale.set(1, upright ? -1 : 1, upright ? FRONT_TIME_SCALE : 1);
+    if (upright) notes.scale.set(1, -1, FRONT_TIME_SCALE);
+    else notes.scale.set(1, 1, 1);
     notes.position.set(
       0,
       upright ? FRONT_HIT_Y + HIT_Z * FRONT_TIME_SCALE : 0,
       upright ? KEYBOARD_BACK_Z - 0.1 : 0,
     );
+  }
+
+  function standTrack(upright: boolean) {
+    notes.visible = !isCloudView(current) && current !== "matched";
+    lanes.group.visible = !upright && notes.visible;
+    skeleton.group.visible = current === "realistic";
+    showSurfaces();
+    showRoom();
+    orientNotes(upright);
     for (const slot of pool.group.children) slot.scale.x = upright ? -1 : 1;
   }
 
@@ -563,6 +573,7 @@ export function createPlayScene(options: PlayOptions = {}): PlayScene {
   };
 
   const pick = (x: number, y: number): number | null => {
+    if (!projection.contains(x, y)) return null;
     scene.updateMatrixWorld(true);
     raycaster.setFromCamera(new Vector2(x, y), camera);
     return keyOfHits(
@@ -595,7 +606,7 @@ export function createPlayScene(options: PlayOptions = {}): PlayScene {
     viewpoint: () => current,
     setViewpoint,
     setFreeCamera,
-    target: () => ({ ...lookAt }),
+    target: projection.target,
     pick,
   };
 }

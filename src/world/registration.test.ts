@@ -143,16 +143,19 @@ it("uses three matched taps with tags and ignores blocked sticker scans", () => 
   for (const pitch of [60, 84, 72]) {
     send({
       kind: "camera",
+      captureId: seq,
       estimatedTime: false,
       frame: {
         atMs: seq,
         hands: [{ side: "R", score: 1, tips: [point(48), point(pitch)] }],
       },
     });
+    const captureId = seq - 1;
     const result = send({
       kind: "midi",
       event: { t: seq, data: [144, pitch, 90] },
     });
+    expect(result.captureId).toBe(captureId);
     expect(result.held[0]?.pitch).toBe(pitch);
     if (pitch === 72) expect(result.tagOffset?.dx).toBeCloseTo(3);
     send({ kind: "midi", event: { t: seq, data: [128, pitch, 0] } });

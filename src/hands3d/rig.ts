@@ -8,6 +8,7 @@ import {
   type Object3D,
 } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { tracePose } from "./anatomy";
 import { fingerChain } from "./contact";
 import { control, type HandControl } from "./controller";
 import {
@@ -282,7 +283,7 @@ type Chain = ReturnType<typeof fingerChain>;
 function traceHand(
   root: Group,
   chains: Chain[],
-  channels: HandControl,
+  channels: Pick<HandControl, "wrist" | "orientation">,
   measured: Vector3[][],
   contacts: (Contact | undefined)[],
   scale: number,
@@ -294,6 +295,41 @@ function traceHand(
   return chains.map((chain, i) =>
     chain.trace(measured[i] as Vector3[], contacts[i]),
   );
+}
+
+function teacherPress(
+  root: Group,
+  hand: Hand,
+  pads: Vector3[],
+  fusion: Fusion,
+) {
+  for (const [i, tip] of hand.tips.entries()) {
+    const contact = fusion.contact(tip);
+    if (!contact) continue;
+    const shift = new Vector3()
+      .subVectors(contact.point, pads[i] as Vector3)
+      .multiplyScalar(contact.weight);
+    root.position.add(shift);
+    root.updateMatrixWorld(true);
+    for (const pad of pads) pad.add(shift);
+    return;
+  }
+}
+
+function renderPose(
+  root: Group,
+  chains: Chain[],
+  hand: Hand,
+  palmArea: number,
+  state: RigState,
+) {
+  const channels = tracePose(hand);
+  const { widthMm, lengthMm } = hand.profile ?? defaultProportions;
+  const scale = Math.sqrt((widthMm * lengthMm) / palmArea);
+  const goals = traceHand(root, chains, channels, channels.measured, [], scale);
+  if (!state.trace && state.fusion)
+    teacherPress(root, hand, goals, state.fusion);
+  return result(hand.side, chains, goals);
 }
 
 function chainMiss(chain: Chain, target: Joint, pressed: boolean) {
@@ -539,6 +575,71 @@ export function bind(model: Object3D) {
     root.scale.setScalar(1);
     return [];
   }
+  function legacy(output: Output, hand: Hand, state: RigState) {
+    const contacts = hand.tips.map((t) => contactFor(t, output, state.fusion));
+    smooth = smoothResidual(
+      smooth,
+      predictHandResidual(hand, pressedPitches(output, side)),
+      LEARNED_RIG_PARAMS.temporalAlpha,
+    );
+    const residual = smooth;
+    const channels = control(
+      hand,
+      residual.thumbTuck,
+      residual.thumbCurl,
+      state.trace,
+    );
+    if (channels.measured && hand.profile) {
+      const { widthMm, lengthMm } = hand.profile;
+      const scale = Math.sqrt((widthMm * lengthMm) / palmArea);
+      const goals = traceHand(
+        root,
+        chains,
+        channels,
+        channels.measured,
+        contacts,
+        scale,
+      );
+      return result(side, chains, goals);
+    }
+    const targets = hand.tips.map((t, i) =>
+      target(t, i, residual, contacts[i]),
+    );
+    (chains[0] as Chain).configure(
+      thumbConfig({
+        ...residual,
+        thumbTuck: channels.thumb.tuck,
+        thumbCurl: channels.thumb.curl,
+      }),
+      thumbDirection(hand, channels.thumb.opposition),
+      hand.joints[1],
+      contacts[0]?.weight,
+      inwardBend(hand),
+    );
+    fit(
+      root,
+      chains,
+      hand,
+      targets,
+      contacts.map((c) => c !== undefined),
+      residual,
+      channels,
+    );
+    return result(side, chains, targets);
+  }
+  function drive(output: Output, hand: Hand, state: RigState) {
+    if (state.trace || "teacher" in hand) {
+      last = undefined;
+      return renderPose(root, chains, hand, palmArea, state);
+    }
+    if (last === output && !state.fusion) return pads;
+    last = output;
+    return legacy(output, hand, state);
+  }
+  function display(hand: Hand | undefined, visibility = 1) {
+    fade(visibility);
+    root.visible = shows(hand, visibility);
+  }
   return {
     root,
     side,
@@ -569,65 +670,9 @@ export function bind(model: Object3D) {
       }),
     apply: (output: Output | undefined, state: RigState = {}) => {
       const hand = output?.hands.find((h) => h.side === side);
-      const visibility = state.visibility ?? 1;
-      fade(visibility);
-      root.visible = shows(hand, visibility);
+      display(hand, state.visibility);
       if (!output || !hand || !root.visible) return clear();
-      if (last === output && !state.fusion && !state.trace) return pads;
-      const contacts = state.trace
-        ? []
-        : hand.tips.map((t) => contactFor(t, output, state.fusion));
-      smooth = smoothResidual(
-        smooth,
-        predictHandResidual(hand, pressedPitches(output, side)),
-        LEARNED_RIG_PARAMS.temporalAlpha,
-      );
-      const residual = smooth;
-      const channels = control(
-        hand,
-        residual.thumbTuck,
-        residual.thumbCurl,
-        state.trace,
-      );
-      last = state.trace ? undefined : output;
-      if (channels.measured && (hand.profile || state.trace)) {
-        const { widthMm, lengthMm } = hand.profile ?? defaultProportions;
-        const scale = Math.sqrt((widthMm * lengthMm) / palmArea);
-        const goals = traceHand(
-          root,
-          chains,
-          channels,
-          channels.measured,
-          contacts,
-          scale,
-        );
-        pads = result(side, chains, goals);
-        return pads;
-      }
-      const targets = hand.tips.map((t, i) =>
-        target(t, i, residual, contacts[i]),
-      );
-      (chains[0] as Chain).configure(
-        thumbConfig({
-          ...residual,
-          thumbTuck: channels.thumb.tuck,
-          thumbCurl: channels.thumb.curl,
-        }),
-        thumbDirection(hand, channels.thumb.opposition),
-        hand.joints[1],
-        contacts[0]?.weight,
-        inwardBend(hand),
-      );
-      fit(
-        root,
-        chains,
-        hand,
-        targets,
-        contacts.map((c) => c !== undefined),
-        residual,
-        channels,
-      );
-      pads = result(side, chains, targets);
+      pads = drive(output, hand, state);
       return pads;
     },
   };

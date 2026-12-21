@@ -397,3 +397,49 @@ it("uses the loopback binary endpoint without redirects", async () => {
     vi.unstubAllGlobals();
   }
 });
+
+async function cloudWith(filtering: boolean) {
+  const raster = scene();
+  const infer = vi.fn().mockResolvedValue(raster.inverse);
+  const store = videoObservations(
+    infer,
+    false,
+    () => 1000,
+    "full",
+    undefined,
+    undefined,
+    undefined,
+    () => filtering,
+  );
+  for (const atMs of [100, 300, 500, 700])
+    await store.submit(raster, { ...frame, atMs }, camera);
+  return store.read(camera, 1000);
+}
+
+it("keeps only raised hand points when the point filter is on", async () => {
+  const plain = await cloudWith(false);
+  const filtered = await cloudWith(true);
+  const heights = Array.from(
+    filtered?.positionsMm.filter((_, i) => i % 3 === 1) ?? [],
+  );
+  expect(filtered?.positionsMm.length).toBeGreaterThan(0);
+  expect(filtered?.positionsMm.length).toBeLessThan(
+    (plain?.positionsMm.length ?? 0) / 10,
+  );
+  expect(Math.min(...heights)).toBeGreaterThan(5);
+});
+
+it("omits pixels outside the keep mask", () => {
+  const raster = scene();
+  const keep = new Uint8Array(width * height);
+  keep[middle] = 1;
+  const cloud = pointCloud(
+    camera,
+    raster,
+    undefined,
+    undefined,
+    undefined,
+    keep,
+  );
+  expect(cloud?.positionsMm.length).toBe(3);
+});

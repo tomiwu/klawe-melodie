@@ -105,12 +105,54 @@ function motionRows({ motion, midi }: HandKpi) {
   ];
 }
 
+function latencyRows({ camera, pose, render, midi }: HandKpi) {
+  return [
+    "Latency in ms: p50 / p90 / p99 unless noted",
+    timing("Frame acquisition", camera.frameAcquireMs),
+    timing("Sample to processing start", camera.captureToStartMs),
+    timing("Worker queue", camera.queueMs),
+    timing("Detection", camera.detectMs, [20, 30, 38]),
+    timing("Raster", camera.rasterMs),
+    timing("Optical flow", camera.opticalFlowMs),
+    timing("Silhouette", camera.silhouetteMs),
+    timing("Other visual cues", camera.cueMs),
+    timing("Worker start to publish", camera.workerMs),
+    timing("Publish to main receipt", camera.transferMs),
+    timing("Sample to main receipt", camera.arrivalMs),
+    timing("Capture to publication", camera.captureToPublishMs, [25, 35]),
+    timing("Capture to fresh pose", pose.captureToPoseMs),
+    timing("Pose to first submission", pose.poseToSubmitMs),
+    timing("Sample to first submission", pose.sampleToSubmitMs),
+    timing("Capture to first submission", pose.captureToSubmitMs, [35]),
+    timing("Root solve", render.rootSolveMs),
+    timing("IK", render.ikMs),
+    timing("Prediction horizon", render.predictionHorizonMs),
+    timing("Mesh update", render.meshUpdateMs),
+    timing("Frame start to submission", render.frameToSubmitMs),
+    timing("GPU frame", render.gpuFrameMs),
+    row("GPU disjoint queries", render.gpuQueries, [render.gpuDisjointCount]),
+    row(
+      "MIDI dispatch to key p95",
+      midi.dispatchToKeyMs.n,
+      [midi.dispatchToKeyMs.p95],
+      [1],
+    ),
+    timing("MIDI key to assignment", midi.assignmentMs),
+  ];
+}
+
 export function table(data: HandKpi) {
-  const { camera, render } = data;
+  const { source, camera, pose, render } = data;
   return [
     "Metric                              n  Value                          Target                Result",
-    row("Camera FPS", camera.n, [camera.fps], [24], true),
-    row("Render FPS", render.n, [render.fps], [30], true),
+    row("Source FPS", source.n, [source.fps]),
+    row("Processed FPS", camera.n, [camera.fps], [24], true),
+    row("Fresh pose FPS", pose.n, [pose.fps], [29], true),
+    row("Mesh update FPS", render.meshUpdateMs.n, [render.meshUpdateFps]),
+    row("Render FPS", render.submissions || render.n, [render.fps], [55], true),
+    details("Camera settings (Hz)", camera.frameRates),
+    details("Timestamp sources", camera.timestampSources),
+    details("Delegates", camera.delegates),
     row(
       "At least 1 / 2 hands %",
       camera.n,
@@ -127,10 +169,7 @@ export function table(data: HandKpi) {
       true,
     ),
     details("Visibility", render.reasons),
-    "Latency in ms: p50 / p90 / p99",
-    timing("Capture to inference start", camera.captureToStartMs),
-    timing("Detection", camera.detectMs, [20, 30, 38]),
-    timing("Camera arrival", camera.arrivalMs, [40, 50]),
+    ...latencyRows(data),
     ...serviceRows(data),
     ...motionRows(data),
   ].join("\n");

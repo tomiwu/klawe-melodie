@@ -100,7 +100,7 @@ describe("camera distance", () => {
 describe("viewpoints", () => {
   const ASPECTS = [LANDSCAPE, PORTRAIT, 1, 4] as const;
 
-  it("lists the four play angles followed by both keyboard space views", () => {
+  it("offers camera matching alongside the existing presets", () => {
     expect(VIEWPOINTS).toEqual([
       "top",
       "player",
@@ -108,6 +108,7 @@ describe("viewpoints", () => {
       "front",
       "cloud",
       "realistic",
+      "matched",
     ]);
   });
 
@@ -116,6 +117,7 @@ describe("viewpoints", () => {
     (aspect) => {
       const pose = fitViewpoint("cloud", aspect);
       expect(fitViewpoint("realistic", aspect)).toEqual(pose);
+      expect(fitViewpoint("matched", aspect)).toEqual(pose);
       expect(elevationOf(pose)).toBeGreaterThan(40);
       expect(pose.position.z).toBeGreaterThan(pose.target.z);
       expect(pose.position.x).toBeLessThan(pose.target.x);

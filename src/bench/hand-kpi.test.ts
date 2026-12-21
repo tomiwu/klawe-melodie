@@ -8,6 +8,7 @@ import {
   readSession,
   type Hand,
   type Output,
+  type Sample,
 } from "../tracking/session";
 import { keyAt, pitchMm, toStage } from "../world/keys";
 import { handKpi } from "./hand-kpi";
@@ -58,6 +59,10 @@ function setup() {
   return {
     log,
     observe,
+    record(t: number, sample: Sample) {
+      now = t;
+      log.add(sample);
+    },
     read: () => readSession(JSON.stringify(log.session())),
   };
 }
@@ -82,6 +87,12 @@ it("measures camera samples once and keeps missing version 2 data distinct from 
     captureToStartMs: { p90: 4 },
     arrivalMs: { p99: 20 },
   });
+  expect(data.pose).toMatchObject({
+    n: 2,
+    fps: 25,
+    captureToPoseMs: { n: 2, p50: 20 },
+    captureToSubmitMs: { n: 0, p50: null },
+  });
   expect(data.render).toMatchObject({
     fps: 50,
     visiblePct: 50,
@@ -92,6 +103,220 @@ it("measures camera samples once and keeps missing version 2 data distinct from 
   expect(data.motion.landmarks.p95Mm).toBeCloseTo(2);
   expect(data.depth.ms.p50).toBeNull();
   expect(table(data)).toContain("Depth: N/A");
+});
+
+it("separates media cadence, unique observations, fresh poses, mesh updates and submissions", () => {
+  const ctx = setup();
+  const { log, read } = ctx;
+  const record = (...args: Parameters<typeof ctx.record>) => {
+    ctx.record(...args);
+  };
+  const video = {
+    kind: "videoFrame",
+    estimatedTime: false,
+    t: 0,
+    presentationMs: 4,
+    mediaTime: 12,
+    presentedFrames: 100,
+  } as const;
+  record(5, video);
+  const camera = {
+    kind: "camera",
+    captureId: 0,
+    sourceTimestampMs: 90000,
+    timestampSource: "capture",
+    frame: { atMs: 0, hands: [] },
+    estimatedTime: false,
+    presentedFrames: 100,
+    frameRate: 60,
+    frameAcquireMs: 1,
+    workerEnqueueMs: 6,
+    workerStartMs: 8,
+    delegate: "GPU",
+    detectMs: 7,
+    rasterMs: 0,
+    opticalFlowMs: 1,
+    silhouetteMs: 2,
+    cueMs: 1,
+    workerPublishMs: 19,
+    mainReceiveMs: 20,
+  } as const;
+  record(21, camera);
+  record(21, { kind: "mark", t: 21, text: "interleaved" });
+  record(22, { kind: "output", value: { ...output(0, hand()), captureId: 0 } });
+  record(23, { ...camera, detectMs: 999 });
+  record(24, {
+    kind: "output",
+    value: { ...output(24, hand(88)), captureId: 0 },
+  });
+  record(28, {
+    kind: "render",
+    t: 25,
+    pads: [],
+    poseCaptureId: 0,
+    predictionHorizonMs: 4,
+    rootSolveMs: 0.5,
+    ikMs: 0.75,
+    meshUpdateMs: 1,
+    renderSubmitMs: 28,
+    gpuFrameMs: 1.5,
+    gpuDisjoint: false,
+    profileVersion: "p1",
+    trackId: 42,
+  });
+  record(44, {
+    kind: "render",
+    t: 40,
+    pads: [],
+    poseCaptureId: 0,
+    meshUpdateMs: 2,
+    renderSubmitMs: 44,
+    gpuFrameMs: 999,
+    gpuDisjoint: true,
+  });
+  record(50, {
+    kind: "camera",
+    captureId: 1,
+    frame: { atMs: 40, hands: [] },
+    timestampSource: "presentation",
+    estimatedTime: true,
+    delegate: "CPU",
+  });
+  record(52, {
+    kind: "output",
+    value: { ...output(40, hand(2)), captureId: 1 },
+  });
+  record(60, {
+    kind: "render",
+    t: 57,
+    pads: [],
+    poseCaptureId: 1,
+    renderSubmitMs: 60,
+  });
+  record(72, {
+    kind: "camera",
+    captureId: 2,
+    frame: { atMs: 70, hands: [] },
+    timestampSource: "callback",
+    estimatedTime: true,
+  });
+  record(73, {
+    kind: "output",
+    value: { ...output(70, { ...hand(), state: "stale" }), captureId: 2 },
+  });
+  record(74, { kind: "render", t: 73, pads: [], poseCaptureId: 2 });
+  record(84, { kind: "render", t: 82, pads: [], renderSubmitMs: 84 });
+  record(100, { ...video, mediaTime: 12.1, presentedFrames: 106 });
+  log.stop();
+  const data = handKpi(read());
+  expect(data.source.fps).toBeCloseTo(60);
+  expect(data.camera).toMatchObject({
+    n: 3,
+    fps: 30,
+    frameRates: { 60: 1 },
+    delegates: { GPU: 1, CPU: 1 },
+    timestampSources: { capture: 1, presentation: 1, callback: 1 },
+    frameAcquireMs: { p50: 1 },
+    captureToStartMs: { p50: 8 },
+    queueMs: { p50: 2 },
+    detectMs: { n: 1, p50: 7 },
+    rasterMs: { p50: 0 },
+    opticalFlowMs: { p50: 1 },
+    silhouetteMs: { p50: 2 },
+    cueMs: { p50: 1 },
+    workerMs: { p50: 11 },
+    transferMs: { p50: 1 },
+    arrivalMs: { max: 20 },
+    captureToPublishMs: { n: 1, p50: 19 },
+  });
+  expect(data.pose).toMatchObject({
+    n: 2,
+    fps: 20,
+    captureToPoseMs: { n: 1, p50: 22 },
+    poseToSubmitMs: { n: 2, p50: 7 },
+    sampleToSubmitMs: { n: 2, p50: 24 },
+    captureToSubmitMs: { n: 1, p50: 28 },
+  });
+  expect(data.render).toMatchObject({
+    n: 5,
+    submissions: 4,
+    fps: 40,
+    meshUpdateFps: 20,
+    rootSolveMs: { p50: 0.5 },
+    ikMs: { p50: 0.75 },
+    predictionHorizonMs: { p50: 4 },
+    meshUpdateMs: { n: 2, p50: 1.5 },
+    frameToSubmitMs: { n: 4, p50: 3 },
+    gpuFrameMs: { n: 1, p50: 1.5 },
+    gpuDisjointCount: 1,
+  });
+  expect(data.motion.wrist.rmsMm).toBeCloseTo(2);
+  const text = table(data);
+  expect(text).toMatch(/Fresh pose FPS\s+2\s+20\.00\s+>= 29\s+FAIL/);
+  expect(text).toMatch(/Capture to first submission\s+1\s+28\.00/);
+  expect(text).toContain("Delegates: GPU=1, CPU=1");
+});
+
+it("rejects missing, unrelated, incomplete and out-of-order poses and duplicate legacy counters", () => {
+  const { log, read } = setup();
+  const camera = {
+    kind: "camera",
+    frame: { atMs: 10, hands: [] },
+    estimatedTime: true,
+  } as const;
+  log.add({ ...camera, presentedFrames: 3 });
+  log.add({ ...camera, presentedFrames: 3 });
+  log.add(camera);
+  log.add({ kind: "output", value: { ...output(10, hand()), captureId: 4 } });
+  log.add({ ...camera, captureId: 4 });
+  log.add({ ...camera, captureId: 5 });
+  log.add({ ...camera, captureId: 6 });
+  log.add({
+    kind: "output",
+    value: { ...output(10, { ...hand(), joints: [] }), captureId: 6 },
+  });
+  log.add({ ...camera, presentedFrames: 8 });
+  const data = handKpi({ ...read(), version: 1 });
+  expect(data.camera.n).toBe(6);
+  expect(data.camera.captureToPublishMs.n).toBe(0);
+  expect(data.pose).toMatchObject({ n: 0, fps: null });
+  expect(data.source.fps).toBeNull();
+  expect(data.render.gpuDisjointCount).toBeNull();
+});
+
+it("requires advancing media time and presentation counters to measure source FPS", () => {
+  const { log, read } = setup();
+  const start = {
+    kind: "videoFrame",
+    t: 0,
+    estimatedTime: true,
+    presentationMs: 0,
+    mediaTime: 10,
+    presentedFrames: 100,
+  } as const;
+  log.add(start);
+  expect(handKpi(read()).source.fps).toBeNull();
+  log.add({ ...start, t: 40, mediaTime: 10.04, presentedFrames: 1 });
+  expect(handKpi(read()).source.fps).toBeNull();
+});
+
+it("times dispatch to key at p95 separately from assignment and ignores invalid durations", () => {
+  const { log, read } = setup();
+  const event = { t: -10, data: [144, 60, 0] };
+  for (const keyStateUpdatedMs of [9, 10, 11]) {
+    log.add({
+      kind: "midi",
+      event,
+      midiDispatchMs: 10,
+      keyStateUpdatedMs,
+      assignmentCompletedMs: keyStateUpdatedMs + 4,
+    });
+  }
+  log.add({ kind: "midi", event, midiDispatchMs: 12 });
+  const data = handKpi(read());
+  expect(data.midi.dispatchToKeyMs).toMatchObject({ n: 2, p95: 0.95 });
+  expect(data.midi.assignmentMs).toMatchObject({ n: 3, p50: 4 });
+  expect(table(data)).toMatch(/MIDI dispatch to key p95\s+2\s+0\.95/);
 });
 
 it("summarizes both service modes, missing hands, failures and publication times", () => {

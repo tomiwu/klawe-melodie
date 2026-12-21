@@ -4,6 +4,7 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { expect, it } from "vitest";
 import { handSurface } from "../../test/support/hand-surface";
 import { handKey, type Joint, type Side } from "../camera/types";
+import { projectPose, solvePose } from "../hands3d/anatomy";
 import { bind } from "../hands3d/rig";
 import { handPipeline } from "../signal/pipeline";
 import type { Hand } from "../tracking/session";
@@ -85,12 +86,15 @@ it.each(handModes)(
   },
 );
 
-it("keeps traced joints on the measured pose despite surface and key offsets", async () => {
+it("keeps traced joints on the projected pose despite surface and key offsets", async () => {
   const data = new Uint8Array(readFileSync("public/hands/right.glb"));
   const rig = bind((await new GLTFLoader().parseAsync(data.buffer, "")).scene);
-  const { output, points } = handSurface(false, "open");
-  const hand = output.hands[0] as Hand;
-  hand.joints = points.map(toStage);
+  const { output, points: measured } = handSurface(false, "open");
+  const raw = output.hands[0] as Hand;
+  raw.joints = measured.map(toStage);
+  const hand = projectPose(raw, solvePose(raw));
+  output.hands = [hand];
+  const points = hand.joints.map((p) => new Vector3().copy(toWorld(p)));
   const smooth = handPipeline(() => false, undefined, true).update(output, 100);
   const layer = liveHands();
   const positionsMm = new Float32Array(22 * 3);

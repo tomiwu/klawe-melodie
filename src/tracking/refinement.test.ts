@@ -81,7 +81,7 @@ it("ignores a matched outlier, bounds a smaller error and does not learn from re
     ...press(65, 4.55),
     ...press(65, 4.25),
     camera([tip(3.5)], 300),
-    midi(65, 90, 500),
+    midi(65, 90, 700),
   ]);
   const baseline = outputs[8]?.calibration;
   expect(outputs[10]?.changes[0]?.reason).toBe("matched");

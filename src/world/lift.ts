@@ -7,6 +7,7 @@ import { backProject, ray, type Camera } from "./camera";
 import { board, keyContact, pitchMm, toStage } from "./keys";
 import { blendPose } from "./pose-blend";
 import { pixel } from "./registration";
+import { palmPose } from "./palm-pose";
 
 const keys = board();
 
@@ -83,7 +84,7 @@ export function liftJoint(
   return toStage(backProject(camera, uv, Math.max(0, y)));
 }
 
-export function lift(camera: Camera, h: TrackedHand, bone?: Proportions): Hand {
+function placed(camera: Camera, h: TrackedHand, bone?: Proportions) {
   const height = levels(camera, h, bone);
   const at = (p: Point, i: number) => {
     const uv = pixel(camera, p);
@@ -92,9 +93,30 @@ export function lift(camera: Camera, h: TrackedHand, bone?: Proportions): Hand {
     return { measured: liftJoint(camera, uv, y), under: base.midi };
   };
   const joints = (h.image ?? []).map((p, i) => at(p, i).measured);
+  return { joints, tips: h.tips.map((p, i) => at(p, 4 * (i + 1))) };
+}
+
+function rigid(camera: Camera, h: TrackedHand, profile: Proportions) {
+  const joints = palmPose(camera, h, profile);
+  if (!joints) return;
+  const tips = h.tips.map((_, i) => {
+    const measured = joints[4 * (i + 1)] as Hand["joints"][number];
+    return { measured, under: under(measured)?.midi ?? null };
+  });
+  return { joints, tips };
+}
+
+export function lift(
+  camera: Camera,
+  h: TrackedHand,
+  bone?: Proportions,
+  locked?: Proportions,
+): Hand {
+  const { joints, tips: points } =
+    (locked && rigid(camera, h, locked)) ?? placed(camera, h, bone);
   const side = sideOf(joints, h.side);
-  const tips = h.tips.map((p, i) => ({
-    ...at(p, 4 * (i + 1)),
+  const tips = points.map((p, i) => ({
+    ...p,
     side,
     finger: (i + 1) as Id["finger"],
   }));

@@ -38,7 +38,8 @@ export function movedBeyond(
 
 export function createOrbit(options: OrbitOptions): Orbit {
   const { camera, element, scene } = options;
-  const controls = new OrbitControls(camera, element);
+  const controls = new OrbitControls(camera.clone(), element);
+  controls.object = camera;
   controls.enableDamping = true;
   controls.dampingFactor = DAMPING;
   controls.enableZoom = true;
@@ -51,12 +52,13 @@ export function createOrbit(options: OrbitOptions): Orbit {
   const starts = new Map<number, { x: number; y: number }>();
 
   const syncTarget = (): void => {
+    controls.enabled = scene.viewpoint() !== "matched";
     const target = scene.target();
     controls.target.set(target.x, target.y, target.z);
   };
 
   const enterFree = (): void => {
-    if (scene.viewpoint() === "free") return;
+    if (!controls.enabled || scene.viewpoint() === "free") return;
     scene.setFreeCamera();
     options.onFree();
   };

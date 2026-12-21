@@ -150,6 +150,34 @@ describe("createFingerCheck", () => {
     expect(fake.state.detects).toBeLessThanOrEqual(12);
   });
 
+  it("buffers pushed frames without polling and ignores a previous run", async () => {
+    const fake = fakeSource(() => frameOf(0));
+    let publish: (frame: HandFrame) => void = () => undefined;
+    fake.source.subscribe = (emit) => {
+      publish = emit;
+    };
+    const test = setup(() => Promise.resolve(fake.source));
+    test.check.start(range);
+    await flush();
+    expect(test.check.closest?.(0)).toBeNull();
+    const frame = frameOf(16, handWith("R", 2, calibration.low.point));
+    publish(frame);
+    expect(test.check.closest?.(17)).toEqual(frame);
+    expect(test.last()?.dots).toHaveLength(5);
+    test.check.press(60, null, 17);
+    expect(test.last()?.message).toBe(pl.camera.calibrateHigh);
+    expect(test.liveTimers()).toBe(0);
+    expect(fake.state.detects).toBe(0);
+    const stale = publish;
+    test.check.stop();
+    expect(fake.state.closed).toBe(1);
+    test.check.start(range);
+    await flush();
+    stale(frame);
+    expect(test.check.closest?.(17)).toBeNull();
+    expect(test.last()?.dots).toEqual([]);
+  });
+
   it("lowers the rate when a frame takes long", async () => {
     const fake = fakeSource(() => frameOf(0), 150);
     const test = setup(() => Promise.resolve(fake.source));

@@ -40,6 +40,8 @@ function setup(
   stored: Record<string, string> = {},
   debug = false,
   check: FingerCheck = noCheck,
+  onRawNote?: Parameters<typeof createApp>[0]["onRawNote"],
+  browserOnly = false,
 ) {
   const clock = fakeTime();
   const fetches: { url: string; init: RequestInit | undefined }[] = [];
@@ -89,6 +91,8 @@ function setup(
   const toasts: string[] = [];
   const hostCommands: string[] = [];
   const app = createApp({
+    onRawNote,
+    browserOnly,
     onToast: (text) => toasts.push(text),
     onControl: (command) => hostCommands.push(command),
     requestMidi,
@@ -141,11 +145,53 @@ function setup(
   };
 }
 
+it("updates the keyboard and game before assigning the original MIDI stamp", async () => {
+  const input = fakeInput();
+  const order: string[] = [];
+  const check = {
+    ...noCheck,
+    press: (note: number, expected: unknown, stamp: number) => {
+      order.push(`check ${String(stamp)}`);
+    },
+  };
+  const test = setup(
+    fakeAccess([input], []),
+    {},
+    false,
+    check,
+    (_, stamp, raw, dispatch, updated) => {
+      expect([stamp, raw, dispatch, updated]).toEqual([17, 17, 20, 20]);
+      expect(test.notes).toHaveLength(1);
+      expect(test.indexes.length).toBeGreaterThan(1);
+      order.push("assign");
+    },
+  );
+  await test.app.start("cicha-noc");
+  test.at(20);
+  input.onmidimessage?.({ data: Uint8Array.of(144, 60, 80), timeStamp: 17 });
+  expect(order).toEqual(["assign", "check 17"]);
+});
+
 const connected = () => {
   const output = fakeOutput();
   const access = fakeAccess([fakeInput()], [output]);
   return { access, output };
 };
+
+it("does not send note requests during browser-only play", async () => {
+  const { app, bus, fetches } = setup(
+    null,
+    {},
+    false,
+    noCheck,
+    undefined,
+    true,
+  );
+  await app.start("cicha-noc");
+  app.setTree(true);
+  bus.emit({ type: "noteOn", note: 67, velocity: 90 });
+  expect(fetches).toEqual([]);
+});
 
 describe("app start", () => {
   it("opens a known song in 3D without saving the view preference", async () => {
