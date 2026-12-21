@@ -1,0 +1,193 @@
+import type { Camera } from "./camera";
+import {
+  eachPixel,
+  type PixelCloud,
+  type PointCloud,
+  type Raster,
+} from "./point-cloud";
+import { poseDelta } from "./solver";
+
+export const stableFrames = 3;
+const maxWeight = 24;
+const distanceMm = 18;
+const channelLimit = 24;
+
+function grid(camera: Camera, { width, height }: PixelCloud) {
+  const size = width * height;
+  return {
+    camera,
+    width,
+    height,
+    weight: new Uint8Array(size),
+    positions: new Float32Array(size * 3),
+    colors: new Float32Array(size * 3),
+  };
+}
+
+type Grid = ReturnType<typeof grid>;
+
+export function cameraMoved(base: Camera, camera: Camera) {
+  const delta = poseDelta(base, camera);
+  return (
+    base.mirrored !== camera.mirrored || delta.mm > 15 || delta.degrees > 2
+  );
+}
+
+function matches(map: Grid, i: number, cloud: PixelCloud, offset: number) {
+  let squared = 0;
+  for (let c = 0; c < 3; c++) {
+    const j = 3 * i + c;
+    const k = offset + c;
+    const change = Number(cloud.rgb[k]) - Number(map.colors[j]);
+    if (Math.abs(change) > channelLimit) return false;
+    squared += (Number(cloud.positionsMm[k]) - Number(map.positions[j])) ** 2;
+  }
+  return squared <= distanceMm ** 2;
+}
+
+function foreground(map: Grid, i: number, cloud: PixelCloud, offset: number) {
+  const { x, y, z } = map.camera.center;
+  const range = (points: Float32Array, at: number) =>
+    Math.hypot(
+      Number(points[at]) - x,
+      Number(points[at + 1]) - y,
+      Number(points[at + 2]) - z,
+    );
+  return range(map.positions, 3 * i) - range(cloud.positionsMm, offset) > 35;
+}
+
+function nextWeight(map: Grid, i: number, cloud: PixelCloud, offset: number) {
+  const weight = Number(map.weight[i]);
+  if (!weight) return 1;
+  if (matches(map, i, cloud, offset)) return Math.min(weight + 1, maxWeight);
+  if (weight >= stableFrames || foreground(map, i, cloud, offset)) return 0;
+  return 1;
+}
+
+function refine(map: Grid, i: number, cloud: PixelCloud, offset: number) {
+  const weight = nextWeight(map, i, cloud, offset);
+  if (!weight) return false;
+  map.weight[i] = weight;
+  for (let c = 0; c < 3; c++) {
+    const j = 3 * i + c;
+    const k = offset + c;
+    const p = Number(map.positions[j]);
+    const color = Number(map.colors[j]);
+    map.positions[j] = p + (Number(cloud.positionsMm[k]) - p) / weight;
+    map.colors[j] = color + (Number(cloud.rgb[k]) - color) / weight;
+  }
+  return weight >= stableFrames;
+}
+
+function skip(map: Grid, i: number) {
+  if (Number(map.weight[i]) < stableFrames) map.weight[i] = 0;
+}
+
+function savedPoints(map: Grid): PointCloud | undefined {
+  const positions = new Float32Array(map.positions.length);
+  const rgb = new Uint8Array(positions.length);
+  let end = 0;
+  map.weight.forEach((weight, i) => {
+    if (weight < stableFrames) return;
+    for (let c = 0; c < 3; c++) {
+      positions[end] = Number(map.positions[3 * i + c]);
+      rgb[end++] = Math.round(Number(map.colors[3 * i + c]));
+    }
+  });
+  if (!end) return;
+  return {
+    positionsMm: positions.subarray(0, end),
+    rgb: rgb.subarray(0, end),
+    heightAt: () => undefined,
+  };
+}
+
+function merge(
+  map: Grid,
+  cloud: PixelCloud,
+  mask?: Uint8Array,
+  saved?: PointCloud,
+) {
+  const capacity = cloud.positionsMm.length + map.positions.length;
+  const positions = new Float32Array(capacity);
+  const rgb = new Uint8Array(capacity);
+  let end = 0;
+  function add(i: number) {
+    const offset = Number(cloud.offsets[i]);
+    if (offset < 0) {
+      skip(map, i);
+      return;
+    }
+    if (mask?.[i]) skip(map, i);
+    else if (isBackground(i, offset)) return;
+    for (let c = 0; c < 3; c++) {
+      positions[end] = Number(cloud.positionsMm[offset + c]);
+      rgb[end++] = Number(cloud.rgb[offset + c]);
+    }
+  }
+  function isBackground(i: number, offset: number) {
+    if (!cloud.rect) return refine(map, i, cloud, offset);
+    const stable = Number(map.weight[i]) >= stableFrames;
+    return stable && matches(map, i, cloud, offset);
+  }
+  eachPixel(cloud, add, cloud.rect);
+  const background = cloud.rect ? saved : savedPoints(map);
+  if (background) {
+    positions.set(background.positionsMm, end);
+    rgb.set(background.rgb, end);
+    end += background.rgb.length;
+  }
+  return {
+    background,
+    combined: {
+      positionsMm: positions.subarray(0, end),
+      rgb: rgb.subarray(0, end),
+      heightAt: cloud.heightAt,
+      surfaceAt: cloud.surfaceAt,
+    },
+  };
+}
+
+export function environmentCloud() {
+  let map: Grid | undefined;
+  let background: PointCloud | undefined;
+  let learned = false;
+  function reset() {
+    map = undefined;
+    background = undefined;
+    learned = false;
+  }
+  function changed(camera: Camera, size: Pick<Raster, "width" | "height">) {
+    if (!map) return false;
+    return (
+      cameraMoved(map.camera, camera) ||
+      map.width !== size.width ||
+      map.height !== size.height
+    );
+  }
+  function miss() {
+    const current = map;
+    current?.weight.forEach((_, i) => {
+      skip(current, i);
+    });
+  }
+  function update(camera: Camera, cloud: PixelCloud, mask?: Uint8Array) {
+    if (!map || changed(camera, cloud)) {
+      reset();
+      map = grid(camera, cloud);
+    }
+    const result = merge(map, cloud, mask, background);
+    background = result.background;
+    if (background && background.rgb.length >= cloud.rgb.length / 4)
+      learned = true;
+    return result.combined;
+  }
+  return {
+    update,
+    reset,
+    changed,
+    miss,
+    learned: () => learned,
+    background: () => background,
+  };
+}

@@ -38,9 +38,10 @@ import {
   depthOptions,
   depthGradient,
   depthPixels,
+  depthRefresh,
   fixtureDepth,
 } from "./play3d/depth-map";
-import { alignDepth } from "./world/alignment";
+import { environmentCloud } from "./world/environment-cloud";
 import { board } from "./world/keys";
 import type { PointCloud } from "./world/point-cloud";
 import { expectedFrom, type ScorePrior } from "./tracking/score-prior";
@@ -85,7 +86,7 @@ import type { createWorldView } from "./world/view";
 import type { Offset } from "./world/tags";
 import { guide, protocols, targetKeys, type Task } from "./tracking/protocol";
 import { keyboardMap, type Pose } from "./hands3d/retarget";
-import type { Detection } from "./camera/detect";
+import { hasKeyboard, imagePoint, type Detection } from "./camera/detect";
 import { driftMonitor, moved } from "./camera/drift";
 import {
   createFingerCheck,
@@ -150,12 +151,13 @@ vision.sync(signals.state());
 function makeObservations(
   infer?: Parameters<typeof videoObservations>[0],
   debugFlag?: boolean,
+  mode?: Parameters<typeof videoObservations>[3],
 ) {
-  const next = videoObservations(infer, debugFlag);
+  const next = videoObservations(infer, debugFlag, undefined, mode);
   next.setActive(signals.isOn("depthModel"));
   return next;
 }
-let observations = makeObservations();
+let observations = makeObservations(undefined, undefined, depthRefresh(query));
 signals.subscribe((state) => {
   observations.setActive(state.depthModel);
   vision.sync(state);
@@ -365,8 +367,34 @@ function signalPanel(
   toolbar.append(group);
 }
 
+function refreshControl() {
+  const ui = pl.play3d;
+  const group = document.createElement("div");
+  group.className = "depth-refresh";
+  group.setAttribute("role", "group");
+  group.setAttribute("aria-label", ui.depthRefresh);
+  group.append(makeText("span", "refresh-label", ui.depthRefresh));
+  const options = (["auto", "full"] as const).map((mode) => {
+    const button = makeText("button", `refresh-${mode}`, ui.refresh[mode]);
+    button.addEventListener("click", () => {
+      observations.setRefreshMode(mode);
+      update();
+    });
+    group.append(button);
+    return { button, mode };
+  });
+  function update() {
+    const active = observations.refreshMode();
+    for (const { button, mode } of options)
+      button.setAttribute("aria-pressed", String(active === mode));
+  }
+  update();
+  return group;
+}
+
 function depthPanel(container: HTMLElement, toolbar: HTMLElement) {
   const ui = pl.play3d;
+  const preview = synthetic || (!localCloud && initialView === "realistic");
   const button = makeText("button", "depth", ui.depth);
   const panel = document.createElement("figure");
   panel.className = "depth-map";
@@ -374,7 +402,7 @@ function depthPanel(container: HTMLElement, toolbar: HTMLElement) {
   const status = makeText(
     "p",
     "depth-status",
-    localCloud || synthetic ? ui.depthWaiting : ui.depthSetup,
+    localCloud || preview ? ui.depthWaiting : ui.depthSetup,
   );
   const canvas = document.createElement("canvas");
   canvas.setAttribute("role", "img");
@@ -387,6 +415,7 @@ function depthPanel(container: HTMLElement, toolbar: HTMLElement) {
   panel.append(caption, status);
   toolbar.append(button);
   let previous: DepthMap | undefined;
+  let previousMode = observations.refreshMode();
   let example: DepthMap | undefined;
   let loading = false;
   function show(on: boolean) {
@@ -396,7 +425,7 @@ function depthPanel(container: HTMLElement, toolbar: HTMLElement) {
       return;
     }
     container.append(panel);
-    if (!synthetic || example || loading) return;
+    if (!preview || example || loading) return;
     loading = true;
     void fixtureDepth()
       .then((map) => {
@@ -416,22 +445,24 @@ function depthPanel(container: HTMLElement, toolbar: HTMLElement) {
   return (live: DepthMap | undefined, enabled: boolean) => {
     panel.hidden = !enabled;
     if (!enabled || !panel.isConnected || !context) return;
-    const map = synthetic ? example : live;
-    if (previous === map) return;
+    const map = preview ? example : live;
+    const mode = observations.refreshMode();
+    if (previous === map && previousMode === mode) return;
     previous = map;
+    previousMode = mode;
     if (!map) {
       caption.textContent = ui.depthModel;
       panel.replaceChildren(caption, status);
       return;
     }
     if (!canvas.isConnected) {
-      caption.textContent = `${ui.depthModel} · ${synthetic ? ui.depthExample : ui.depthLive}`;
+      caption.textContent = `${ui.depthModel} · ${preview ? ui.depthExample : ui.depthLive}`;
       canvas.width = map.width;
       canvas.height = map.height;
       panel.replaceChildren(caption, canvas, legend);
     }
     context.putImageData(
-      new ImageData(depthPixels(map), map.width, map.height),
+      new ImageData(depthPixels(map, mode), map.width, map.height),
       0,
       0,
     );
@@ -490,6 +521,7 @@ async function loadPlayView(
     const layer = scene.cloud;
     const generated = completionLayer(debug);
     scene.scene.add(generated.points);
+    const fixtureEnvironment = environmentCloud();
     let fixture: PointCloud | undefined;
     let sampled: AlignedHand[] = [];
     let sampledKeys = "";
@@ -572,9 +604,11 @@ async function loadPlayView(
           hands.length !== sampled.length ||
           pressed.join() !== sampledKeys
         ) {
+          if (pressed.join() !== sampledKeys) fixtureEnvironment.reset();
           fixture = cloudFixture(
             visible.map((rig) => rig.root),
             keys(),
+            fixtureEnvironment,
           );
           sampled = hands;
           sampledKeys = pressed.join();
@@ -614,7 +648,9 @@ async function loadPlayView(
       const cloud = observations.read(camera, now);
       const output = replay3d.active()
         ? replay3d.output()
-        : alignDepth(source, cloud, observations.reference(now));
+        : live
+          ? observations.align(source, now)
+          : source;
       const smooth = calm.update(
         output,
         replay3d.active() ? replay3d.time() : now,
@@ -809,6 +845,7 @@ async function loadPlayView(
     }
     const updateDepth = debug ? depthPanel(container, overlays) : undefined;
     signalPanel(toolbar, overlays, parsedSignals.panel);
+    overlays.append(refreshControl());
     toolbar.append(status, hint);
     showCloud(cloudVisible);
     showPressed(scene.viewpoint());
@@ -1342,6 +1379,7 @@ function display(output: Output, kind: Entry["kind"]) {
   present();
 }
 function resetDetection() {
+  observations.reset();
   detected = undefined;
   frames.clear();
   present();
@@ -1354,6 +1392,8 @@ function resetDetection() {
 function publish(sample: Sample) {
   const entry = log.add(sample);
   if (isInput(entry)) {
+    if (entry.kind === "reset" || entry.kind === "resetOffset")
+      observations.reset();
     detected = detect(entry);
     if (detected.tagOffset !== tagOffset) {
       tagOffset = detected.tagOffset;
@@ -2569,7 +2609,11 @@ async function openSource(
     if (callbacks) video.requestVideoFrameCallback(timestamp);
     const landmarker = await createLandmarker();
     const capture = videoRaster();
-    observations = makeObservations(localCloud ? inferDepth : undefined, debug);
+    observations = makeObservations(
+      localCloud ? inferDepth : undefined,
+      debug,
+      observations.refreshMode(),
+    );
     let sampleStart = 0;
     return {
       schedule: callbacks
@@ -2629,7 +2673,12 @@ async function openSource(
       close: () => {
         cues.reset();
         vision.reset();
-        observations = makeObservations();
+        observations.reset();
+        observations = makeObservations(
+          undefined,
+          undefined,
+          observations.refreshMode(),
+        );
         landmarker.close();
         release();
       },
@@ -2730,7 +2779,7 @@ function buildCameraPanel(
     }),
   });
   function guidance() {
-    if (detected?.poseSource === "aruco") return "good";
+    if (detected?.registered || hasKeyboard(last)) return "good";
     return last?.guidance ?? "missing";
   }
   function controls(on: boolean) {
@@ -2741,7 +2790,7 @@ function buildCameraPanel(
   }
   function finish(use: boolean) {
     accepted = use;
-    baseline = last?.found || last?.tags?.length ? last : null;
+    baseline = hasKeyboard(last) || last?.tags?.length ? last : null;
     due = 0;
     controls(false);
     resetHands();
@@ -2787,10 +2836,13 @@ function buildCameraPanel(
   function warning() {
     if (detected?.poseSource === "aruco") return "";
     if (!ready) return prompt;
+    if (detected?.registered) return "";
     if (far) return pl.camera.adjust;
     if (!last) return "";
-    if (last.guidance !== "good") return pl.camera.guidance[last.guidance];
-    return baseline && moved(baseline, last) ? pl.camera.adjust : "";
+    if (!hasKeyboard(last)) return pl.camera.guidance[last.guidance];
+    return baseline?.found && last.found && moved(baseline, last)
+      ? pl.camera.adjust
+      : "";
   }
   function scan() {
     if (
@@ -2887,8 +2939,10 @@ function buildCameraPanel(
       context.clearRect(0, 0, CAMERA_WIDTH, CAMERA_HEIGHT);
       if (setup && last?.found) {
         context.beginPath();
-        for (const p of last.corners)
-          context.lineTo(p.x, (p.y * CAMERA_HEIGHT) / last.height);
+        for (const p of last.corners) {
+          const uv = imagePoint(last, p);
+          context.lineTo(uv.x * CAMERA_WIDTH, uv.y * CAMERA_HEIGHT);
+        }
         context.closePath();
         context.strokeStyle = "#36ff77";
         context.lineWidth = 2;

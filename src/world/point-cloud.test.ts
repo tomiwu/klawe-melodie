@@ -5,8 +5,8 @@ import { cloudLayer } from "../play3d/cloud";
 import type { Output } from "../tracking/session";
 import { alignDepth } from "./alignment";
 import { backProject, nominal, project } from "./camera";
-import { pitchMm, toStage } from "./keys";
-import { palmColor, pointCloud, surfaceCue } from "./point-cloud";
+import { toStage } from "./keys";
+import { palmColor, pointCloud } from "./point-cloud";
 
 const width = 259;
 const height = 147;
@@ -32,6 +32,13 @@ function scene(mirrored = true) {
   }
   rgba.set([180, 93, 16, 255], 4 * middle);
   return { rgba, inverse, width, height };
+}
+
+function centerCrop(inverse: Float32Array) {
+  return Float32Array.from({ length: 42 * 42 }, (_, i) => {
+    const row = 52 + Math.floor(i / 42);
+    return Number(inverse[row * width + 108 + (i % 42)]);
+  });
 }
 
 it.each([true, false])(
@@ -95,7 +102,141 @@ it("rejects malformed, flat or inverted depth and unreliable colors", () => {
   expect(palmColor(raster, image)).toBe(0xb45d10);
 });
 
-it("uses bounded height evidence only on registered frames and keeps MIDI intact", () => {
+it("includes the nearby room but clips distant points and uses only clear key anchors", () => {
+  const raster = scene();
+  const corner = { x: 0.5 / width, y: 0.5 / height };
+  const p = backProject(camera, { x: 0.5, y: 0.5 }, 0);
+  expect(p.x).toBeLessThan(-500);
+  expect(pointCloud(camera, raster)?.heightAt(corner)).toBeCloseTo(0, 0);
+  raster.inverse[0] = -0.69;
+  expect(pointCloud(camera, raster)?.heightAt(corner)).toBeUndefined();
+  const covered = new Uint8Array(width * height).fill(1);
+  expect(pointCloud(camera, raster, covered)).toBeUndefined();
+});
+
+it("shows only the environment if a live depth request fails or expires", async () => {
+  const raster = scene();
+  const infer = vi.fn().mockResolvedValue(raster.inverse);
+  const store = videoObservations(infer, false, () => 1000);
+  for (const atMs of [100, 300, 500])
+    await store.submit(raster, { atMs, hands: [] }, camera);
+  raster.rgba[4 * middle] = 222;
+  infer.mockResolvedValueOnce(centerCrop(raster.inverse));
+  await store.submit(raster, { ...frame, atMs: 700 }, camera);
+  const cloud = store.read(camera, 1000);
+  expect(cloud?.rgb.includes(222)).toBe(true);
+  expect(cloud?.rgb.includes(180)).toBe(true);
+  expect(store.read(camera, 4001)?.rgb.includes(222)).toBe(false);
+  infer.mockRejectedValueOnce(Error());
+  await store.submit(raster, { ...frame, atMs: 900 }, camera);
+  const saved = store.read(camera, 1100);
+  expect(saved?.rgb.includes(180)).toBe(true);
+  expect(saved?.rgb.includes(222)).toBe(false);
+  expect(saved?.heightAt(center)).toBeUndefined();
+  const next = { ...camera, center: { ...camera.center, z: -470 } };
+  infer.mockResolvedValueOnce(new Float32Array(width * height));
+  await store.submit(raster, { ...frame, atMs: 1100 }, next);
+  expect(store.read(next, 1200)).toBeUndefined();
+  expect(store.read(camera, 1200)).toBeUndefined();
+});
+
+it("projects only the crop and resets immediately after a move", async () => {
+  const raster = scene();
+  const infer = vi.fn().mockResolvedValue(raster.inverse);
+  const store = videoObservations(infer, true, () => 500);
+  for (const atMs of [0, 180, 360])
+    await store.submit(raster, { atMs, hands: [] }, camera);
+  const crop = centerCrop(raster.inverse).map((v) => v * 2 + 1);
+  infer.mockResolvedValueOnce(crop);
+  await store.submit(raster, { ...frame, atMs: 420 }, camera);
+  expect(infer).toHaveBeenLastCalledWith(
+    expect.objectContaining({ width: 42, height: 42 }),
+  );
+  const cloud = store.read(camera, 500);
+  expect(cloud?.heightAt(center)).toBeCloseTo(40, 0);
+  expect(cloud?.heightAt({ x: 0.1, y: 0.1 })).toBeUndefined();
+  expect(store.depth(500)?.roi?.width).toBeCloseTo(42 / width);
+  expect(store.depth(500)?.inverse).toHaveLength(width * height);
+  const moved = { ...camera, center: { ...camera.center, x: 20 } };
+  await store.submit(raster, { ...frame, atMs: 421 }, moved);
+  expect(infer).toHaveBeenLastCalledWith(raster);
+  expect(store.depth(500)?.roi).toBeUndefined();
+  await store.submit(raster, { ...frame, atMs: 481 }, moved);
+  expect(infer).toHaveBeenCalledTimes(5);
+  store.setRefreshMode("full");
+  expect(store.refreshMode()).toBe("full");
+  await store.submit(raster, { ...frame, atMs: 482 }, moved);
+  expect(infer).toHaveBeenCalledTimes(6);
+});
+
+it.each([400, 404])(
+  "retries a rejected crop as a full frame after HTTP %i",
+  async (status) => {
+    const raster = scene();
+    const post = vi.fn((url: string) => {
+      const response = url.includes("?")
+        ? new Response(null, { status })
+        : new Response(raster.inverse.buffer);
+      return Promise.resolve(response);
+    });
+    vi.stubGlobal("fetch", post);
+    try {
+      const store = videoObservations(inferDepth, true, () => 600);
+      for (const atMs of [0, 180, 360, 420, 480, 600])
+        await store.submit(raster, { ...frame, atMs }, camera);
+      const url = "http://127.0.0.1:8765/depth";
+      expect(post.mock.calls.map(([address]) => address)).toEqual([
+        url,
+        url,
+        url,
+        `${url}?width=42&height=42`,
+        url,
+        url,
+      ]);
+      expect(store.status(camera, 600)).toBe("ready");
+      expect(store.depth(600)?.roi).toBeUndefined();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
+it("discards an in-flight result on reset and permits immediate capture", async () => {
+  const raster = scene();
+  const infer = vi.fn().mockResolvedValue(raster.inverse);
+  const store = videoObservations(infer, true, () => 100);
+  const pending = store.submit(raster, frame, camera);
+  store.reset();
+  await pending;
+  expect(store.read(camera, 100)).toBeUndefined();
+  expect(store.depth(100)).toBeUndefined();
+  expect(store.color("L")).toBeUndefined();
+  await store.submit(raster, frame, camera);
+  expect(store.read(camera, 100)?.heightAt(center)).toBeCloseTo(40, 0);
+  store.reset();
+  expect(store.read(camera, 100)).toBeUndefined();
+});
+
+it("keeps the latest hands across small registered adjustments but rejects a pending frame after a move", async () => {
+  const raster = scene();
+  const infer = vi.fn().mockResolvedValue(raster.inverse);
+  const store = videoObservations(infer, false, () => 3200);
+  const pending = store.submit(raster, frame, camera);
+  const next = { ...camera, center: { ...camera.center, x: 17 } };
+  infer.mockRejectedValueOnce(Error());
+  await store.submit(raster, frame, next);
+  await pending;
+  expect(store.read(next, 100)).toBeUndefined();
+  expect(store.status(next, 100)).toBe("unavailable");
+  await store.submit(raster, { ...frame, atMs: 3200 }, next);
+  const latest = store.read(next, 3200);
+  expect(latest).toBeDefined();
+  const adjusted = { ...next, center: { ...next.center, x: 18 } };
+  await store.submit(raster, { ...frame, atMs: 3210 }, adjusted);
+  expect(store.read(adjusted, 3200)).toBe(latest);
+});
+
+it("rejects a single foreground pixel and keeps MIDI intact", () => {
   const cloud = pointCloud(camera, scene());
   const p = toStage(backProject(camera, { x: width / 2, y: height / 2 }, 0));
   const output: Output = {
@@ -121,27 +262,9 @@ it("uses bounded height evidence only on registered frames and keeps MIDI intact
   expect(alignDepth(output, undefined)).toBe(output);
   const next = alignDepth(output, cloud);
   expect(alignDepth(output, cloud, frame)).toEqual(output);
-  const matched = {
-    ...frame,
-    hands: frame.hands.map((h) => ({ ...h, side: "R" as const })),
-  };
-  expect(alignDepth(output, cloud, matched)).toEqual(next);
-  const moved = {
-    ...matched,
-    hands: matched.hands.map((h) => ({
-      ...h,
-      image: image.map((p) => ({ ...p, x: 0.65 })),
-    })),
-  };
-  expect(alignDepth(output, cloud, moved)).toEqual(output);
   expect(next?.held).toBe(output.held);
-  const hand = next?.hands[0];
-  expect(hand?.tips[0]?.measured.y).toBeCloseTo((0.35 * 28) / pitchMm, 1);
-  expect(hand?.joints[0]?.z).toBeLessThan(p.z);
-  expect(surfaceCue(0, 140, 10)).toBeCloseTo(0.7 * pitchMm);
-  expect(surfaceCue(10, undefined, 10)).toBe(10);
-  expect(surfaceCue(10, 200, 10)).toBe(10);
-  expect(surfaceCue(10, 3, 10)).toBe(10);
+  expect(cloud?.surfaceAt?.(center)).toBeUndefined();
+  expect(next).toBe(output);
 });
 
 it("keeps a slow result for three seconds after inference for the same camera", async () => {
@@ -161,8 +284,6 @@ it("keeps a slow result for three seconds after inference for the same camera", 
   expect(store.read(camera, 1300)?.heightAt(center)).toBeCloseTo(40, 0);
   expect(store.status(camera, 4300)).toBe("ready");
   expect(store.status(camera, 4301)).toBe("waiting");
-  expect(store.reference(200)).toBeUndefined();
-  expect(store.reference(400)).toEqual(frame);
   expect(store.color("L")).toBe(0xb45d10);
   expect(store.read({ ...camera }, now)).toBeUndefined();
   expect(store.read(camera, 1299)).toBeUndefined();

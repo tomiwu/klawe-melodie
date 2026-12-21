@@ -32,14 +32,45 @@ function error(camera: Camera, { world, pixel }: Pair) {
   return p.depth > 0 ? Math.hypot(pixel.x - p.x, pixel.y - p.y) : Infinity;
 }
 
+function validCenter({ x, y, z }: Joint) {
+  return y > 40 && Math.hypot(x, y, z) < 3000;
+}
+
 function plausible(camera: Camera, pairs: readonly Pair[]) {
-  const { x, y, z } = camera.center;
   return (
-    y > 0 &&
-    z < 0 &&
-    Math.hypot(x, y, z) < 2000 &&
+    validCenter(camera.center) &&
     pairs.every((pair) => Number.isFinite(error(camera, pair)))
   );
+}
+
+function viewpoints(camera: Camera) {
+  const aim = (
+    x: number,
+    y: number,
+    z: number,
+    yaw = Math.atan2(-x, -68 - z),
+  ) => ({
+    ...camera,
+    center: { x, y, z },
+    angles: { x: Math.atan2(y, Math.hypot(x, z + 68)), y: yaw, z: 0 },
+  });
+  return [
+    aim(0, 360, -490),
+    aim(0, 600, -68, 0),
+    aim(0, 600, -68, Math.PI),
+    aim(0, 600, -68, Math.PI / 2),
+    aim(0, 600, -68, -Math.PI / 2),
+    aim(0, 360, 420, Math.PI),
+    aim(0, 550, 350, Math.PI),
+    aim(0, 180, 500, Math.PI),
+    aim(-550, 350, -68),
+    aim(550, 350, -68),
+    aim(0, 180, -640),
+    aim(-360, 450, -428),
+    aim(360, 450, -428),
+    aim(-360, 450, 292),
+    aim(360, 450, 292),
+  ];
 }
 
 function probes(camera: Camera) {
@@ -71,6 +102,9 @@ function equations(
       accumulate(rows, row, weight);
     }
   }
+  const roll = rows[5];
+  if (roll && Math.abs(Math.cos(camera.angles.x)) < 1e-4)
+    roll[5] = Number(roll[5]) + 1e-8;
   return rows;
 }
 
@@ -143,7 +177,8 @@ function step(camera: Camera, pairs: readonly Pair[], online: boolean) {
   const trial = estimate(camera, pairs);
   if (!trial) return camera;
   const { delta, cutoff } = trial;
-  if (online && !supported(move(camera, delta, false), pairs, tolerance * 2))
+  if (!online) return descend(camera, pairs, delta, cutoff);
+  if (!supported(move(camera, delta, false), pairs, tolerance * 2))
     return camera;
   const next = move(camera, delta, online);
   return improves(camera, next, pairs, cutoff) ? next : camera;
@@ -168,15 +203,52 @@ function score(c: Camera, pairs: readonly Pair[], cutoff: number) {
   );
 }
 
-export function fitPose(camera: Camera, pairs: readonly Pair[]): Camera {
-  if (!plausible(camera, pairs)) return camera;
+function robustFit(camera: Camera, pairs: readonly Pair[]) {
   let pose = camera;
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; i < 24; i++) {
     const next = step(pose, pairs, false);
     if (next === pose) break;
     pose = next;
   }
-  return supported(pose, pairs, tolerance) ? { ...pose } : camera;
+  if (supported(pose, pairs, tolerance)) return { ...pose };
+}
+
+function bestFit(
+  seeds: Camera[],
+  pairs: readonly Pair[],
+  fit: (seed: Camera) => Camera | undefined,
+  first?: Camera,
+) {
+  let best = first;
+  const merit = (pose?: Camera) => (pose ? score(pose, pairs, tolerance) : -1);
+  let support = merit(first);
+  for (const seed of seeds) {
+    if (support >= pairs.length - 1e-10) break;
+    const candidate = fit(seed);
+    const value = merit(candidate);
+    if (value > support) {
+      best = candidate;
+      support = value;
+    }
+  }
+  return best;
+}
+
+function search(
+  camera: Camera,
+  pairs: readonly Pair[],
+  fit: (seed: Camera) => Camera | undefined,
+) {
+  const attempt = (seed: Camera) =>
+    plausible(seed, pairs) ? fit(seed) : undefined;
+  const first = attempt(camera);
+  if (first && pairs.every((p) => error(camera, p) <= tolerance)) return first;
+  return bestFit(viewpoints(camera), pairs, attempt, first);
+}
+
+export function fitPose(camera: Camera, pairs: readonly Pair[]): Camera {
+  if (!validCenter(camera.center) || !spread(pairs)) return camera;
+  return search(camera, pairs, (seed) => robustFit(seed, pairs)) ?? camera;
 }
 
 export function refinePose(camera: Camera, pairs: readonly Pair[]): Camera {
@@ -190,19 +262,26 @@ function correction(camera: Camera, pairs: readonly Pair[], yawOnly: boolean) {
   return delta;
 }
 
-function loss(camera: Camera, pairs: readonly Pair[]) {
+function loss(camera: Camera, pairs: readonly Pair[], cutoff?: number) {
+  if (cutoff) return -score(camera, pairs, cutoff);
   return pairs.reduce((sum, p) => sum + error(camera, p) ** 2, 0);
 }
 
-function descend(camera: Camera, pairs: readonly Pair[], delta: number[]) {
-  const before = loss(camera, pairs);
+function descend(
+  camera: Camera,
+  pairs: readonly Pair[],
+  delta: number[],
+  cutoff?: number,
+) {
+  const before = loss(camera, pairs, cutoff);
   for (let scale = 1; scale >= 1 / 32; scale /= 2) {
     const next = move(
       camera,
       delta.map((v) => v * scale),
       false,
     );
-    if (plausible(next, pairs) && loss(next, pairs) < before) return next;
+    if (plausible(next, pairs) && loss(next, pairs, cutoff) < before)
+      return next;
   }
   return camera;
 }
@@ -225,10 +304,14 @@ export function fitRigid(
   pairs: readonly Pair[],
   yawOnly = false,
 ) {
-  if (!plausible(camera, pairs)) return;
-  const pose = iterate(camera, pairs, yawOnly);
-  if (pose && pairs.every((pair) => error(pose, pair) <= tolerance))
-    return pose;
+  const fit = (seed: Camera) => {
+    const pose = iterate(seed, pairs, yawOnly);
+    if (pose && pairs.every((pair) => error(pose, pair) <= tolerance))
+      return pose;
+  };
+  if (!validCenter(camera.center)) return;
+  if (yawOnly) return plausible(camera, pairs) ? fit(camera) : undefined;
+  return search(camera, pairs, fit);
 }
 
 export function poseDelta(current: Camera, next: Camera) {

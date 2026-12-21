@@ -12,10 +12,37 @@ export interface DepthFrame extends Raster {
   inverse: Float32Array;
 }
 
+export interface PixelRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+export function eachPixel(
+  frame: Pick<Raster, "width" | "height">,
+  visit: (i: number) => void,
+  rect?: PixelRect,
+) {
+  const { left, top, width, height } = rect ?? { ...frame, left: 0, top: 0 };
+  for (let y = top; y < top + height; y++) {
+    const start = y * frame.width + left;
+    for (let i = start; i < start + width; i++) visit(i);
+  }
+}
+
 export interface PointCloud {
   positionsMm: Float32Array;
   rgb: Uint8Array;
   heightAt: (uv: Point) => number | undefined;
+  surfaceAt?: (uv: Point) => number | undefined;
+}
+
+export interface PixelCloud extends PointCloud {
+  width: number;
+  height: number;
+  offsets: Int32Array;
+  rect?: PixelRect;
 }
 
 function index(frame: Raster, uv: Point) {
@@ -43,37 +70,63 @@ function pixel(camera: Camera, frame: Raster, i: number) {
   };
 }
 
-function samples(camera: Camera, frame: DepthFrame) {
+function samples(camera: Camera, frame: DepthFrame, mask?: Uint8Array) {
+  const seen = new Set<number>();
   return anchors.flatMap((p) => {
     const { x, y, depth } = project(camera, p);
+    if (!(depth > 0)) return [];
     const at = index(frame, { x: x / camera.width, y: y / camera.height });
-    const value = frame.inverse[at];
-    if (!(depth > 0) || !Number.isFinite(value)) return [];
+    if (at < 0 || seen.has(at) || mask?.[at]) return [];
+    seen.add(at);
+    const value = Number(frame.inverse[at]);
+    if (!Number.isFinite(value)) return [];
     const sample = backProject(camera, pixel(camera, frame, at), p.y);
-    return [{ q: 1 / project(camera, sample).depth, value: value as number }];
+    const q = 1 / project(camera, sample).depth;
+    return q > 0 ? [{ q, value, height: p.y }] : [];
   });
 }
 
-function robustGain(pairs: ReturnType<typeof samples>) {
+type Samples = ReturnType<typeof samples>;
+
+function robustGain(pairs: Samples, spread: number) {
   const slopes: number[] = [];
   for (const a of pairs) {
     for (const b of pairs) {
-      if (b.q - a.q > 0.01 * a.q)
+      if (b.q - a.q > spread * a.q)
         slopes.push((b.value - a.value) / (b.q - a.q));
     }
   }
-  return slopes.length < 10 ? NaN : median(slopes);
+  return slopes.length < Math.min(10, pairs.length) ? NaN : median(slopes);
 }
 
-function calibrate(camera: Camera, frame: DepthFrame) {
-  const pairs = samples(camera, frame);
-  const gain = robustGain(pairs);
+function shallowGain(pairs: Samples, distance: number) {
+  const white = pairs.filter((p) => p.height === 0);
+  const slope = robustGain(white, 0.001);
+  const measured = slope > 0 ? slope : robustGain(pairs, 0.003);
+  const level = Math.abs(median(pairs.map((p) => p.value)));
+  const scale = level * distance;
+  if (measured >= scale / 4 && measured <= scale * 4) return measured;
+  return scale;
+}
+
+function estimateGain(pairs: Samples) {
+  const depths = pairs.map((p) => 1 / p.q);
+  const distance = median(depths);
+  const spread = Math.max(...depths) - Math.min(...depths);
+  if (spread < 0.04 * distance) return shallowGain(pairs, distance);
+  return robustGain(pairs, 0.01);
+}
+
+function calibrate(camera: Camera, frame: DepthFrame, mask?: Uint8Array) {
+  const pairs = samples(camera, frame, mask);
+  if (pairs.length < 5) return;
+  const gain = estimateGain(pairs);
   if (!(gain > 0)) return;
   const bias = median(pairs.map((p) => p.value - gain * p.q));
   const error = median(
     pairs.map((p) => Math.abs(gain / (p.value - bias) - 1 / p.q)),
   );
-  if (!(error < pitchMm)) return;
+  if (!(error < 2.5 * pitchMm)) return;
   return (value: number) => gain / (value - bias);
 }
 
@@ -89,56 +142,89 @@ function projection(camera: Camera, frame: DepthFrame) {
 
 function inBounds(p: Joint) {
   return (
-    Math.abs(p.x) < 21 * pitchMm &&
-    Math.abs(p.z) < 12 * pitchMm &&
-    Math.abs(p.y) < 8 * pitchMm
+    Math.abs(p.x) <= 1200 &&
+    p.z >= -1200 &&
+    p.z <= 900 &&
+    p.y >= -350 &&
+    p.y <= 900
   );
+}
+
+function handSurface(
+  frame: Raster,
+  offsets: Int32Array,
+  positions: Float32Array,
+  mask?: Uint8Array,
+) {
+  return (uv: Point) => {
+    const heights: number[] = [];
+    for (let y = -1; y <= 1; y++)
+      for (let x = -1; x <= 1; x++) {
+        const i = index(frame, {
+          x: uv.x + x / frame.width,
+          y: uv.y + y / frame.height,
+        });
+        if (mask && !mask[i]) continue;
+        const offset = offsets[i] ?? -1;
+        if (offset < 0) continue;
+        const h = Number(positions[offset + 1]);
+        if (h > 13 && h < 240) heights.push(h);
+      }
+    if (heights.length >= 3) return median(heights);
+  };
 }
 
 export function pointCloud(
   camera: Camera,
   frame: DepthFrame,
-): PointCloud | undefined {
+  mask?: Uint8Array,
+  crop?: { rect: PixelRect; depthOf: (value: number) => number },
+) {
   const size = frame.width * frame.height;
   if (frame.inverse.length !== size || frame.rgba.length !== 4 * size) return;
-  const depthOf = calibrate(camera, frame);
+  const depthOf = crop?.depthOf ?? calibrate(camera, frame, mask);
   if (!depthOf) return;
+  return projectCloud(camera, frame, depthOf, mask, crop?.rect);
+}
+
+function projectCloud(
+  camera: Camera,
+  frame: DepthFrame,
+  depthOf: (value: number) => number,
+  mask?: Uint8Array,
+  rect?: PixelRect,
+): PixelCloud & { depthOf: typeof depthOf } {
   const point = projection(camera, frame);
-  const positions = new Float32Array(size * 3);
-  const colors = new Uint8Array(size * 3);
-  const heights = new Float32Array(size).fill(NaN);
+  const area = rect ?? frame;
+  const positions = new Float32Array(area.width * area.height * 3);
+  const colors = new Uint8Array(positions.length);
+  const offsets = new Int32Array(frame.width * frame.height).fill(-1);
   let count = 0;
-  frame.inverse.forEach((value, i) => {
-    const depth = depthOf(value);
+  function add(i: number) {
+    const depth = depthOf(Number(frame.inverse[i]));
     if (!(depth > 0)) return;
     const p = point(i, depth);
     if (!inBounds(p)) return;
-    heights[i] = p.y;
+    offsets[i] = count;
     positions.set([p.x, p.y, p.z], count);
     colors.set(frame.rgba.subarray(i * 4, i * 4 + 3), count);
     count += 3;
-  });
+  }
+  eachPixel(frame, add, rect);
   return {
+    rect,
+    depthOf,
+    width: frame.width,
+    height: frame.height,
+    offsets,
     positionsMm: positions.subarray(0, count),
     rgb: colors.subarray(0, count),
+    surfaceAt: handSurface(frame, offsets, positions, mask),
     heightAt(uv) {
-      const height = heights[index(frame, uv)];
-      return Number.isFinite(height) ? height : undefined;
+      const offset = offsets[index(frame, uv)] ?? -1;
+      return offset < 0 ? undefined : positions[offset + 1];
     },
   };
-}
-
-export function surfaceCue(
-  base: number,
-  height: number | undefined,
-  thickness: number,
-) {
-  if (height === undefined || height < thickness || height > 150) return base;
-  const offset = Math.max(
-    -pitchMm,
-    Math.min(2 * pitchMm, height - thickness - base),
-  );
-  return base + 0.35 * offset;
 }
 
 export function palmColor(frame: Raster, image: readonly Point[]) {

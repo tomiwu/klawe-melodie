@@ -56,7 +56,7 @@ export function locate(
   );
   if (!pairs.length) return;
   const pose = fitRigid(camera, pairs);
-  if (pose && pose.center.z < -136.8) return { pose, pairs };
+  if (pose) return { pose, pairs };
 }
 
 export function bounded(offset?: Offset) {

@@ -21,6 +21,7 @@ import { knuckles, nails, tint } from "./skin";
 import type { Hand, Id, Output, Tip } from "../tracking/session";
 import type { Joint, Side } from "../camera/types";
 import { blackRise } from "../play3d/keyboard";
+import { pitchMm } from "../world/keys";
 import { mix, type Contact, type Fusion } from "../signal/midi-fusion";
 
 function orient(joints: Bone[], pivot: Group, model: Object3D) {
@@ -35,7 +36,13 @@ function orient(joints: Bone[], pivot: Group, model: Object3D) {
   const knuckleSpread = Math.abs(at(21) - at(6));
   pivot.scale.setScalar(2.0 / knuckleSpread);
   pivot.updateMatrixWorld(true);
-  return { bones, left };
+  const point = (i: number) =>
+    (bones[i] as Bone).getWorldPosition(new Vector3());
+  const palmArea =
+    point(6).distanceTo(point(21)) *
+    point(0).distanceTo(point(11)) *
+    pitchMm ** 2;
+  return { bones, left, palmArea };
 }
 
 type Triple = [number, number, number];
@@ -267,6 +274,23 @@ function tilt(residual: Residual) {
 
 type Chain = ReturnType<typeof fingerChain>;
 
+function traceHand(
+  root: Group,
+  chains: Chain[],
+  channels: HandControl,
+  measured: Vector3[][],
+  contacts: (Contact | undefined)[],
+  scale: number,
+) {
+  root.scale.setScalar(scale);
+  root.position.copy(channels.wrist);
+  root.quaternion.copy(channels.orientation);
+  root.updateMatrixWorld(true);
+  return chains.map((chain, i) =>
+    chain.trace(measured[i] as Vector3[], contacts[i]),
+  );
+}
+
 function chainMiss(chain: Chain, target: Joint, pressed: boolean) {
   const pad = chain.pad();
   return pressed ? pad.distanceTo(target) : Math.max(0, FREE_FLOOR - pad.y);
@@ -484,7 +508,7 @@ export function bind(model: Object3D) {
   mesh.castShadow = true;
   mesh.receiveShadow = true;
   mesh.frustumCulled = false;
-  const { bones, left } = orient(mesh.skeleton.bones, pivot, model);
+  const { bones, left, palmArea } = orient(mesh.skeleton.bones, pivot, model);
   const side: Side = left ? "L" : "R";
   taper(mesh);
   lengthen(model);
@@ -555,6 +579,21 @@ export function bind(model: Object3D) {
       );
       const residual = smooth;
       const channels = control(hand, residual.thumbTuck, residual.thumbCurl);
+      last = output;
+      if (channels.measured && hand.profile) {
+        const { widthMm, lengthMm } = hand.profile;
+        const scale = Math.sqrt((widthMm * lengthMm) / palmArea);
+        const goals = traceHand(
+          root,
+          chains,
+          channels,
+          channels.measured,
+          contacts,
+          scale,
+        );
+        pads = result(side, chains, goals);
+        return pads;
+      }
       const targets = hand.tips.map((t, i) =>
         target(t, i, residual, contacts[i]),
       );
@@ -578,7 +617,6 @@ export function bind(model: Object3D) {
         residual,
         channels,
       );
-      last = output;
       pads = result(side, chains, targets);
       return pads;
     },

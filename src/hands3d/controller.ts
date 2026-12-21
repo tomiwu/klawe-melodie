@@ -1,13 +1,16 @@
 import { Quaternion, Vector3 } from "three";
+import type { Joint } from "../camera/types";
 import type { Hand } from "../tracking/session";
 import { pitchMm } from "../world/keys";
 import { clamp, coupled, LIMITS } from "./kinematics";
 import { palm } from "./palm";
+import { proportions } from "./scan";
 
 export type Digit = { flexion: number; splay: number };
 export type HandControl = {
   wrist: Vector3;
   orientation: Quaternion;
+  measured?: Vector3[][];
   fingers: [Digit, Digit, Digit, Digit];
   thumb: { opposition: number; tuck: number; curl: number };
   arch: number;
@@ -45,13 +48,41 @@ function thumbAngle(hand: Hand) {
   return base && tip ? Math.atan2(tip.x - base.x, base.z - tip.z) : 0;
 }
 
+function measuredChains(hand: Hand, wrist: Vector3) {
+  if (!hand.cloudAnchored || !hand.profile) return;
+  const size = proportions(hand.joints, pitchMm);
+  if (!size) return;
+  const profile = hand.profile;
+  const width = profile.widthMm / size.widthMm;
+  const length = profile.lengthMm / size.lengthMm;
+  const middle = hand.joints[9] as Joint;
+  const center = wrist.clone().lerp(middle, length);
+  return profile.fingersMm.map((mm, i) => {
+    const start = i * 4 + 1;
+    const base = hand.joints[start] as Joint;
+    const anchor = new Vector3()
+      .subVectors(base, middle)
+      .multiplyScalar(width)
+      .add(center);
+    const ratio = mm / (size.fingersMm[i] as number);
+    return hand.joints
+      .slice(start, start + 4)
+      .map((p) =>
+        new Vector3().subVectors(p, base).multiplyScalar(ratio).add(anchor),
+      );
+  });
+}
+
 export function control(hand: Hand, tuck: number, curl: number): HandControl {
-  const wrist = hand.joints[0];
+  const wrist = new Vector3();
+  if (hand.joints[0]) wrist.copy(hand.joints[0]);
+  const measured = measuredChains(hand, wrist);
   const height = knuckle(hand, 2).y;
   const outer = (knuckle(hand, 1).y + knuckle(hand, 4).y) / 2;
   return {
-    wrist: wrist ? new Vector3().copy(wrist) : new Vector3(),
-    orientation: palm(hand.joints),
+    wrist,
+    measured,
+    orientation: palm(hand.joints, measured ? hand.side : undefined),
     fingers: [digit(hand, 1), digit(hand, 2), digit(hand, 3), digit(hand, 4)],
     thumb: { opposition: thumbAngle(hand), tuck, curl },
     arch: clamp(height - outer, [-0.1, 0.25]),

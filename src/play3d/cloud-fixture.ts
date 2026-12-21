@@ -3,41 +3,98 @@ import type { Joint } from "../camera/types";
 import { vertex } from "../hands3d/contact";
 import { colourOf } from "../notes/colours";
 import { nominal, project } from "../world/camera";
+import { environmentCloud, stableFrames } from "../world/environment-cloud";
 import { board, keyPatches, pitchMm, toWorld, type Key } from "../world/keys";
-import { pointCloud } from "../world/point-cloud";
+import { pointCloud, type DepthFrame } from "../world/point-cloud";
 
-export function cloudFixture(roots: Object3D[], keys = board()) {
-  const camera = {
-    ...nominal(360, 204),
-    center: { x: 0, y: 560, z: 390 },
-    angles: { x: Math.PI - 0.97, y: 0, z: 0 },
-  };
-  const { width, height } = camera;
-  const inverse = new Float32Array(width * height).fill(NaN);
-  const rgba = new Uint8ClampedArray(4 * width * height);
-  function sample(p: Joint, color: number[]) {
+type Sample = (p: Joint, color: number[]) => void;
+
+const camera = {
+  ...nominal(360, 204),
+  center: { x: 0, y: 560, z: 390 },
+  angles: { x: Math.PI - 0.97, y: 0, z: 0 },
+};
+const trim = [108, 132, 153, 255];
+const body = [46, 66, 91, 255];
+
+function desk(sample: Sample) {
+  for (let z = -390; z <= 145; z += 1.5) {
+    const grain = 5 * Math.sin(z * 0.61) + 3 * Math.sin(z * 0.14);
+    const wood = [97 + grain, 69 + grain, 59 + grain, 255];
+    for (let x = -600; x <= 600; x += 1.5) sample({ x, y: -58, z }, wood);
+  }
+}
+
+function casing(sample: Sample) {
+  for (let x = -441; x <= 441; x += 2) {
+    const front = Math.abs(x) <= 410 ? -138 : 0;
+    for (let z = -222; z <= front; z += 2) sample({ x, y: 13, z }, body);
+    for (let y = -56; y < -2; y += 2) sample({ x, y, z: 2 }, body);
+    sample({ x, y: -2, z: 2 }, trim);
+  }
+}
+
+function sampler(
+  { width, height, inverse, rgba }: DepthFrame,
+  mask?: Uint8Array,
+): Sample {
+  return (p, color) => {
     const { x, y, depth } = project(camera, p);
     if (x < 0 || x >= width || y < 0 || y >= height) return;
     const i = Math.floor(y) * width + Math.floor(x);
     const value = 1000 / depth - 1;
     if ((inverse[i] as number) >= value) return;
     inverse[i] = value;
+    if (mask) mask[i] = 1;
     rgba.set(color, 4 * i);
-  }
-  sampleKeys(keys, sample);
+  };
+}
+
+function surroundings() {
+  const { width, height } = camera;
+  const inverse = new Float32Array(width * height).fill(NaN);
+  const rgba = new Uint8ClampedArray(4 * width * height);
+  const sample = sampler({ width, height, inverse, rgba });
+  desk(sample);
+  casing(sample);
+  return { width, height, inverse, rgba };
+}
+
+let room: DepthFrame | undefined;
+
+function sampleHands(roots: Object3D[], sample: Sample) {
   for (const root of roots) {
     const skin = root.getObjectByProperty("isSkinnedMesh", true) as
       SkinnedMesh | undefined;
     if (!(skin instanceof SkinnedMesh)) continue;
     sampleSkin(skin, sample);
   }
-  return pointCloud(camera, { width, height, inverse, rgba });
 }
 
-function sampleSkin(
-  skin: SkinnedMesh,
-  sample: (p: Joint, color: number[]) => void,
+export function cloudFixture(
+  roots: Object3D[],
+  keys = board(),
+  environment = environmentCloud(),
 ) {
+  room ??= surroundings();
+  const frame = {
+    ...room,
+    inverse: room.inverse.slice(),
+    rgba: room.rgba.slice(),
+  };
+  sampleKeys(keys, sampler(frame));
+  if (!environment.background()) {
+    const clear = pointCloud(camera, frame);
+    if (!clear) return;
+    for (let i = 0; i < stableFrames; i++) environment.update(camera, clear);
+  }
+  const mask = new Uint8Array(frame.inverse.length);
+  sampleHands(roots, sampler(frame, mask));
+  const pixels = pointCloud(camera, frame, mask);
+  return pixels && environment.update(camera, pixels, mask);
+}
+
+function sampleSkin(skin: SkinnedMesh, sample: Sample) {
   const index = skin.geometry.index;
   const positions = Array.from(
     { length: skin.geometry.getAttribute("position").count },
@@ -81,10 +138,7 @@ function keyColor(key: Key) {
       : top;
 }
 
-function sampleKeys(
-  keys: readonly Key[],
-  sample: (p: Joint, color: number[]) => void,
-) {
+function sampleKeys(keys: readonly Key[], sample: Sample) {
   for (const key of keys) {
     const color = keyColor(key);
     for (const patch of keyPatches(key))

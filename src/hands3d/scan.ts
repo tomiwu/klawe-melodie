@@ -10,12 +10,16 @@ function within(value: number, low: number, high: number) {
   return value >= low && value <= high;
 }
 
-function measure(points: readonly Joint[]): Proportions | undefined {
+export function proportions(
+  points: readonly Joint[],
+  unitMm: number,
+  requireOpen = false,
+): Proportions | undefined {
   if (points.length !== 21) return;
   const mm = (a: number, b: number) => {
     const p = points[a] as Joint;
     const q = points[b] as Joint;
-    return 1000 * Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z);
+    return unitMm * Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z);
   };
   const length = (i: number) =>
     mm(i, i + 1) + mm(i + 1, i + 2) + mm(i + 2, i + 3);
@@ -28,25 +32,53 @@ function measure(points: readonly Joint[]): Proportions | undefined {
     length(13),
     length(17),
   ] as const;
-  if (!within(widthMm, 25, 85)) return;
-  if (!within(lengthMm, 35, 125)) return;
-  const open = fingersMm.every(
-    (v, i) => within(v, 25, 115) && mm(4 * i + 1, 4 * i + 4) > 0.88 * v,
+  if (!within(widthMm, 25, 120)) return;
+  if (!within(lengthMm, 35, 140)) return;
+  const valid = fingersMm.every(
+    (v, i) =>
+      within(v, 20, 135) &&
+      (!requireOpen || mm(4 * i + 1, 4 * i + 4) > 0.88 * v),
   );
-  if (open) return { widthMm, lengthMm, fingersMm };
+  if (valid) return { widthMm, lengthMm, fingersMm };
 }
 
-function middle(samples: Proportions[]) {
-  const median = (read: (p: Proportions) => number) =>
-    samples.map(read).sort((a, b) => a - b)[
+function middle(samples: Proportions[], previous?: Proportions) {
+  const median = (read: (p: Proportions) => number) => {
+    const next = samples.map(read).sort((a, b) => a - b)[
       Math.floor(samples.length / 2)
     ] as number;
+    return previous ? read(previous) * 0.75 + next * 0.25 : next;
+  };
   const finger = (i: number) => median((p) => p.fingersMm[i] as number);
   return {
     widthMm: median((p) => p.widthMm),
     lengthMm: median((p) => p.lengthMm),
     fingersMm: [finger(0), finger(1), finger(2), finger(3), finger(4)],
   } as const;
+}
+
+export function liveSize() {
+  const samples: Proportions[] = [];
+  let profile: Proportions | undefined;
+  let last: object | number | undefined;
+  let calibrated = false;
+  return (
+    sample: Proportions | undefined,
+    frame: object | number,
+    cloud: boolean,
+  ) => {
+    if (!sample || frame === last || (calibrated && !cloud)) return profile;
+    if (cloud && !calibrated) {
+      samples.length = 0;
+      profile = undefined;
+      calibrated = true;
+    }
+    last = frame;
+    samples.push(sample);
+    if (samples.length > 7) samples.shift();
+    profile = middle(samples, profile);
+    return profile;
+  };
 }
 
 export function handScan() {
@@ -67,7 +99,7 @@ export function handScan() {
       lock();
       return;
     }
-    const sample = measure(hand.world ?? []);
+    const sample = proportions(hand.world ?? [], 1000, true);
     if (sample) samples[side].push(sample);
   }
   return {

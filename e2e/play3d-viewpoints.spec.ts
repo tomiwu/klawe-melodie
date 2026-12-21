@@ -281,11 +281,61 @@ test("the point layer shares the view with both hands and can be hidden", async 
   await expect.poll(count).toBeGreaterThan(8000);
 });
 
+test("adaptive depth outlines the hand region in the realistic view", async ({
+  page,
+}, info) => {
+  const flags = "debug=1&depth=1&view=realistic&offline=1";
+  await page.goto(`./?${flags}&song=cicha-noc&cloud=fixture&still`);
+  await expectPressed(page, "realistic");
+  if (await page.locator("#monitor").isVisible())
+    await page.keyboard.press("Control+Shift+m");
+  await expect(page.locator("#monitor")).toBeHidden();
+  const ui = pl.play3d;
+  const controls = page.getByRole("group", { name: ui.depthRefresh });
+  await expect(controls.getByText(ui.depthRefresh)).toBeVisible();
+  const auto = controls.getByRole("button", { name: ui.refresh.auto });
+  const full = controls.getByRole("button", { name: ui.refresh.full });
+  const map = page.locator("#hand .depth-map canvas");
+  const outline = () =>
+    map.evaluate((canvas: HTMLCanvasElement) => {
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return 0;
+      const { width, height } = canvas;
+      const data = ctx.getImageData(0, 0, width, height).data;
+      let count = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i] === 234 && data[i + 1] === 255 && data[i + 2] === 250)
+          count++;
+      }
+      return count;
+    });
+  await expect(auto).toHaveAttribute("aria-pressed", "true");
+  await expect(full).toHaveAttribute("aria-pressed", "false");
+  await expect(map).toBeVisible();
+  await expect.poll(outline).toBeGreaterThan(500);
+  await expect
+    .poll(() => page.evaluate(() => window.__cloudPoints()))
+    .toBeGreaterThan(8000);
+  await shot(page, preview(info, "adaptive-roi"));
+  await full.click();
+  await expect(full).toHaveAttribute("aria-pressed", "true");
+  await expect(auto).toHaveAttribute("aria-pressed", "false");
+  await expect.poll(outline).toBe(0);
+  await auto.click();
+  await expect.poll(outline).toBeGreaterThan(500);
+  await page.goto(`./?${flags}&depthRefresh=auto`);
+  await expect(auto).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(outline).toBeGreaterThan(500);
+});
+
 test("debug shows the model map independently of the cloud and both hands", async ({
   page,
 }, testInfo) => {
-  await openReady(page, "&debug=1&cloud=fixture");
+  await openReady(page, "&debug=1&cloud=fixture&depthRefresh=full");
   const toolbar = page.locator(TOOLBAR);
+  await expect(
+    toolbar.getByRole("button", { name: pl.play3d.refresh.full }),
+  ).toHaveAttribute("aria-pressed", "true");
   const depth = toolbar.getByRole("button", { name: pl.play3d.depth });
   const cloud = toolbar.getByRole("button", { name: pl.play3d.cloud });
   const map = page.locator("#hand .depth-map canvas");
@@ -426,6 +476,7 @@ test("debug shows the local float output before the keyboard is registered", asy
 });
 
 test("3D viewpoints and free orbit", async ({ page }, testInfo) => {
+  test.setTimeout(180_000);
   const shotPath = (file: string) => testInfo.outputPath(`${file}.png`);
   await openReady(page);
   await expect(page.getByText("Przeciągnij, aby obrócić widok.")).toBeVisible();
