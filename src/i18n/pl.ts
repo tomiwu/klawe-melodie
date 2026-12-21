@@ -367,6 +367,25 @@ export const pl = {
         "Dopasowuję mapę głębi do klawiatury. Na chwilę odsłoń klawisze.",
       fixture: "Przygotowuję przykładową chmurę punktów…",
     },
+    room: {
+      build: "Dokończ pokój 3D",
+      busy: "Generowanie pokoju 3D...",
+      label: "Tryb pokoju 3D",
+      off: "Wył.",
+      fast: "Szybkie domknięcie",
+      world: "Model świata 3D",
+      worldNote:
+        "Model świata 3D połączy się z lokalnym serwerem (:8766) po jego zainstalowaniu.",
+      worldReady: "Pokój 3D wczytany z lokalnego serwera (:8766).",
+      worldOffline:
+        "Lokalny serwer pokoju 3D (:8766) nie odpowiada. Uruchom scripts/local_room3d.py.",
+      worldMissingEngine:
+        "Lokalny serwer (:8766) działa, ale brak zainstalowanego modelu (ml-sharp / DA3).",
+      worldError:
+        "Nie udało się wygenerować pokoju 3D na lokalnym serwerze (:8766).",
+      addShot: (count: number) => `Dodaj ujęcie (${String(count)}/3)`,
+      buildMultiview: "Złóż pokój (DA3)",
+    },
     depth: "Mapa głębokości",
     depthRefresh: "Odświeżanie głębi",
     refresh: { auto: "Auto (dłonie)", full: "Pełna klatka" },

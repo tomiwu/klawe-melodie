@@ -179,12 +179,13 @@ export function pointCloud(
   frame: DepthFrame,
   mask?: Uint8Array,
   crop?: { rect: PixelRect; depthOf: (value: number) => number },
+  bounds: (p: Joint) => boolean = inBounds,
 ) {
   const size = frame.width * frame.height;
   if (frame.inverse.length !== size || frame.rgba.length !== 4 * size) return;
   const depthOf = crop?.depthOf ?? calibrate(camera, frame, mask);
   if (!depthOf) return;
-  return projectCloud(camera, frame, depthOf, mask, crop?.rect);
+  return projectCloud(camera, frame, depthOf, mask, crop?.rect, bounds);
 }
 
 function projectCloud(
@@ -193,6 +194,7 @@ function projectCloud(
   depthOf: (value: number) => number,
   mask?: Uint8Array,
   rect?: PixelRect,
+  bounds: (p: Joint) => boolean = inBounds,
 ): PixelCloud & { depthOf: typeof depthOf } {
   const point = projection(camera, frame);
   const area = rect ?? frame;
@@ -204,7 +206,7 @@ function projectCloud(
     const depth = depthOf(Number(frame.inverse[i]));
     if (!(depth > 0)) return;
     const p = point(i, depth);
-    if (!inBounds(p)) return;
+    if (!bounds(p)) return;
     offsets[i] = count;
     positions.set([p.x, p.y, p.z], count);
     colors.set(frame.rgba.subarray(i * 4, i * 4 + 3), count);

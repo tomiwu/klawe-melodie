@@ -52,6 +52,7 @@ import {
 import { HIT_Z } from "./timing";
 import { buildRoom } from "./room";
 import { cloudLayer } from "./cloud";
+import { roomLayer, type RoomBuild } from "./room-layer";
 import { skeletonOverlay } from "./skeleton";
 import { contactShadows } from "./contact-shadows";
 import { barFrameOf } from "./frame";
@@ -95,6 +96,8 @@ export interface PlayScene {
   models: Group;
   handModels: Group;
   cloud: ReturnType<typeof cloudLayer>;
+  roomLayer: ReturnType<typeof roomLayer>;
+  setRoomLayer: (build: RoomBuild | undefined) => void;
   skeleton: ReturnType<typeof skeletonOverlay>;
   camera: PerspectiveCamera;
   keys: ReadonlyMap<number, Mesh>;
@@ -435,7 +438,8 @@ export function createPlayScene(options: PlayOptions = {}): PlayScene {
   handModels.add(hand.group);
   models.add(keyboard.group, buildBody(), handModels);
   const layer = cloudLayer();
-  scene.add(room, models, layer.points, skeleton.group);
+  const completion = roomLayer();
+  scene.add(room, completion.group, models, layer.points, skeleton.group);
   const notes = new Group();
   notes.add(shared.track.hitLine, pool.group);
   scene.add(lanes.group, notes, ...buildLights());
@@ -474,12 +478,23 @@ export function createPlayScene(options: PlayOptions = {}): PlayScene {
     },
   };
 
+  function showRoom() {
+    const completed = completion.active() && current !== "top";
+    completion.group.visible = completed;
+    room.visible = current !== "top" && notes.visible && !completed;
+  }
+
+  function setRoomLayer(build: RoomBuild | undefined) {
+    completion.update(build);
+    showRoom();
+  }
+
   function standTrack(upright: boolean) {
     notes.visible = !isCloudView(current);
     lanes.group.visible = !upright && notes.visible;
     skeleton.group.visible = current === "realistic";
     showSurfaces();
-    room.visible = current !== "top" && notes.visible;
+    showRoom();
     notes.rotation.x = upright ? Math.PI / 2 : 0;
     notes.scale.set(1, upright ? -1 : 1, upright ? FRONT_TIME_SCALE : 1);
     notes.position.set(
@@ -563,6 +578,8 @@ export function createPlayScene(options: PlayOptions = {}): PlayScene {
     models,
     handModels,
     cloud,
+    roomLayer: completion,
+    setRoomLayer,
     skeleton,
     camera,
     keys: keyboard.keys,
