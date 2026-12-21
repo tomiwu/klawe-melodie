@@ -9,6 +9,7 @@ import {
 } from "../world/point-cloud";
 import type { Camera } from "../world/camera";
 import type { Output } from "../tracking/session";
+import { timeRequest, type Report } from "../tracking/telemetry";
 import { handScan } from "../hands3d/scan";
 import {
   alignDepth,
@@ -122,20 +123,20 @@ async function predict(infer: InferDepth, input: Raster) {
 }
 
 async function captureDepth(
-  infer: InferDepth,
+  request: InferDepth,
   raster: Raster,
   rejectCrop: () => boolean,
   rect?: PixelRect,
 ) {
   const input = rect ? cropRaster(raster, rect) : raster;
   try {
-    const inverse = await predict(infer, input);
+    const inverse = await request(input);
     return { input, inverse, rect };
   } catch (error) {
     if (!(error instanceof UnsupportedCrop) || !rejectCrop()) throw error;
     return {
       input: raster,
-      inverse: await predict(infer, raster),
+      inverse: await request(raster),
       rect: undefined,
     };
   }
@@ -207,6 +208,7 @@ export function videoObservations(
   initialMode: RefreshMode = "auto",
   sharedScan?: ReturnType<typeof handScan>,
   environment: DepthEnvironment = immediateEnvironment(),
+  report?: Report,
 ) {
   const scan = sharedScan ?? handScan();
   let preview = false;
@@ -347,8 +349,26 @@ export function videoObservations(
       scheduler.rejectCrop();
       return true;
     }
+    function measure(input: Raster) {
+      return timeRequest(
+        nowMs,
+        () => predict(infer, input),
+        (time, values) =>
+          report?.({
+            kind: "depth",
+            ...time,
+            mode: input === token.raster ? "full" : "crop",
+            pointCount: values?.length ?? 0,
+          }),
+      );
+    }
     try {
-      const result = await captureDepth(infer, token.raster, rejectCrop, rect);
+      const result = await captureDepth(
+        measure,
+        token.raster,
+        rejectCrop,
+        rect,
+      );
       if (valid()) receive(token, result);
     } catch {
       fail(token);

@@ -1,9 +1,25 @@
+import json
 import logging
 import platform
 import time
+from contextlib import contextmanager
 
 
 DEVICES = ("auto", "cpu", "mps")
+
+
+@contextmanager
+def request_log(kind, **fields):
+    started = time.monotonic_ns()
+    fields.update(kind=kind, status="error")
+    try:
+        yield fields
+    except TimeoutError:
+        fields["status"] = "timeout"
+        raise
+    finally:
+        fields["ms"] = round((time.monotonic_ns() - started) / 1_000_000, 3)
+        logging.info("%s", json.dumps(fields))
 
 
 def detect_device(requested="auto"):

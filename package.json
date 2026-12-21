@@ -13,6 +13,7 @@
     "prebuild": "node scripts/camera-assets.ts",
     "build": "vite build",
     "preview": "vite preview --port 4173 --strictPort",
+    "bench:hands": "node scripts/bench-hands.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "lint": "eslint . --max-warnings 0",

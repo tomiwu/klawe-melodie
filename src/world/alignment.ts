@@ -3,8 +3,8 @@ import { proportions, type handScan, type Proportions } from "../hands3d/scan";
 import { defaultProportions } from "../tracking/anatomical-span";
 import type { Hand, Output } from "../tracking/session";
 import type { Camera } from "./camera";
-import { depthPid, neutral, type DepthPid } from "./depth-pid";
-import { fitCloud } from "./hand-cloud-fit";
+import { depthBias } from "./depth-bias";
+import { depthFit } from "./hand-cloud-fit";
 import { pitchMm } from "./keys";
 import type { PointCloud } from "./point-cloud";
 
@@ -53,10 +53,10 @@ function align(
 ): Hand {
   const key = handKey(hand);
   const known = hand.profile ?? sizes.get(key);
-  const joints = fitCloud(withProfile(hand, known), camera, cloud, reference);
-  const sample = known ?? initialSize(sizes, key, joints ?? hand.joints);
-  if (!joints) return withProfile(hand, sample);
-  return anchor(hand, joints, sample);
+  const fit = depthFit(withProfile(hand, known), camera, cloud, reference);
+  const sample = known ?? initialSize(sizes, key, fit?.joints ?? hand.joints);
+  if (!fit) return withProfile(hand, sample);
+  return { ...anchor(hand, fit.joints, sample), depthWrist: fit.depthWrist };
 }
 
 export function alignDepth(
@@ -86,15 +86,11 @@ export function liveDepth(atMs: number, now: number) {
   return age >= 0 && age <= depthTimeoutMs;
 }
 
-type Controller = Record<keyof Joint, DepthPid>;
-
 type Correction = {
   capturedAtMs: number;
   readyAtMs: number;
-  atMs: number;
   source: Hand;
-  target: Joint[];
-  controllers: Controller[];
+  bias: ReturnType<typeof depthBias>;
 };
 
 function difference(a: Joint, b: Joint) {
@@ -105,26 +101,6 @@ function lengthMm(p: Joint) {
   return pitchMm * Math.hypot(p.x, p.y, p.z);
 }
 
-function shift(p: Joint, delta: Controller): Joint {
-  return {
-    x: p.x + delta.x.offsetMm / pitchMm,
-    y: p.y + delta.y.offsetMm / pitchMm,
-    z: p.z + delta.z.offsetMm / pitchMm,
-  };
-}
-
-function advance(saved: Correction, now: number) {
-  const elapsed = now - saved.atMs;
-  if (elapsed <= 0) return;
-  saved.controllers = saved.target.map((target, i) => {
-    const current = saved.controllers[i] as Controller;
-    const axis = (key: keyof Joint) =>
-      depthPid(current[key], target[key] * pitchMm, elapsed);
-    return { x: axis("x"), y: axis("y"), z: axis("z") };
-  });
-  saved.atMs = now;
-}
-
 function compatible(hand: Hand, source: Hand) {
   if (source.side !== hand.side || hand.state !== "tracked") return false;
   if (hand.joints.length !== 21) return false;
@@ -133,17 +109,16 @@ function compatible(hand: Hand, source: Hand) {
   );
 }
 
-function offsets(source: Hand, fitted: Hand) {
-  if (
-    !fitted.cloudAnchored ||
-    fitted.joints.length !== 21 ||
-    source.joints.length !== 21
-  )
-    return;
-  const delta = fitted.joints.map((p, i) =>
-    difference(p, source.joints[i] as Joint),
-  );
-  if (delta.every((p) => lengthMm(p) <= 250)) return delta;
+function measuredWrist(hand: Hand) {
+  if (!hand.cloudAnchored || hand.joints.length !== 21) return;
+  return hand.depthWrist ?? hand.joints[0];
+}
+
+function wristResidual(source: Hand, fitted: Hand) {
+  const wrist = measuredWrist(fitted);
+  if (!wrist || source.joints.length !== 21) return;
+  const delta = difference(wrist, source.joints[0] as Joint);
+  if (lengthMm(delta) <= 250) return delta;
 }
 
 export function depthAnchors() {
@@ -159,27 +134,18 @@ export function depthAnchors() {
     capturedAtMs: number,
     now: number,
   ) {
-    const target = offsets(source, fitted);
+    const target = wristResidual(source, fitted);
     if (!target) return;
-    const previous = lookup(source, now);
-    if (previous) {
-      if (capturedAtMs <= previous.capturedAtMs) return;
-      advance(previous, now);
-    }
-    const controllers =
-      previous?.controllers ??
-      target.map(() => ({
-        x: neutral,
-        y: neutral,
-        z: neutral,
-      }));
-    corrections.set(handKey(source), {
+    const key = handKey(source);
+    const previous = corrections.get(key);
+    if (previous && capturedAtMs <= previous.capturedAtMs) return;
+    const bias = lookup(source, now)?.bias ?? depthBias(now);
+    bias.set(target, now);
+    corrections.set(key, {
       capturedAtMs,
       readyAtMs: now,
-      atMs: now,
       source,
-      target,
-      controllers,
+      bias,
     });
   }
   function update(
@@ -202,10 +168,7 @@ export function depthAnchors() {
     const hands = output.hands.map((hand) => {
       const saved = lookup(hand, now);
       if (!saved) return hand;
-      advance(saved, now);
-      const joints = hand.joints.map((p, i) =>
-        shift(p, saved.controllers[i] as Controller),
-      );
+      const joints = saved.bias.translate(hand.joints, now);
       return anchor(hand, joints, hand.profile);
     });
     return { ...output, hands };

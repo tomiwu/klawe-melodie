@@ -3,7 +3,6 @@ import { expect, it } from "vitest";
 import { Vector3 } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { handSurface, view } from "../../test/support/hand-surface";
-import { videoObservations } from "../camera/depth";
 import { handMask } from "../camera/hand-mask";
 import type { Joint, Point, Side } from "../camera/types";
 import { bind } from "../hands3d/rig";
@@ -64,14 +63,7 @@ it.each([
     const rig = await rigFor(side);
     rig.apply(sample.output);
     const before = errorsMm(rig.landmarks(), sample);
-    const store = videoObservations(
-      () => Promise.resolve(sample.raster.inverse),
-      false,
-      () => 130,
-    );
-    await store.submit(sample.raster, sample.frame, view);
-    for (let t = 140; t < 1000; t += 20) store.align(sample.output, t);
-    const output = store.align(sample.output, 1000);
+    const output = alignDepth(sample.output, cloudOf(sample), sample.frame);
     const hand = handOf(output);
     expect(hand.cloudAnchored).toBe(true);
     const pipeline = handPipeline();
@@ -115,11 +107,6 @@ it.each([
         normal.dot(new Vector3(0, 1, 0).applyQuaternion(rig.root.quaternion)),
       ),
     ).toBeGreaterThan(0.999);
-    expect(handOf(store.align(sample.output, 2330)).cloudAnchored).toBe(true);
-    const stale = handOf(store.align(sample.output, 2331));
-    expect(stale.cloudAnchored).toBeUndefined();
-    expect(stale.profile).toBe(hand.profile);
-    expect(stale.joints).toBe(handOf(sample.output).joints);
   },
 );
 

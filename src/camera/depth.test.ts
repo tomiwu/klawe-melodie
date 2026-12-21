@@ -9,6 +9,39 @@ const raster = {
 };
 const frame = (atMs: number) => ({ atMs, hands: [] });
 
+it("reports the number of valid depth samples and HTTP timeouts", async () => {
+  const values = new Float32Array(depthWidth * depthHeight);
+  const infer = vi.fn(() => Promise.resolve(values));
+  const report = vi.fn();
+  let now = 10;
+  const store = videoObservations(
+    infer,
+    true,
+    () => now,
+    "full",
+    undefined,
+    undefined,
+    report,
+  );
+  const work = store.submit(raster, frame(now));
+  now += 600;
+  await work;
+  infer.mockRejectedValueOnce(new DOMException("Late", "TimeoutError"));
+  await store.submit(raster, frame(now));
+  expect(report.mock.calls).toEqual([
+    [
+      {
+        kind: "depth",
+        status: "ok",
+        mode: "full",
+        pointCount: values.length,
+        ms: 600,
+      },
+    ],
+    [{ kind: "depth", status: "timeout", mode: "full", pointCount: 0, ms: 0 }],
+  ]);
+});
+
 it("sends no depth requests while paused and resumes when active again", async () => {
   const infer = vi.fn(() =>
     Promise.resolve(new Float32Array(depthWidth * depthHeight).fill(0.5)),

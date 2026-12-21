@@ -40,7 +40,13 @@ function setup(routes: Record<string, () => Promise<Response>>) {
     return route ? route() : Promise.reject(new Error("refused"));
   };
   let clock = 0;
-  const client = visionClient({ origin: ORIGIN, fetcher, now: () => clock });
+  const report = vi.fn();
+  const client = visionClient({
+    origin: ORIGIN,
+    fetcher,
+    now: () => clock,
+    report,
+  });
   onTestFinished(() => {
     client.wilor.setEnabled(false);
     client.mirage.setEnabled(false);
@@ -48,6 +54,7 @@ function setup(routes: Record<string, () => Promise<Response>>) {
   return {
     client,
     calls,
+    report,
     tick: (ms: number) => {
       clock += ms;
     },
@@ -55,6 +62,26 @@ function setup(routes: Record<string, () => Promise<Response>>) {
 }
 
 const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+it("reports WiLoR hand and mesh counts only for model requests", async () => {
+  const mesh = {
+    ...wilorReply.hands[0],
+    vertices: Array.from({ length: 778 }, () => [0, 0, 0]),
+    faces: Array.from({ length: 1538 }, () => [0, 1, 2]),
+  };
+  const { client, report, tick } = setup({
+    "/health": () => reply(health()),
+    "/wilor": () => reply({ hands: [mesh] }),
+  });
+  client.wilor.setEnabled(true);
+  await settled();
+  client.wilor.submit("{}");
+  tick(125);
+  await settled();
+  expect(report.mock.calls).toEqual([
+    [{ kind: "wilor", status: "ok", ms: 125, handsReturned: 1, hasMesh: true }],
+  ]);
+});
 
 afterEach(() => {
   vi.restoreAllMocks();

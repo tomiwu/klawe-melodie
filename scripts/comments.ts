@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import ts from "typescript";
 
 export interface Verdict {
@@ -102,9 +102,13 @@ export function parseBaseline(text: string): Counts {
   return data;
 }
 
-function trackedFiles(): string[] {
-  const out = execFileSync("git", ["ls-files"], { encoding: "utf8" });
-  return out.split("\n").filter((path) => path !== "" && inScope(path));
+function workingFiles(): string[] {
+  const out = execFileSync(
+    "git",
+    ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+    { encoding: "utf8" },
+  );
+  return out.split("\0").filter((path) => inScope(path) && existsSync(path));
 }
 
 function countAll(files: string[]): Counts {
@@ -118,7 +122,7 @@ function countAll(files: string[]): Counts {
 
 if (import.meta.main) {
   const baseline = parseBaseline(readFileSync("comment-baseline.json", "utf8"));
-  const verdict = evaluate(countAll(trackedFiles()), baseline);
+  const verdict = evaluate(countAll(workingFiles()), baseline);
   console.log(verdict.ok ? "comments: ok" : verdict.lines.join("\n"));
   process.exitCode = verdict.ok ? 0 : 1;
 }

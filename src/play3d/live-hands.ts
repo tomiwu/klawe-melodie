@@ -17,7 +17,6 @@ import { pitchMm, toStage, toWorld } from "../world/keys";
 import type { HandPatch } from "../world/refinement";
 import { cloudLayer } from "./cloud";
 import type { HandMode } from "./hand-mode";
-import { surfaceGrip } from "./surface-grip";
 
 type Representation = {
   mode: HandMode;
@@ -64,7 +63,6 @@ function manoLayer() {
 
 function handLayer() {
   const surface = manoLayer();
-  const grip = surfaceGrip();
   const cloud = cloudLayer();
   const landmarks = {
     positionsMm: new Float32Array(21 * 3),
@@ -116,7 +114,6 @@ function handLayer() {
     if (patch) move(patch, joints);
     else if (points.visible) showLandmarks(joints);
     group.visible = opacity > 0;
-    return view.mode === "procedural" ? grip(hand, patch) : hand;
   }
   function dispose() {
     group.removeFromParent();
@@ -183,17 +180,13 @@ export function liveHands() {
   }
   function update(filtered: Calm, opacity: number, view: Representation) {
     const active = new Set<string>();
-    const hands = filtered.output?.hands.map((hand) => {
+    for (const hand of filtered.output?.hands ?? []) {
       const key = identity(hand);
       active.add(key);
-      return obtain(key).update(
-        hand,
-        (weight(filtered, hand) * opacity) / 100,
-        view,
-      );
-    });
+      obtain(key).update(hand, (weight(filtered, hand) * opacity) / 100, view);
+    }
     prune(active);
-    if (filtered.output && hands) return { ...filtered.output, hands };
+    return filtered.output;
   }
   function poses(filtered: Calm) {
     return (filtered.output?.hands ?? []).map((hand) =>

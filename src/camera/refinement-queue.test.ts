@@ -92,6 +92,8 @@ function setup() {
   };
   const refine = sceneRefinement();
   const offer = vi.fn(() => true);
+  const report = vi.fn();
+  let now = 0;
   let receive: ((result: WilorResult) => void) | undefined;
   const queue = refinementQueue(
     {
@@ -104,11 +106,14 @@ function setup() {
       },
     },
     () => worker,
+    { report, handMode: () => "mano" },
+    () => now,
   );
   function finish(patch: Partial<RefinedFrame> = {}) {
     const input = send.mock.calls.at(-1)?.[0];
     if (!input) throw new Error("Expected worker input");
     const data = structuredClone({ ...refine(input), ...patch });
+    now += 7;
     worker.onmessage?.(new MessageEvent("message", { data }));
   }
   return {
@@ -117,6 +122,7 @@ function setup() {
     stop,
     finish,
     offer,
+    report,
     reply: (mesh: Surface) => receive?.({ hands: [mesh] }),
   };
 }
@@ -138,7 +144,7 @@ it("fits a metric similarity and transports the measured surface to another orie
 });
 
 it("bounds outstanding frames, skips old captures, and invalidates delayed model updates on reset", () => {
-  const { queue, send, finish, reply, stop } = setup();
+  const { queue, send, finish, reply, stop, report } = setup();
   const { pair, mesh, hand } = sample();
   const publish = vi.fn();
   for (let id = 1; id <= 7; id++)
@@ -146,10 +152,16 @@ it("bounds outstanding frames, skips old captures, and invalidates delayed model
   expect(queue.progress().buffered).toBe(4);
   expect(send).toHaveBeenCalledOnce();
   finish({ captureId: 8 });
+  expect(report).not.toHaveBeenCalled();
   expect(publish).not.toHaveBeenCalled();
   expect(queue.progress().scene).toBe(0);
   for (let i = 0; i < 4; i++) finish();
   expect(publish).toHaveBeenCalledTimes(4);
+  expect(report.mock.calls).toEqual(
+    [14, 21, 28, 35].map((ms) => [
+      { kind: "refinement", handMode: "mano", ms },
+    ]),
+  );
   expect(send.mock.calls.map(([p]) => p.captureId)).toEqual([1, 5, 6, 7]);
   expect(queue.progress()).toEqual({
     scene: 4,

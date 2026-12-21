@@ -1,7 +1,10 @@
+import json
 import unittest
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
+from io import BytesIO
 from threading import Lock, Thread
+from unittest.mock import Mock
 
 import numpy as np
 
@@ -19,7 +22,7 @@ class Session:
 
 class DepthTest(unittest.TestCase):
     def setUp(self):
-        server = ThreadingHTTPServer(("127.0.0.1", 0), DepthHandler)
+        self.server = server = ThreadingHTTPServer(("127.0.0.1", 0), DepthHandler)
         self.session = server.session = Session()
         server.inference_lock = Lock()
         thread = Thread(target=server.serve_forever, args=(0.01,))
@@ -66,6 +69,19 @@ class DepthTest(unittest.TestCase):
     def test_body_length(self):
         for size in (0, 783, 785):
             self.assertEqual(self.post("/depth?width=14&height=14", size)[0], 400)
+
+    def test_logs_one_crop_result_without_pixels(self):
+        request = Mock()
+        request.makefile.return_value = BytesIO(
+            b"POST /depth?width=14&height=14 HTTP/1.0\r\nHost: 127.0.0.1:8765\r\n"
+            b"Content-Type: application/octet-stream\r\nContent-Length: 784\r\n\r\n" + bytes(784)
+        )
+        with self.assertLogs(level="INFO") as logs:
+            DepthHandler(request, ("127.0.0.1", 0), self.server)
+        record, = logs.records
+        data = json.loads(record.getMessage())
+        self.assertGreaterEqual(data.pop("ms"), 0)
+        self.assertEqual(data, {"kind": "depth", "mode": "crop", "pointCount": 196, "status": "ok"})
 
 
 if __name__ == "__main__":

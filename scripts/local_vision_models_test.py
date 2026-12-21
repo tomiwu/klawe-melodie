@@ -9,6 +9,7 @@ import tempfile
 import threading
 import unittest
 import zlib
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -304,6 +305,22 @@ class MirageFailureTest(ServerCase):
 
 class WilorTest(ServerCase):
     wilor = FakeWilor()
+
+    def test_logs_only_counts_and_time_for_each_request(self):
+        body = json.dumps(frame_payload()).encode()
+        headers = (
+            f"POST /wilor HTTP/1.0\r\nHost: 127.0.0.1:{self.port}\r\n"
+            f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n\r\n"
+        )
+        for result, status, count in [(self.wilor.hands, "ok", 1), (TimeoutError(), "timeout", 0)]:
+            request = Mock()
+            request.makefile.return_value = BytesIO(headers.encode() + body)
+            with patch.object(self.wilor, "predict", side_effect=[result]), self.assertLogs(level="INFO") as logs:
+                server_module.VisionHandler(request, ("127.0.0.1", 0), self.server)
+            record, = [r for r in logs.records if r.levelname == "INFO"]
+            data = json.loads(record.getMessage())
+            self.assertGreaterEqual(data.pop("ms"), 0)
+            self.assertEqual(data, {"kind": "wilor", "status": status, "handsReturned": count, "hasMesh": False})
 
     def test_returns_only_valid_hands_with_21_joints(self):
         response, data = self.post_json("/wilor", frame_payload())
