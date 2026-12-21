@@ -7,10 +7,14 @@ import { videoObservations } from "../camera/depth";
 import { handMask } from "../camera/hand-mask";
 import type { Joint, Point, Side } from "../camera/types";
 import { bind } from "../hands3d/rig";
+import { control } from "../hands3d/controller";
 import { handScan, proportions } from "../hands3d/scan";
+import { defaultProportions } from "../tracking/anatomical-span";
 import { handPipeline } from "../signal/pipeline";
 import type { Id, Output } from "../tracking/session";
 import { alignDepth, handSizes } from "./alignment";
+import { constrainHand } from "./hand-constraints";
+import { fitCloud } from "./hand-cloud-fit";
 import { pitchMm, toWorld } from "./keys";
 import { lift } from "./lift";
 import { pointCloud } from "./point-cloud";
@@ -169,7 +173,7 @@ it("uses adjacent bone heights across holes and rejects a moved or absent hand",
   expect(ray.joints).toBe(handOf(output).joints);
 });
 
-it("updates each side once per cloud and limits size changes", () => {
+it("keeps the first size per hand until a new scan", () => {
   const sizes = handSizes();
   const adult = handSurface(false, "curl");
   const child = handSurface(true, "chord");
@@ -181,9 +185,87 @@ it("updates each side once per cloud and limits size changes", () => {
   expect(read(child, cloud)?.widthMm).toBeCloseTo(first?.widthMm ?? NaN);
   expect(read(child, cloud)?.widthMm).toBeCloseTo(first?.widthMm ?? NaN);
   expect(read(left)?.widthMm).toBeCloseTo(55, 0);
-  expect(read(child)?.widthMm).toBeCloseTo(85, 0);
   for (let i = 0; i < 20; i++) read(child);
+  expect(read(child)).toBe(first);
+  sizes.clear();
   expect(read(child)?.widthMm).toBeCloseTo(55, 0);
+});
+
+it("tolerates image drift at 250 ms but rejects a different player", () => {
+  const sample = handSurface(false, "curl");
+  const cloud = cloudOf(sample);
+  const frame = {
+    atMs: sample.output.t - 250,
+    hands: sample.frame.hands.map((h) => ({
+      ...h,
+      image: h.image?.map((p) => ({ ...p, x: p.x + 0.035 })),
+    })),
+  };
+  const hand = handOf(alignDepth(sample.output, cloud, frame));
+  expect(hand.cloudAnchored).toBe(true);
+  expect(errorsMm(hand.joints, sample).max).toBeLessThan(1);
+  const hands = frame.hands.map((h) => ({ ...h, playerId: "other" }));
+  expect(fitCloud(hand, view, cloud, { ...frame, hands })).toBeUndefined();
+});
+
+it("keeps a successful fit when the landmarks cannot form a scan profile", () => {
+  const sample = handSurface(false, "curl");
+  const cloud = { ...cloudOf(sample), surfaceAt: () => 3 };
+  const raw = handOf(sample.output);
+  const joints = raw.joints.map(() => raw.joints[9] as Joint);
+  const hand = { ...raw, joints };
+  const fitted = fitCloud(hand, view, cloud);
+  expect(fitted).toHaveLength(21);
+  expect(proportions(fitted ?? [], pitchMm)).toBeUndefined();
+  const aligned = handOf(
+    alignDepth({ ...sample.output, hands: [hand] }, cloud),
+  );
+  expect(aligned.cloudAnchored).toBe(true);
+  expect(aligned.joints).toEqual(fitted);
+  expect(aligned.profile).toBe(defaultProportions);
+});
+
+it("projects a stretched palm and all finger segments onto the locked lengths", () => {
+  const sample = handSurface(false, "curl");
+  const profile = proportions(sample.points, 1);
+  if (!profile) throw Error("No profile");
+  const stretched = sample.points.map((p, i) => ({
+    x: p.x,
+    y: p.y,
+    z: p.z + (i % 2 === 0 ? 90 : 0),
+  }));
+  expect(proportions(stretched, 1)).toBeUndefined();
+  const corrected = constrainHand(stretched, profile, 0);
+  const size = proportions(corrected, 1);
+  expect(size?.widthMm).toBeCloseTo(profile.widthMm);
+  expect(size?.lengthMm).toBeCloseTo(profile.lengthMm);
+  profile.fingersMm.forEach((length, i) => {
+    expect(size?.fingersMm[i]).toBeCloseTo(length);
+  });
+});
+
+it("matches the masked surface on shallow rays and traces joints without another size correction", () => {
+  const sample = handSurface(true, "curl");
+  const hand = { ...handOf(sample.output), profile: defaultProportions };
+  const camera = { ...view, angles: { ...view.angles, x: 0.496 } };
+  const cloud = cloudOf(sample);
+  const surfaceAt = () => 60;
+  const target = { x: 0, y: 60, z: 0 };
+  const fitted = fitCloud(hand, camera, {
+    ...cloud,
+    surfaceAt,
+    nearestHand: () => target,
+  });
+  expect(fitted).toHaveLength(21);
+  expect(fitted).not.toEqual(
+    fitCloud(hand, camera, {
+      ...cloud,
+      surfaceAt,
+      nearestHand: () => undefined,
+    }),
+  );
+  const measured = control({ ...hand, cloudAnchored: true }, 0, 0).measured;
+  expect(measured?.flat()).toEqual(hand.joints.slice(1));
 });
 
 it("uses the depth pose when relative model heights are absent", () => {

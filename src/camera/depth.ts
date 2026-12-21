@@ -8,6 +8,7 @@ import {
 } from "../world/point-cloud";
 import type { Camera } from "../world/camera";
 import type { Output } from "../tracking/session";
+import { handScan } from "../hands3d/scan";
 import { alignDepth, handSizes } from "../world/alignment";
 import { cameraMoved, environmentCloud } from "../world/environment-cloud";
 import { lift } from "../world/lift";
@@ -20,7 +21,7 @@ import {
   type RefreshMode,
 } from "./depth-roi";
 import { handMask } from "./hand-mask";
-import type { HandFrame, Side } from "./types";
+import type { HandFrame, TrackedHand } from "./types";
 
 export const depthWidth = 259;
 export const depthHeight = 147;
@@ -30,6 +31,7 @@ export type DepthMap = {
   height: number;
   inverse: Float32Array | Uint8Array;
   roi?: NormalizedRoi;
+  hz?: number;
 };
 
 export function videoRaster() {
@@ -111,13 +113,16 @@ export function videoObservations(
   debug = false,
   nowMs = () => performance.now(),
   initialMode: RefreshMode = "auto",
+  sharedScan?: ReturnType<typeof handScan>,
 ) {
-  const colors = new Map<Side, number>();
+  const scan = sharedScan ?? handScan();
+  let preview = false;
+  let refreshes: number[] = [];
   const environment = environmentCloud();
   const scheduler = depthScheduler(initialMode);
   let supportsCrop = true;
   let baseline: Baseline | undefined;
-  let sizes = handSizes();
+  const sizes = handSizes();
   let pending: { camera?: Camera } | undefined;
   let current: Camera | undefined;
   let due = 0;
@@ -131,8 +136,7 @@ export function videoObservations(
     environment.reset();
     scheduler.reset();
     baseline = undefined;
-    sizes = handSizes();
-    colors.clear();
+    refreshes = [];
     pending = undefined;
     current = undefined;
     latest = undefined;
@@ -182,8 +186,17 @@ export function videoObservations(
     const mask = handMask(raster, frame.hands);
     const data = restore(sample, mask, baseline);
     const roi = rect && normalizedRoi(rect, raster);
-    if (debug)
-      raw = { inverse: data.inverse, width, height, roi, atMs: nowMs() };
+    const atMs = nowMs();
+    refreshes = refreshes.filter((t) => atMs - t < 1000);
+    refreshes.push(atMs);
+    raw = {
+      inverse: data.inverse,
+      width,
+      height,
+      roi,
+      atMs,
+      hz: refreshes.length,
+    };
     if (camera) calibrate(data, mask, frame, camera, rect);
   }
   function adaptive(camera?: Camera) {
@@ -228,23 +241,34 @@ export function videoObservations(
       reset();
     current = camera;
   }
-  function sampleColors(raster: Raster, frame: HandFrame) {
-    for (const hand of frame.hands) {
-      const color = palmColor(raster, hand.image ?? []);
-      if (color !== undefined) colors.set(hand.side, color);
-    }
+  function sample(raster: Raster, hand: TrackedHand, ms: number) {
+    if (hand.score < 0.75) return;
+    const id = hand.handId ?? hand.side;
+    if (!sharedScan) scan.add(id, hand, ms);
+    const color = palmColor(raster, hand.image ?? []);
+    if (color !== undefined) scan.tint(id, color, hand.playerId);
+  }
+  function rescan() {
+    sizes.clear();
+    scan.rescan();
+  }
+  function canCapture(camera?: Camera) {
+    return active && (camera !== undefined || preview || debug);
   }
   async function submit(raster: Raster, source: HandFrame, camera?: Camera) {
     register(camera, raster);
     const frame = registeredFrame(source, camera);
-    sampleColors(raster, frame);
-    if (!infer || !active || (!camera && !debug)) return;
+    if (scan.scanning())
+      for (const hand of frame.hands) sample(raster, hand, frame.atMs);
+    if (!infer || !canCapture(camera)) return;
     const pass = plan(raster, frame, camera);
     if (pass) await request(infer, raster, frame, pass.rect, camera);
   }
   function setActive(on: boolean) {
     active = on;
     if (on) return;
+    pending = undefined;
+    refreshes = [];
     raw = undefined;
     latest = undefined;
   }
@@ -266,7 +290,7 @@ export function videoObservations(
     const frame = latest?.frame;
     const age = now - (frame?.atMs ?? -Infinity);
     const fresh = age >= 0 && age <= 500;
-    return alignDepth(output, fresh ? cloud : undefined, frame, sizes);
+    return alignDepth(output, fresh ? cloud : undefined, frame, sizes, scan);
   }
   function depth(now: number) {
     if (raw && now >= raw.atMs && now - raw.atMs <= 1500) return raw;
@@ -285,6 +309,11 @@ export function videoObservations(
     status,
     align,
     depth,
-    color: (side: Side) => colors.get(side),
+    rescan,
+    scanning: scan.scanning,
+    color: scan.color,
+    setPreview(on: boolean) {
+      preview = on;
+    },
   };
 }

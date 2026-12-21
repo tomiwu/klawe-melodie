@@ -144,6 +144,7 @@ function merge(
       rgb: rgb.subarray(0, end),
       heightAt: cloud.heightAt,
       surfaceAt: cloud.surfaceAt,
+      nearestHand: cloud.nearestHand,
     },
   };
 }

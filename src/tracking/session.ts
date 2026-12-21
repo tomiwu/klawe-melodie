@@ -6,7 +6,7 @@ import type { Proportions } from "../hands3d/scan";
 import type { NoteEvent } from "../input/bus";
 import type { parseMessage } from "../midi/parse";
 import type { Calibration } from "../camera/mapping";
-import type { HandFrame, Joint, Side } from "../camera/types";
+import type { HandFrame, HandIdentity, Joint, Side } from "../camera/types";
 import type { RecordedEvent } from "../midi/recording";
 import type { Refinement } from "./refinement";
 import type { Camera } from "../world/camera";
@@ -17,8 +17,7 @@ import type { SyncSummary } from "./sync";
 
 export type Id = { side: Side; finger: 1 | 2 | 3 | 4 | 5 };
 export type Tip = Id & { measured: Joint; under: number | null };
-export type Hand = {
-  side: Side;
+export type Hand = HandIdentity & {
   profile?: Proportions;
   cloudAnchored?: boolean;
   seenMs?: number;

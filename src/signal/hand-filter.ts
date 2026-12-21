@@ -1,4 +1,4 @@
-import type { Joint, Side } from "../camera/types";
+import { handKey, type Joint, type Side } from "../camera/types";
 import type { Hand, Output, Tip } from "../tracking/session";
 import { clampDt, oneEuro, oneEuro3 } from "./one-euro";
 
@@ -14,7 +14,6 @@ export const MAX_Z = 3.4;
 export const MIN_Y = -0.2;
 export const MAX_Y = 2.2;
 
-const SIDES: Side[] = ["L", "R"];
 const PALM = [0, 5, 9, 13, 17];
 const QUIET_WIDTH = 0.18;
 const SWEEP_SPEED = 45;
@@ -207,11 +206,11 @@ function holding(output: Output, side: Side) {
   return output.held.some((d) => d.chosen?.side === side);
 }
 
-export function handFilter() {
-  let tracks = { L: createTrack(), R: createTrack() };
+export function handFilter(clearMissing = false) {
+  const tracks = new Map<string, Track>();
   let clock = Number.NaN;
   function reset() {
-    tracks = { L: createTrack(), R: createTrack() };
+    tracks.clear();
   }
   function update(output: Output | undefined, nowMs: number): Filtered {
     const elapsed = Math.max(0, nowMs - clock);
@@ -221,18 +220,33 @@ export function handFilter() {
       reset();
       return { output, visibility: { L: 0, R: 0 } };
     }
-    const hands = SIDES.flatMap((side) => {
-      const hand = step(
-        tracks[side],
-        output.hands.find((h) => h.side === side),
-        { dt, ms: elapsed, held: holding(output, side) },
-      );
-      return hand ? [hand] : [];
-    });
-    return {
-      output: { ...output, hands },
-      visibility: { L: tracks.L.visibility, R: tracks.R.visibility },
-    };
+    const current = new Map(output.hands.map((h) => [handKey(h), h]));
+    const visibility = { L: 0, R: 0 };
+    const hands: Hand[] = [];
+    for (const key of new Set([...tracks.keys(), ...current.keys()])) {
+      const track = tracks.get(key) ?? createTrack();
+      const hand = advance(track, current.get(key), output, dt, elapsed);
+      if (!hand) {
+        tracks.delete(key);
+        continue;
+      }
+      tracks.set(key, track);
+      hands.push(hand);
+      visibility[hand.side] = Math.max(visibility[hand.side], track.visibility);
+    }
+    return { output: { ...output, hands }, visibility };
+  }
+  function advance(
+    track: Track,
+    current: Hand | undefined,
+    output: Output,
+    dt: number,
+    ms: number,
+  ) {
+    if (!current && clearMissing) return;
+    const side = current?.side ?? track.last?.side;
+    if (side)
+      return step(track, current, { dt, ms, held: holding(output, side) });
   }
   return { update, reset };
 }

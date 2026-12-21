@@ -1,4 +1,5 @@
 import type { HandCue, Point, TrackedHand } from "../camera/types";
+import { identityOf } from "../camera/types";
 import type { Proportions } from "../hands3d/scan";
 import type { Hand, Id } from "../tracking/session";
 import { foreshorten } from "./bone-perspective";
@@ -97,5 +98,12 @@ export function lift(camera: Camera, h: TrackedHand, bone?: Proportions): Hand {
     side,
     finger: (i + 1) as Id["finger"],
   }));
-  return { side, state: "tracked", scale: 4, joints, tips };
+  return {
+    side,
+    ...identityOf(h),
+    state: "tracked",
+    scale: 4,
+    joints,
+    tips,
+  };
 }

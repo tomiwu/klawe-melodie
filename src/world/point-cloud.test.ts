@@ -143,7 +143,7 @@ it("shows only the environment if a live depth request fails or expires", async 
 it("projects only the crop and resets immediately after a move", async () => {
   const raster = scene();
   const infer = vi.fn().mockResolvedValue(raster.inverse);
-  const store = videoObservations(infer, true, () => 500);
+  const store = videoObservations(infer, false, () => 500);
   for (const atMs of [0, 180, 360])
     await store.submit(raster, { atMs, hands: [] }, camera);
   const crop = centerCrop(raster.inverse).map((v) => v * 2 + 1);
@@ -156,6 +156,7 @@ it("projects only the crop and resets immediately after a move", async () => {
   expect(cloud?.heightAt(center)).toBeCloseTo(40, 0);
   expect(cloud?.heightAt({ x: 0.1, y: 0.1 })).toBeUndefined();
   expect(store.depth(500)?.roi?.width).toBeCloseTo(42 / width);
+  expect(store.depth(500)?.hz).toBe(4);
   expect(store.depth(500)?.inverse).toHaveLength(width * height);
   const moved = { ...camera, center: { ...camera.center, x: 20 } };
   await store.submit(raster, { ...frame, atMs: 421 }, moved);
@@ -210,7 +211,7 @@ it("discards an in-flight result on reset and permits immediate capture", async 
   await pending;
   expect(store.read(camera, 100)).toBeUndefined();
   expect(store.depth(100)).toBeUndefined();
-  expect(store.color("L")).toBeUndefined();
+  expect(store.color()).toBeUndefined();
   await store.submit(raster, frame, camera);
   expect(store.read(camera, 100)?.heightAt(center)).toBeCloseTo(40, 0);
   store.reset();
@@ -284,7 +285,7 @@ it("keeps a slow result for three seconds after inference for the same camera", 
   expect(store.read(camera, 1300)?.heightAt(center)).toBeCloseTo(40, 0);
   expect(store.status(camera, 4300)).toBe("ready");
   expect(store.status(camera, 4301)).toBe("waiting");
-  expect(store.color("L")).toBe(0xb45d10);
+  expect(store.color()).toBeUndefined();
   expect(store.read({ ...camera }, now)).toBeUndefined();
   expect(store.read(camera, 1299)).toBeUndefined();
   expect(store.read(camera, 4301)).toBeUndefined();
@@ -307,7 +308,7 @@ it("reports a failed request, retries and clears the error after calibration", a
   expect(store.status(camera, 4000)).toBe("ready");
 });
 
-it("tints the anatomical hand even when the camera label is reversed", async () => {
+it("locks one player tone even when the camera label is reversed", async () => {
   const store = videoObservations();
   const spread = image.map((p, i) => ({ ...p, x: i === 17 ? 0.6 : p.x }));
   await store.submit(
@@ -315,8 +316,29 @@ it("tints the anatomical hand even when the camera label is reversed", async () 
     { ...frame, hands: frame.hands.map((h) => ({ ...h, image: spread })) },
     camera,
   );
-  expect(store.color("L")).toBeUndefined();
-  expect(store.color("R")).toBe(0xb45d10);
+  expect(store.color()).toBeUndefined();
+  await store.submit(scene(), { ...frame, atMs: 2300 }, camera);
+  expect(store.color()).toBe(0xb45d10);
+});
+
+it("measures low fingertip surfaces only inside the hand mask", () => {
+  const raster = scene();
+  const mask = new Uint8Array(width * height);
+  for (const dx of [-1, 0, 1]) {
+    const i = middle + dx;
+    mask[i] = 1;
+    const pixel = { x: width / 2 + dx, y: height / 2 };
+    raster.inverse[i] =
+      1320 / project(camera, backProject(camera, pixel, 6)).depth - 0.7;
+  }
+  expect(pointCloud(camera, raster)?.surfaceAt?.(center)).toBeUndefined();
+  const masked = pointCloud(camera, raster, mask);
+  expect(masked?.surfaceAt?.(center)).toBeCloseTo(6, 1);
+  const p = backProject(camera, { x: width / 2, y: height / 2 }, 6);
+  expect(masked?.nearestHand?.(p)?.y).toBeCloseTo(6, 1);
+  expect(masked?.nearestHand?.({ ...p, x: p.x + 80 })).toBeUndefined();
+  mask[middle] = 0;
+  expect(pointCloud(camera, raster, mask)?.surfaceAt?.(center)).toBeUndefined();
 });
 
 it("uses the loopback binary endpoint without redirects", async () => {

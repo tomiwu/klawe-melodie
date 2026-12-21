@@ -2,7 +2,7 @@ import { test, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { SkinnedMesh, Vector3, type Object3D } from "three";
-import { lengthen, taper } from "./shape";
+import { lengthen, lifter, taper, volume } from "./shape";
 import { bind } from "./rig";
 import { vertex } from "./contact";
 
@@ -18,6 +18,45 @@ function skin(model: Object3D) {
   if (!(mesh instanceof SkinnedMesh)) throw new Error("No skin");
   return mesh as SkinnedMesh;
 }
+
+test("the palm displacement and slope are continuous across the mid-plane", () => {
+  const { lift } = lifter([
+    new Vector3(),
+    new Vector3(-0.3, 0, -0.3),
+    new Vector3(-0.6, 0, -0.6),
+    new Vector3(-0.5, 0, -1),
+    new Vector3(0, 0, -1),
+    new Vector3(0.25, 0, -1),
+    new Vector3(0.5, 0, -1),
+  ]);
+  for (const x of [-0.4, 0, 0.35]) {
+    const height = (y: number) => lift(new Vector3(x, y, -0.65));
+    const step = 1e-5;
+    for (const y of [-0.18, 0, 0.18]) {
+      expect(Math.abs(height(y + step) - height(y - step))).toBeLessThan(
+        0.0001,
+      );
+      expect((height(y + step) - height(y)) / step).toBeCloseTo(
+        (height(y) - height(y - step)) / step,
+        3,
+      );
+    }
+  }
+});
+
+test("taper and volume both refresh the skin normals", async () => {
+  const model = await load();
+  const mesh = skin(model);
+  for (const deform of [taper, volume]) {
+    deform(mesh, model);
+    const actual = Float32Array.from(
+      mesh.geometry.getAttribute("normal").array,
+    );
+    mesh.geometry.computeVertexNormals();
+    expect(actual).toEqual(mesh.geometry.getAttribute("normal").array);
+    expect(actual.every(Number.isFinite)).toBe(true);
+  }
+});
 
 test("the fingers get longer and the palm keeps its size", async () => {
   const model = await load();

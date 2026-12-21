@@ -6,7 +6,7 @@ import {
   type Anchor,
   type Calibration,
 } from "../camera/mapping";
-import type { HandFrame, Side, TrackedHand } from "../camera/types";
+import { handKey, type HandFrame, type TrackedHand } from "../camera/types";
 import { midiToNoteEvent } from "../input/bus";
 import { backProject, nominal, project, type Camera } from "../world/camera";
 import type { Tag } from "../camera/aruco";
@@ -130,11 +130,11 @@ export function atRender(output: Output | undefined, t: number) {
 }
 
 function history() {
-  const seen = new Map<Side, { hand: Hand; t: number }>();
+  const seen = new Map<string, { hand: Hand; t: number }>();
   return (current: Hand[], stamp: number, t: number) => {
     for (const hand of current) {
       hand.seenMs = stamp;
-      seen.set(hand.side, { hand, t: stamp });
+      seen.set(handKey(hand), { hand, t: stamp });
     }
     return [...seen.values()].map(({ hand, t: last }): Hand => {
       if (expired(hand, t)) return hide(hand);
@@ -150,6 +150,7 @@ type Settings = Pick<Session, "mirrored" | "offsetMs" | "tagOffset"> & {
   imageSize?: [number, number];
   signals?: () => InputSignals;
   prior?: () => ScorePrior | undefined;
+  anatomy?: ReturnType<typeof handScan>;
 };
 
 export function detector(settings: Settings) {
@@ -178,8 +179,8 @@ function tracking({
   tagOffset,
   signals,
   prior,
+  anatomy = handScan(),
 }: Settings) {
-  const anatomy = handScan();
   const on = () => signals?.() ?? BASELINE_SIGNALS;
   const onsets = new Map<number, number>();
   let playing = false;
@@ -209,9 +210,12 @@ function tracking({
   function outside(pitch: number) {
     return pitch < 36 || pitch > 96 || !inView(pose.camera(), keyAt(pitch, 1));
   }
-  function boneProfile(side: Side) {
+  function boneProfile(hand: TrackedHand) {
     if (!on().bonePerspective) return undefined;
-    return anatomy.profile(side) ?? defaultProportions;
+    return (
+      anatomy.estimate(hand.handId ?? hand.side, hand.playerId) ??
+      defaultProportions
+    );
   }
   function scoring(d: Decision, frame: HandFrame, t: number): Scoring {
     const offset = frame.atMs - (onsets.get(d.pitch) ?? t);
@@ -251,15 +255,15 @@ function tracking({
       .filter((d, i) => moved(d, mates[i] as Decision));
     return { decision: solved.at(-1) as Decision, revised };
   }
-  function hands(frame: HandFrame, sources?: Map<Side, TrackedHand>) {
+  function hands(frame: HandFrame, sources?: Map<Hand, TrackedHand>) {
     const map = fromTransform(model.transform());
-    const unique = new Map<Side, Hand>();
+    const unique = new Map<string, Hand>();
     for (const h of visible(frame).toSorted((a, b) => a.score - b.score)) {
       const hand = pose.locked()
-        ? lift(pose.camera(), h, boneProfile(h.side))
+        ? lift(pose.camera(), h, boneProfile(h))
         : measure(h, map);
-      sources?.set(hand.side, h);
-      unique.set(hand.side, hand);
+      sources?.set(hand, h);
+      unique.set(handKey(hand), hand);
     }
     return [...unique.values()];
   }
@@ -298,14 +302,16 @@ function tracking({
       releaseMoved(hands(latest), 0);
       if (outside(pitch)) return { decision: { ...base, reason: "outOfView" } };
     }
-    const sources = new Map<Side, TrackedHand>();
-    const tips = hands(frame, sources).flatMap((h) => h.tips);
+    const sources = new Map<Hand, TrackedHand>();
+    const placed = hands(frame, sources);
+    const tips = placed.flatMap((h) => h.tips);
     const before =
       previous.atMs < frame.atMs ? hands(previous).flatMap((h) => h.tips) : [];
     const { decision, revised } = place(base, frame, tips, before, t);
     if (!decision.chosen || (anchor && pose.source() !== "aruco"))
       return { decision, revised };
-    const source = sources.get(decision.chosen.side);
+    const chosen = placed.find((h) => h.side === decision.chosen?.side);
+    const source = chosen && sources.get(chosen);
     if (pose.locked()) {
       const point = source?.tips[decision.chosen.finger - 1];
       if (point && !playing) pose.refine(pitch, point);
@@ -324,7 +330,6 @@ function tracking({
     held.delete(note.note);
     if (note.type === "noteOff") return { changes: old ? [old] : [] };
     if (note.note !== cal.next()) {
-      anatomy.lock();
       playing = pose.locked();
     }
     onsets.set(note.note, e.event.t);
@@ -372,12 +377,17 @@ function tracking({
     if (keyboard.found && !pose.locked()) model.rebase(initial());
   }
   function observed(cameraFrame: boolean) {
-    const sources = new Map<Side, TrackedHand>();
+    const sources = new Map<Hand, TrackedHand>();
     const current = hands(latest, sources);
-    if (cameraFrame)
-      for (const [side, hand] of sources) anatomy.add(side, hand, latest.atMs);
+    if (cameraFrame && anatomy.scanning())
+      for (const hand of current)
+        anatomy.add(
+          hand.handId ?? hand.side,
+          sources.get(hand) as TrackedHand,
+          latest.atMs,
+        );
     for (const hand of current) {
-      const profile = anatomy.profile(hand.side);
+      const profile = anatomy.estimate(hand.handId ?? hand.side, hand.playerId);
       if (profile) hand.profile = profile;
     }
     return current;
