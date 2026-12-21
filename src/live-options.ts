@@ -8,6 +8,7 @@ export type DepthSource = (typeof DEPTH_SOURCES)[number];
 export interface LiveOptions {
   depthSource: DepthSource;
   pointCloud: boolean;
+  rgbMesh: boolean;
   pointFilter: boolean;
   oneEuro: boolean;
   prediction: boolean;
@@ -18,6 +19,7 @@ export type FlagKey = Exclude<LiveKey, "depthSource">;
 
 export const FLAG_PARAMS: Readonly<Record<FlagKey, string>> = {
   pointCloud: "cloud",
+  rgbMesh: "mesh",
   pointFilter: "filter",
   oneEuro: "oneEuro",
   prediction: "predict",
@@ -29,6 +31,7 @@ export function liveDefaults(fast: boolean): LiveOptions {
   return {
     depthSource: "off",
     pointCloud: true,
+    rgbMesh: false,
     pointFilter: true,
     oneEuro: fast,
     prediction: true,

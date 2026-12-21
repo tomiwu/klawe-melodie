@@ -9,6 +9,7 @@ export const pl = {
       browser: "Przeglądarka (WebGPU)",
     },
     pointCloud: "Chmura RGB",
+    rgbMesh: "Siatka RGB",
     pointFilter: "Filtr chmury",
     oneEuro: "Filtr One-Euro",
     prediction: "Predykcja 60 Hz",

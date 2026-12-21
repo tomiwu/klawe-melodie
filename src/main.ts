@@ -273,6 +273,7 @@ let liveTargets: number[] = [];
 const reviewed = new Set<number>();
 let highlight: (pitches: number[]) => void;
 let cameraStream: MediaStream | undefined;
+let liveVideo: HTMLVideoElement | undefined;
 let attachVideo: ((stream: MediaStream) => void) | undefined;
 let cameraReady: ((available: boolean) => void) | undefined;
 const trackHands = () =>
@@ -745,6 +746,16 @@ async function loadPlayView(
     const layer = scene.cloud;
     const generated = completionLayer(debug);
     scene.scene.add(generated.points);
+    const { rgbMeshLayer } = await import("./play3d/rgb-mesh");
+    let rgbMesh: ReturnType<typeof rgbMeshLayer> | undefined;
+    function meshLayer() {
+      if (rgbMesh || !liveVideo) return rgbMesh;
+      const color = new three.VideoTexture(liveVideo);
+      color.colorSpace = three.SRGBColorSpace;
+      rgbMesh = rgbMeshLayer(color);
+      scene.scene.add(rgbMesh.mesh);
+      return rgbMesh;
+    }
     const fixtureEnvironment = environmentCloud();
     let fixture: PointCloud | undefined;
     let sampled: AlignedHand[] = [];
@@ -900,16 +911,27 @@ async function loadPlayView(
     }
     let instantCloudShown = false;
     function showInstantCloud(now: number) {
-      const wanted = instantDepth() && liveOptions.get().pointCloud;
+      const options = liveOptions.get();
+      const wanted = instantDepth() && options.pointCloud;
+      const meshed = instantDepth() && options.rgbMesh;
+      const source = atRender(displayed, log.time(now) - displayOffset);
+      const camera = source?.registered ? source.camera : undefined;
+      const cloud =
+        wanted || meshed ? observations.read(camera, now) : undefined;
+      if (meshed || rgbMesh)
+        meshLayer()?.update({
+          camera,
+          cloud,
+          visible: meshed,
+          filter: options.pointFilter,
+        });
       if (!wanted) {
         if (instantCloudShown) updateCloud(undefined);
         instantCloudShown = false;
         return;
       }
       instantCloudShown = true;
-      const source = atRender(displayed, log.time(now) - displayOffset);
-      const camera = source?.registered ? source.camera : undefined;
-      updateCloud(observations.read(camera, now));
+      updateCloud(cloud);
     }
     function updateHands(now: number) {
       scene.opacity.set(opacity);
@@ -918,6 +940,8 @@ async function loadPlayView(
       const live = !replay3d.active() && !playbackOutput && lab !== "review";
       const measured = live && (!synthetic || fast);
       tracked.group.visible = false;
+      if (!(measured && !localCloud && trackHands()))
+        rgbMesh?.update({ visible: false, filter: false });
       if (measured && !localCloud && trackHands()) {
         showInstant(displayed, now);
         showInstantCloud(now);
@@ -1448,6 +1472,7 @@ async function loadPlayView(
       stop: () => {
         view.stop();
         timer?.clear();
+        rgbMesh?.update({ visible: false, filter: false });
         observations.setPreview(false);
         calm.reset();
         tracked.reset();
@@ -3741,6 +3766,7 @@ function buildFingerCheck(container: HTMLElement) {
     },
     open: async () => {
       session = new AbortController();
+      liveVideo = panel.video;
       const source = await openSource(panel.video, session.signal);
       return {
         ...source,

@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { liveDefaults } from "../live-options";
 import { liveOptionsView, statusText } from "./live-options-view";
 
-it("labels the depth source choices and the four toggles in Polish", () => {
+it("labels the depth source choices and the five toggles in Polish", () => {
   const view = liveOptionsView(liveDefaults(true), { state: "idle" });
   expect(view.source.label).toBe("Źródło głębi");
   expect(view.source.value).toBe("off");
@@ -13,6 +13,7 @@ it("labels the depth source choices and the four toggles in Polish", () => {
   ]);
   expect(view.toggles.map((t) => [t.key, t.label, t.state])).toEqual([
     ["pointCloud", "Chmura RGB", "Wł."],
+    ["rgbMesh", "Siatka RGB", "Wył."],
     ["pointFilter", "Filtr chmury", "Wł."],
     ["oneEuro", "Filtr One-Euro", "Wł."],
     ["prediction", "Predykcja 60 Hz", "Wł."],

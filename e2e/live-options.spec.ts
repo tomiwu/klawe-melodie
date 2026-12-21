@@ -47,6 +47,7 @@ test("the live option strip is closed by default and persists every choice", asy
   ]);
   for (const [key, on] of [
     ["pointCloud", true],
+    ["rgbMesh", false],
     ["pointFilter", true],
     ["oneEuro", true],
     ["prediction", true],
@@ -58,6 +59,7 @@ test("the live option strip is closed by default and persists every choice", asy
   await strip.getByRole("button", { name: labels.prediction }).click();
   await strip.getByRole("button", { name: labels.pointFilter }).click();
   await strip.getByRole("button", { name: labels.pointCloud }).click();
+  await strip.getByRole("button", { name: labels.rgbMesh }).click();
   await strip.getByLabel(labels.depthSource).selectOption("local");
   await expect(page).toHaveURL(/depth=local/);
   const query = new URL(page.url()).searchParams;
@@ -65,6 +67,7 @@ test("the live option strip is closed by default and persists every choice", asy
   expect(query.get("predict")).toBe("0");
   expect(query.get("filter")).toBe("0");
   expect(query.get("cloud")).toBe("0");
+  expect(query.get("mesh")).toBe("1");
   expect(query.get("latency")).toBe("fast");
   const saved = await page.evaluate(() =>
     localStorage.getItem("klawe-melodie.liveOptions"),
@@ -72,11 +75,32 @@ test("the live option strip is closed by default and persists every choice", asy
   expect(JSON.parse(saved ?? "{}")).toEqual({
     depthSource: "local",
     pointCloud: false,
+    rgbMesh: true,
     pointFilter: false,
     oneEuro: false,
     prediction: false,
   });
   expect(requests.filter((url) => /transformers|onnx/i.test(url))).toEqual([]);
+});
+
+test("the RGB mesh toggle persists in the URL and local storage", async ({
+  page,
+}) => {
+  const strip = await openStrip(
+    page,
+    "./?hands=procedural&view=matched&latency=fast",
+  );
+  const button = strip.getByRole("button", { name: labels.rgbMesh });
+  await expect(button).toHaveAttribute("aria-pressed", "false");
+  await button.click();
+  await expect(button).toHaveAttribute("aria-pressed", "true");
+  await expect(page).toHaveURL(/mesh=1/);
+  const saved = await page.evaluate(() =>
+    localStorage.getItem("klawe-melodie.liveOptions"),
+  );
+  expect(JSON.parse(saved ?? "{}")).toMatchObject({ rgbMesh: true });
+  await button.click();
+  await expect(page).toHaveURL(/mesh=0/);
 });
 
 test("saved options apply when the URL has no option parameters", async ({
