@@ -16,6 +16,7 @@ import {
   textColourOf,
 } from "./notes/colours";
 import { drawFrame, drawGame, type GameScene } from "./render/blocks";
+import { scanWanted } from "./camera/scan-policy";
 import { toHandFrame } from "./camera/landmarks";
 import { openTracker } from "./camera/hand-tracking-client";
 import type {
@@ -1855,7 +1856,12 @@ function publish(sample: Sample) {
     const start = performance.now();
     detected = detect(entry);
     if (entry.kind === "camera" && !localCloud)
-      instant?.measure(detected, entry.frame.atMs, performance.now() - start);
+      instant?.measure(
+        detected,
+        entry.frame.atMs,
+        performance.now() - start,
+        detected.t,
+      );
     if (entry.kind === "midi") entry.assignmentCompletedMs = log.time();
     if (detected.tagOffset !== tagOffset) {
       tagOffset = detected.tagOffset;
@@ -3324,7 +3330,7 @@ function buildCameraPanel(
   }
   function finish(use: boolean) {
     accepted = use;
-    confirm = use && !fast;
+    confirm = use;
     baseline = hasKeyboard(last) || last?.tags?.length ? last : null;
     due = performance.now() + 500;
     if (confirm) setTimeout(scan, 510);
@@ -3381,12 +3387,16 @@ function buildCameraPanel(
       : "";
   }
   function scan() {
-    const calibration = setup || confirm || (lab === "free" && runs < 3);
-    if (
-      !calibration &&
-      (fast || (ready && (browserOnly || detected?.registered)))
-    )
-      return;
+    const wanted = scanWanted({
+      setup,
+      confirm,
+      free: lab === "free" && runs < 3,
+      fast,
+      ready,
+      browserOnly,
+      registered: Boolean(detected?.registered),
+    });
+    if (!wanted) return;
     if (
       !active ||
       typeof Worker === "undefined" ||

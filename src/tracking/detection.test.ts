@@ -180,13 +180,58 @@ it("rejects missing, stale, distant and ambiguous inputs and applies offset", ()
   expect(
     last([frame, camera({ atMs: 10, hands: [] }), note(65)])?.chosen,
   ).toBeNull();
-  expect(last([frame, note(65, 101)])?.reason).toBe("stale");
-  expect(last([frame, note(65, 101)], 10)?.chosen).toEqual({
+  expect(last([frame, note(65, 259)])?.reason).toBe("stale");
+  expect(last([frame, note(65, 259)], 10)?.chosen).toEqual({
     side: "L",
     finger: 3,
   });
   expect(last([frame, note(72)])?.reason).toBe("range");
   expect(last([index(0.01), note(60)])?.reason).toBe("ambiguous");
+});
+
+it("keeps a hand tracked and matches notes when capture latency exceeds 100 ms", () => {
+  for (const latency of [105, 130]) {
+    const detect = detector({ mirrored: true, offsetMs: 0 });
+    const out = detect({
+      kind: "camera",
+      seq: 1,
+      receivedMs: 1000 + latency,
+      frame: fixtureFrame(1000, 3000),
+      estimatedTime: false,
+    });
+    expect(out.hands.map((h) => h.state)).toEqual(["tracked", "tracked"]);
+    const later = detect({
+      kind: "midi",
+      seq: 2,
+      receivedMs: 1000 + latency + 20,
+      event: { t: 1000 + latency, data: [144, 65, 90] },
+    });
+    expect(later.hands.map((h) => h.state)).toEqual(["tracked", "tracked"]);
+    expect(later.changes[0]?.reason).not.toBe("stale");
+    expect(later.changes[0]?.chosen).not.toBeNull();
+  }
+});
+
+it("marks hands stale only after no detection arrived for the gap", () => {
+  const detect = detector({ mirrored: true, offsetMs: 0 });
+  const arrive = (receivedMs: number) =>
+    detect({
+      kind: "camera",
+      seq: receivedMs,
+      receivedMs,
+      frame: fixtureFrame(receivedMs - 100, 3000),
+      estimatedTime: false,
+    });
+  arrive(500);
+  const idle = (receivedMs: number) =>
+    detect({
+      kind: "midi",
+      seq: receivedMs,
+      receivedMs,
+      event: { t: receivedMs, data: [128, 65, 0] },
+    });
+  expect(idle(590).hands.map((h) => h.state)).toEqual(["tracked", "tracked"]);
+  expect(idle(601).hands.map((h) => h.state)).toEqual(["stale", "stale"]);
 });
 
 it("hides a missing hand on the render clock and restores it without duplicates", () => {

@@ -131,10 +131,10 @@ export function atRender(output: Output | undefined, t: number) {
 
 function history() {
   const seen = new Map<string, { hand: Hand; t: number }>();
-  return (current: Hand[], stamp: number, t: number) => {
+  return (current: Hand[], stamp: number, arrivedMs: number, t: number) => {
     for (const hand of current) {
       hand.seenMs = stamp;
-      seen.set(handKey(hand), { hand, t: stamp });
+      seen.set(handKey(hand), { hand, t: arrivedMs });
     }
     return [...seen.values()].map(({ hand, t: last }): Hand => {
       if (expired(hand, t)) return hide(hand);
@@ -202,6 +202,7 @@ function tracking({
   let latest: HandFrame = { atMs: 0, hands: [] };
   let captureId: number | undefined;
   let previous: HandFrame = latest;
+  let arrivedMs = 0;
   function register() {
     if (blocked) return;
     const anchors =
@@ -292,7 +293,7 @@ function tracking({
     };
     if (outside(pitch)) return { decision: { ...base, reason: "outOfView" } };
     if (!frame || !visible(frame).length) return { decision: base };
-    if (Math.abs(frame.atMs - t) > proposed.gapMs)
+    if (Math.abs(frame.atMs - t) > proposed.matchMs)
       return { decision: { ...base, reason: "stale" } };
     const anchor = playing
       ? undefined
@@ -405,6 +406,7 @@ function tracking({
     if (e.kind === "keyboard") scan(e);
     if (e.kind === "camera") {
       captureId = e.captureId;
+      arrivedMs = e.receivedMs;
       resize(e.imageSize);
       previous = latest;
       latest = { ...e.frame, atMs: e.frame.atMs + offsetMs };
@@ -432,7 +434,7 @@ function tracking({
       poseSource: pose.source(),
       registered: pose.locked(),
       reprojection: pose.error(),
-      hands: track(current, latest.atMs, e.receivedMs),
+      hands: track(current, latest.atMs, arrivedMs, e.receivedMs),
       held: [...held.values()],
       ...result,
       lowAnchor: cal.low(),

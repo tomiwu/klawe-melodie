@@ -26,8 +26,8 @@ async function start() {
   return started.promise;
 }
 
-function detect(captureId: number) {
-  const image = { close: vi.fn() };
+function detect(captureId: number, size: object = {}) {
+  const image = { close: vi.fn(), ...size };
   const stamp = {
     captureId,
     sourceTimestampMs: 65,
@@ -144,4 +144,47 @@ it("closes the transferred frame even when inference fails", async () => {
   });
   detect(1);
   expect(port.postMessage).toHaveBeenLastCalledWith({ kind: "failed" });
+});
+
+it("downscales a large frame before detection and still closes the original", async () => {
+  const drawImage = vi.fn();
+  const canvases: { width: number; height: number }[] = [];
+  vi.stubGlobal(
+    "OffscreenCanvas",
+    class {
+      width: number;
+      height: number;
+      constructor(width: number, height: number) {
+        this.width = width;
+        this.height = height;
+        canvases.push(this);
+      }
+      getContext() {
+        return { drawImage };
+      }
+    },
+  );
+  await start();
+  const { image } = detect(1, { displayWidth: 1280, displayHeight: 720 });
+  const scaled = canvases.at(-1);
+  expect([scaled?.width, scaled?.height]).toEqual([640, 360]);
+  expect(drawImage).toHaveBeenCalledWith(image, 0, 0, 640, 360);
+  expect(landmarker.detectForVideo).toHaveBeenCalledWith(scaled, 65);
+  const small = detect(2, { displayWidth: 640, displayHeight: 360 });
+  expect(landmarker.detectForVideo).toHaveBeenLastCalledWith(small.image, 66);
+  expect(drawImage).toHaveBeenCalledTimes(1);
+});
+
+it("detects on the original frame when no 2D context is available", async () => {
+  vi.stubGlobal(
+    "OffscreenCanvas",
+    class {
+      getContext() {
+        return null;
+      }
+    },
+  );
+  await start();
+  const { image } = detect(1, { displayWidth: 1280, displayHeight: 720 });
+  expect(landmarker.detectForVideo).toHaveBeenCalledWith(image, 65);
 });

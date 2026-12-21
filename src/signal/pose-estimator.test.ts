@@ -3,6 +3,7 @@ import { Quaternion, Vector3 } from "three";
 import { projectPose } from "../hands3d/anatomy";
 import type { Hand, Id, Output } from "../tracking/session";
 import { livePipeline } from "./pipeline";
+import { liveWindow } from "../world/playing-zone";
 import { poseEstimator } from "./pose-estimator";
 
 function sample(x = 4, flex = 0, turn = 0, height = 3) {
@@ -79,8 +80,10 @@ it("holds and fades missing evidence but hides a measured exit immediately", () 
   expect(display(200).visibility.R).toBe(0);
   expect(display(200).poseCaptureId).toBeUndefined();
   estimator.measure(frame(3, sample(7)), 220);
-  expect(display(225).predictionHorizonMs).toBe(0);
-  expect(display(310).predictionHorizonMs).toBe(0);
+  const early = display(225).predictionHorizonMs;
+  expect(early).toBeGreaterThan(0);
+  expect(display(310).predictionHorizonMs).toBeGreaterThan(0);
+  expect(display(310).predictionHorizonMs).toBeLessThan(16);
   estimator.measure(frame(4, sample(50)), 320);
   expect(display(321).output?.hands).toEqual([]);
   estimator.measure(frame(5, sample()), 340);
@@ -96,7 +99,9 @@ it("keeps each identity separate across a gap in the camera stream", () => {
   expect(mixed.poseCaptureId).toBe(2);
   expect(mixed.output?.hands.map((h) => h.state)).toEqual(["tracked", "stale"]);
   estimator.measure(frame(3, sample(8)), 150);
-  expect(estimator.display(frame(), 165).predictionHorizonMs).toBe(0);
+  expect(estimator.display(frame(), 165).predictionHorizonMs).toBeGreaterThan(
+    0,
+  );
 });
 
 it("bounds articulation and rotation independently of translation", () => {
@@ -123,4 +128,42 @@ it("keeps the pad above a black key without lateral attraction", () => {
   const shown = estimator.display(input, 0).output?.hands[0]?.tips[2];
   expect(shown?.measured.x).toBeCloseTo(tip.measured.x);
   expect(shown?.measured.y).toBeGreaterThan(tip.measured.y);
+});
+
+it("predicts at 60 Hz when capture to arrival latency is 40 to 120 ms", () => {
+  for (const latency of [40, 80, 120]) {
+    const estimator = poseEstimator();
+    estimator.measure(frame(1, sample()), 0, latency);
+    estimator.measure(frame(2, sample(5)), 33, 33 + latency);
+    for (let step = 0; step < 4; step++) {
+      const now = 33 + latency + step * 16;
+      const view = estimator.display(frame(), now);
+      expect(view.predictionHorizonMs).toBeGreaterThan(0);
+      expect(view.visibility.R).toBe(1);
+    }
+  }
+});
+
+it("decays the prediction to zero once arrivals stop", () => {
+  const estimator = poseEstimator();
+  estimator.measure(frame(1, sample()), 0, 100);
+  estimator.measure(frame(2, sample(5)), 33, 133);
+  const horizon = (now: number) =>
+    estimator.display(frame(), now).predictionHorizonMs;
+  const held = horizon(133 + liveWindow.holdMs);
+  const fading = horizon(133 + liveWindow.holdMs + liveWindow.fadeMs / 2);
+  expect(held).toBe(16);
+  expect(fading).toBeGreaterThan(0);
+  expect(fading).toBeLessThan(held);
+  expect(horizon(133 + liveWindow.holdMs + liveWindow.fadeMs)).toBe(0);
+});
+
+it("keeps velocity across a single dropped camera frame", () => {
+  const estimator = poseEstimator();
+  estimator.measure(frame(1, sample()), 0);
+  estimator.measure(frame(2, sample(5)), 33);
+  estimator.measure(frame(3, sample(6)), 200);
+  expect(estimator.display(frame(), 210).predictionHorizonMs).toBeGreaterThan(
+    0,
+  );
 });

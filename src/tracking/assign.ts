@@ -12,6 +12,7 @@ import type { Decision, Id, Tip } from "./session";
 
 export const proposed = {
   gapMs: 100,
+  matchMs: 250,
   hideMs: 500,
   margin: 0.06,
   reach: 0.65,

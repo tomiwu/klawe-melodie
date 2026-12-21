@@ -16,9 +16,14 @@ export function livePipeline() {
   const estimator = poseEstimator();
   let timing: { rootSolveMs: number; ikMs: number } | undefined;
   return {
-    measure(output: Output, stamp: number, rootSolveMs: number) {
+    measure(
+      output: Output,
+      stamp: number,
+      rootSolveMs: number,
+      arrivedMs = stamp,
+    ) {
       const start = performance.now();
-      estimator.measure(output, stamp);
+      estimator.measure(output, stamp, arrivedMs);
       timing = { rootSolveMs, ikMs: performance.now() - start };
     },
     display(output: Output | undefined, now: number) {

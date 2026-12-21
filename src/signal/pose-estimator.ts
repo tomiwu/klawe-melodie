@@ -21,6 +21,7 @@ type State = {
   rotation: Vector3;
   rates: Float64Array;
 };
+const continuityMs = 250;
 type Track = { state: State; id: number };
 
 function acquire(pose: AnatomicalPose, stamp: number): State {
@@ -82,7 +83,7 @@ function advance(state: State, sample: AnatomicalPose, stamp: number): State {
 }
 
 function solve(hand: Hand, stamp: number, last?: State) {
-  if (last && stamp > last.stamp && stamp - last.stamp <= 100)
+  if (last && stamp > last.stamp && stamp - last.stamp <= continuityMs)
     return advance(last, solvePose(hand, last.pose), stamp);
   return acquire(solvePose(hand), stamp);
 }
@@ -93,9 +94,9 @@ function limit(state: State) {
   return state.rates.some(Boolean) ? 8 : 0;
 }
 
-function horizon(state: State, now: number, tracked: boolean) {
-  if (!tracked || now - state.stamp > liveWindow.holdMs) return 0;
-  return Math.max(0, Math.min(now - state.stamp, limit(state)));
+function horizon(state: State, now: number, weight: number) {
+  const age = Math.max(0, now - state.stamp);
+  return Math.min(age, limit(state)) * weight;
 }
 
 function predicted(state: State, ms: number): AnatomicalPose {
@@ -142,11 +143,11 @@ export function poseEstimator() {
       tracks.set(key, { state, id });
     }
   }
-  function measure(output: Output, stamp: number) {
+  function measure(output: Output, stamp: number, arrivedMs = stamp) {
     if (output.captureId === undefined || output.captureId <= (captureId ?? -1))
       return;
     captureId = output.captureId;
-    zone = playingZone(zone, output.hands, stamp, false, liveWindow);
+    zone = playingZone(zone, output.hands, arrivedMs, false, liveWindow);
     update(stamp, captureId);
   }
   function display(output: Output | undefined, now: number) {
@@ -159,7 +160,7 @@ export function poseEstimator() {
       if (!opacity) continue;
       const { state, id } = tracks.get(handKey(hand)) as Track;
       poseCaptureId = Math.max(poseCaptureId ?? id, id);
-      const ms = horizon(state, now, hand.state === "tracked");
+      const ms = horizon(state, now, hand.state === "tracked" ? opacity : 0);
       predictionHorizonMs = Math.max(predictionHorizonMs, ms);
       hands.push(present(hand, state, ms));
       visibility[hand.side] = opacity;

@@ -1,6 +1,7 @@
 import { HandLandmarker } from "@mediapipe/tasks-vision";
 import loader from "@mediapipe/tasks-vision/vision_wasm_module_internal.js?url";
 import wasmBinaryPath from "@mediapipe/tasks-vision/vision_wasm_module_internal.wasm?url";
+import { frameFitter } from "./frame-fit";
 import type {
   FrameRequest,
   OpenRequest,
@@ -34,6 +35,7 @@ async function initialize({ baseUrl, timeOrigin }: OpenRequest) {
     detector(baseUrl, "CPU"),
   );
   let previous = -Infinity;
+  const fit = frameFitter();
 
   function detect({
     image,
@@ -45,7 +47,7 @@ async function initialize({ baseUrl, timeOrigin }: OpenRequest) {
     try {
       previous = Math.max(stamp.sourceTimestampMs, previous + 1);
       const start = performance.now();
-      const raw = landmarker.detectForVideo(image, previous);
+      const raw = landmarker.detectForVideo(fit(image), previous);
       const detectMs = performance.now() - start;
       reply({
         kind: "result",
