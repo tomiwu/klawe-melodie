@@ -1,4 +1,4 @@
-import { Vector3, type Object3D, type SkinnedMesh } from "three";
+import { MathUtils, Vector3, type Object3D, type SkinnedMesh } from "three";
 import { vertex } from "./contact";
 import { weldSkin } from "./wrist";
 
@@ -82,6 +82,7 @@ export function taper(mesh: SkinnedMesh) {
     position.setXYZ(i, out.x, out.y, out.z);
   }
   position.needsUpdate = true;
+  mesh.geometry.computeVertexNormals();
 }
 
 function stretch(model: Object3D, names: string[], factors: number[]) {
@@ -137,11 +138,11 @@ function ridge(p: Vector3, from: Vector3, to: Vector3, width: number) {
     0,
     Math.min(1, p.clone().sub(s).dot(axis) / axis.lengthSq()),
   );
-  const d = p.distanceTo(s.clone().addScaledVector(axis, u)) / (width * 0.067);
-  return 0.054 * Math.exp(-d * d) * Math.sin(Math.PI * u);
+  const d = p.distanceTo(s.clone().addScaledVector(axis, u)) / (width * 0.09);
+  return 0.032 * Math.exp(-d * d) * Math.sin(Math.PI * u) ** 2;
 }
 
-function lifter(points: Vector3[]) {
+export function lifter(points: Vector3[]) {
   const [wrist, base, thumb, index, middle, ring, pinky] = points as [
     Vector3,
     Vector3,
@@ -159,13 +160,14 @@ function lifter(points: Vector3[]) {
   const tendons = [index, middle, ring, pinky];
   const lift = (p: Vector3) => {
     const bump = (c: Vector3, r: number) =>
-      Math.max(0, 1 - p.distanceTo(c) / (width * r)) ** 2;
-    if (p.y < palm.y)
-      return 0.2 * bump(thenar, 0.62) + 0.13 * bump(hypothenar, 0.5);
-    return tendons.reduce(
+      1 - MathUtils.smoothstep(p.distanceTo(c), 0, width * r);
+    const lower = 0.12 * bump(thenar, 0.62) + 0.08 * bump(hypothenar, 0.5);
+    const upper = tendons.reduce(
       (sum, t) => sum + ridge(p, wrist, t, width),
-      0.04 * bump(palm, 0.75) + 0.15 * bump(vault, 0.82),
+      0.025 * bump(palm, 0.75) + 0.09 * bump(vault, 0.82),
     );
+    const blend = MathUtils.smoothstep((p.y - palm.y) / width, -0.18, 0.18);
+    return MathUtils.lerp(lower, upper, blend);
   };
   return { width, lift };
 }
@@ -193,4 +195,5 @@ export function volume(mesh: SkinnedMesh, model: Object3D) {
     );
   }
   position.needsUpdate = true;
+  mesh.geometry.computeVertexNormals();
 }

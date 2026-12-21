@@ -76,5 +76,13 @@ export function measure(h: TrackedHand, map: ReturnType<typeof plane>): Hand {
       under: under(measured),
     };
   });
-  return { side, state: "tracked", scale: 4, joints, tips };
+  return {
+    side,
+    playerId: h.playerId,
+    handId: h.handId,
+    state: "tracked",
+    scale: 4,
+    joints,
+    tips,
+  };
 }

@@ -281,6 +281,37 @@ test("the point layer shares the view with both hands and can be hidden", async 
   await expect.poll(count).toBeGreaterThan(8000);
 });
 
+test("the realistic view shows scan and fit status and toggles the ROI preview without debug", async ({
+  page,
+}) => {
+  await page.goto(
+    "./?song=cicha-noc&view=realistic&cloud=fixture&still&offline=1",
+  );
+  const ui = pl.play3d;
+  const pill = page.getByRole("group", { name: ui.handStatus });
+  const toggle = page.getByRole("button", { name: ui.depth });
+  const preview = page.locator("#hand .depth-map");
+  await expect(pill).toBeVisible();
+  await expect(pill).toContainText(ui.noDepth);
+  await expect(pill).toContainText(ui.estimatedHand);
+  await expect(pill).toContainText(ui.scanLocked);
+  await pill.getByRole("button", { name: ui.rescan }).click();
+  await expect(pill).toContainText(ui.scanning);
+  await expect(preview).toBeHidden();
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await expect(preview.locator("canvas")).toBeVisible();
+  await expect(preview).toContainText(ui.depthRegion(62));
+  await expect(pill).toContainText(ui.scanLocked);
+  await toggle.click();
+  await expect(preview).toBeHidden();
+  await page.setViewportSize({ width: 360, height: 740 });
+  await expect(pill).toBeInViewport({ ratio: 1 });
+  await button(page, "top").click();
+  await expect(pill).toBeHidden();
+  await expect(toggle).toBeHidden();
+});
+
 test("adaptive depth outlines the hand region in the realistic view", async ({
   page,
 }, info) => {
@@ -412,6 +443,13 @@ test("live mode explains that the keyboard is not registered", async ({
   page,
 }, info) => {
   await installCamera(page);
+  await page.route("http://127.0.0.1:8765/depth", (route) =>
+    route.fulfill({
+      contentType: "application/octet-stream",
+      headers: { "Access-Control-Allow-Origin": "*" },
+      body: Buffer.from(new Float32Array(259 * 147).fill(2).buffer),
+    }),
+  );
   await page.goto("./?cloud=local&view=realistic&song=cicha-noc");
   await expectPressed(page, "realistic");
   await expect(page.locator("#camera video")).toHaveAttribute(
@@ -423,6 +461,14 @@ test("live mode explains that the keyboard is not registered", async ({
     page.getByText(pl.play3d.cloudStatus.unregistered),
   ).toBeInViewport();
   await shot(page, preview(info, "live-status-unregistered"));
+  const ui = pl.play3d;
+  const pill = page.getByRole("group", { name: ui.handStatus });
+  await expect(pill).toContainText(ui.outside);
+  await expect(pill).toContainText(ui.noDepth);
+  await page.getByRole("button", { name: ui.depth }).click();
+  await expect(page.locator("#hand .depth-map")).toContainText(ui.depthLive);
+  await expect(pill).toContainText(ui.refresh.full);
+  await expect(pill).toContainText(/[1-9]\d* Hz/);
 });
 
 test("a failed local request shows the depth server address", async ({

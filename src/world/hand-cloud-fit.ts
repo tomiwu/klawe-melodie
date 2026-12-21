@@ -1,7 +1,14 @@
-import type { HandFrame, Joint, Point } from "../camera/types";
+import {
+  handKey,
+  type HandFrame,
+  type Joint,
+  type Point,
+} from "../camera/types";
+import { defaultProportions } from "../tracking/anatomical-span";
 import type { Hand } from "../tracking/session";
 import { project, type Camera } from "./camera";
-import { pitchMm, toWorld } from "./keys";
+import { constrainHand } from "./hand-constraints";
+import { pitchMm, toStage, toWorld } from "./keys";
 import { liftJoint } from "./lift";
 import type { PointCloud } from "./point-cloud";
 
@@ -15,7 +22,7 @@ function thickness(index: number) {
 }
 
 function near(uv: Point, point?: Point) {
-  return point && Math.hypot(uv.x - point.x, uv.y - point.y) < 0.009;
+  return point && Math.hypot(uv.x - point.x, uv.y - point.y) < 0.04;
 }
 
 function offsets(
@@ -24,12 +31,14 @@ function offsets(
   surface: NonNullable<PointCloud["surfaceAt"]>,
   reference?: HandFrame,
 ) {
-  const image = reference?.hands.find((h) => h.side === hand.side)?.image;
+  const image = reference?.hands.find(
+    (h) => handKey(h) === handKey(hand),
+  )?.image;
   return hand.joints.map((point, i) => {
     const pixel = project(camera, toWorld(point));
     const uv = { x: pixel.x / camera.width, y: pixel.y / camera.height };
     if (reference && !near(uv, image?.[i])) return;
-    const height = surface(uv);
+    const height = surface(uv) ?? (image?.[i] && surface(image[i]));
     if (height === undefined) return;
     const center = liftJoint(camera, pixel, height, thickness(i));
     if (Number.isFinite(center.x)) return center.y - point.y;
@@ -80,6 +89,22 @@ function complete(delta: Offsets) {
   return true;
 }
 
+function regularize(
+  points: Joint[],
+  hand: Hand,
+  camera: Camera,
+  cloud: PointCloud,
+) {
+  const shallow = Math.sin(camera.angles.x) < 0.8;
+  const spread = hand.profile ? 0 : shallow ? 0.15 : 0.5;
+  return constrainHand(
+    points,
+    hand.profile ?? defaultProportions,
+    spread,
+    shallow ? cloud.nearestHand : undefined,
+  ).map(toStage);
+}
+
 export function fitCloud(
   hand: Hand,
   camera: Camera,
@@ -89,9 +114,10 @@ export function fitCloud(
   if (!cloud?.surfaceAt || hand.joints.length !== 21) return;
   const delta = offsets(camera, hand, cloud.surfaceAt, reference);
   if (!complete(delta)) return;
-  return hand.joints.map((p, i) => {
+  const points = hand.joints.map((p, i) => {
     const pixel = project(camera, toWorld(p));
     const height = (p.y + Number(delta[i])) * pitchMm;
-    return liftJoint(camera, pixel, height);
+    return toWorld(liftJoint(camera, pixel, height));
   });
+  return regularize(points, hand, camera, cloud);
 }

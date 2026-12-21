@@ -97,5 +97,13 @@ export function lift(camera: Camera, h: TrackedHand, bone?: Proportions): Hand {
     side,
     finger: (i + 1) as Id["finger"],
   }));
-  return { side, state: "tracked", scale: 4, joints, tips };
+  return {
+    side,
+    playerId: h.playerId,
+    handId: h.handId,
+    state: "tracked",
+    scale: 4,
+    joints,
+    tips,
+  };
 }

@@ -1,10 +1,8 @@
 import { Quaternion, Vector3 } from "three";
-import type { Joint } from "../camera/types";
 import type { Hand } from "../tracking/session";
 import { pitchMm } from "../world/keys";
 import { clamp, coupled, LIMITS } from "./kinematics";
 import { palm } from "./palm";
-import { proportions } from "./scan";
 
 export type Digit = { flexion: number; splay: number };
 export type HandControl = {
@@ -48,35 +46,20 @@ function thumbAngle(hand: Hand) {
   return base && tip ? Math.atan2(tip.x - base.x, base.z - tip.z) : 0;
 }
 
-function measuredChains(hand: Hand, wrist: Vector3) {
-  if (!hand.cloudAnchored || !hand.profile) return;
-  const size = proportions(hand.joints, pitchMm);
-  if (!size) return;
-  const profile = hand.profile;
-  const width = profile.widthMm / size.widthMm;
-  const length = profile.lengthMm / size.lengthMm;
-  const middle = hand.joints[9] as Joint;
-  const center = wrist.clone().lerp(middle, length);
-  return profile.fingersMm.map((mm, i) => {
+function measuredChains(hand: Hand) {
+  if (!hand.cloudAnchored || hand.joints.length !== 21) return;
+  return Array.from({ length: 5 }, (_, i) => {
     const start = i * 4 + 1;
-    const base = hand.joints[start] as Joint;
-    const anchor = new Vector3()
-      .subVectors(base, middle)
-      .multiplyScalar(width)
-      .add(center);
-    const ratio = mm / (size.fingersMm[i] as number);
     return hand.joints
       .slice(start, start + 4)
-      .map((p) =>
-        new Vector3().subVectors(p, base).multiplyScalar(ratio).add(anchor),
-      );
+      .map((p) => new Vector3().copy(p));
   });
 }
 
 export function control(hand: Hand, tuck: number, curl: number): HandControl {
   const wrist = new Vector3();
   if (hand.joints[0]) wrist.copy(hand.joints[0]);
-  const measured = measuredChains(hand, wrist);
+  const measured = measuredChains(hand);
   const height = knuckle(hand, 2).y;
   const outer = (knuckle(hand, 1).y + knuckle(hand, 4).y) / 2;
   return {

@@ -28,6 +28,7 @@ import { localVision } from "./camera/local-vision";
 import { parseMessage } from "./midi/parse";
 import type { HandFrame } from "./camera/types";
 import { fixtureFrame } from "./camera/fixture";
+import { handScan } from "./hands3d/scan";
 import {
   inferDepth,
   videoObservations,
@@ -149,12 +150,13 @@ const signals = signalController(parsedSignals.signals);
 const cues = visualCues(signals.isOn);
 const vision = localVision(visionClient({ origin: visionUrl(query) }));
 vision.sync(signals.state());
+const anatomy = handScan();
 function makeObservations(
   infer?: Parameters<typeof videoObservations>[0],
   debugFlag?: boolean,
   mode?: Parameters<typeof videoObservations>[3],
 ) {
-  const next = videoObservations(infer, debugFlag, undefined, mode);
+  const next = videoObservations(infer, debugFlag, undefined, mode, anatomy);
   next.setActive(signals.isOn("depthModel"));
   return next;
 }
@@ -395,9 +397,52 @@ function refreshControl() {
   return group;
 }
 
+function depthRegion(map: DepthMap) {
+  const roi = map.roi;
+  return roi && observations.refreshMode() === "auto"
+    ? pl.play3d.depthRegion(Math.round(100 * roi.width * roi.height))
+    : pl.play3d.refresh.full;
+}
+
+function handStatus(toolbar: HTMLElement) {
+  const ui = pl.play3d;
+  const pill = document.createElement("div");
+  pill.className = "hand-status";
+  pill.setAttribute("role", "group");
+  pill.setAttribute("aria-label", ui.handStatus);
+  const depth = makeText("span", "hand-depth", ui.noDepth);
+  const fit = makeText("span", "hand-fit", ui.outside);
+  const scan = makeText("span", "hand-scan", ui.scanning);
+  const rescan = makeText("button", "rescan", ui.rescan);
+  rescan.addEventListener("click", () => {
+    observations.rescan();
+    scan.textContent = ui.scanning;
+  });
+  pill.append(depth, fit, scan, rescan);
+  toolbar.append(pill);
+  function set(element: HTMLElement, value: string) {
+    if (element.textContent !== value) element.textContent = value;
+  }
+  return (realistic: boolean, map?: DepthMap, output?: Output) => {
+    pill.hidden = !realistic;
+    if (!realistic) return;
+    const hands = output?.hands ?? [];
+    set(depth, map ? ui.depthRate(depthRegion(map), map.hz ?? 0) : ui.noDepth);
+    set(
+      fit,
+      !hands.length
+        ? ui.outside
+        : hands.every((h) => h.cloudAnchored)
+          ? ui.cloudHand
+          : ui.estimatedHand,
+    );
+    set(scan, observations.scanning() ? ui.scanning : ui.scanLocked);
+  };
+}
+
 function depthPanel(container: HTMLElement, toolbar: HTMLElement) {
   const ui = pl.play3d;
-  const preview = synthetic || (!localCloud && initialView === "realistic");
+  const preview = synthetic || !localCloud;
   const button = makeText("button", "depth", ui.depth);
   const panel = document.createElement("figure");
   panel.className = "depth-map";
@@ -405,7 +450,7 @@ function depthPanel(container: HTMLElement, toolbar: HTMLElement) {
   const status = makeText(
     "p",
     "depth-status",
-    localCloud || preview ? ui.depthWaiting : ui.depthSetup,
+    localCloud || synthetic ? ui.depthWaiting : ui.depthSetup,
   );
   const canvas = document.createElement("canvas");
   canvas.setAttribute("role", "img");
@@ -445,9 +490,12 @@ function depthPanel(container: HTMLElement, toolbar: HTMLElement) {
     show(!panel.isConnected);
   });
   show(depthVisible);
-  return (live: DepthMap | undefined, enabled: boolean) => {
-    panel.hidden = !enabled;
-    if (!enabled || !panel.isConnected || !context) return;
+  return (live: DepthMap | undefined, enabled: boolean, realistic: boolean) => {
+    button.hidden = !debug && !realistic;
+    button.toggleAttribute("disabled", !enabled);
+    panel.hidden = !enabled || button.hidden;
+    observations.setPreview(!panel.hidden && panel.isConnected);
+    if (panel.hidden || !panel.isConnected || !context) return;
     const map = preview ? example : live;
     const mode = observations.refreshMode();
     if (previous === map && previousMode === mode) return;
@@ -459,11 +507,11 @@ function depthPanel(container: HTMLElement, toolbar: HTMLElement) {
       return;
     }
     if (!canvas.isConnected) {
-      caption.textContent = `${ui.depthModel} · ${preview ? ui.depthExample : ui.depthLive}`;
       canvas.width = map.width;
       canvas.height = map.height;
       panel.replaceChildren(caption, canvas, legend);
     }
+    caption.textContent = `${ui.depthModel} · ${preview ? ui.depthExample : ui.depthLive} · ${depthRegion(map)}`;
     context.putImageData(
       new ImageData(depthPixels(map, mode), map.width, map.height),
       0,
@@ -633,8 +681,11 @@ async function loadPlayView(
       scorePrior = upcoming ? [expectedFrom(upcoming)] : undefined;
       const live = !replay3d.active() && !playbackOutput && lab !== "review";
       const depthOn = signals.isOn("depthModel");
-      updateDepth?.(live ? observations.depth(now) : undefined, depthOn);
+      const realistic = scene.viewpoint() === "realistic";
+      const map = live && depthOn ? observations.depth(now) : undefined;
+      updateDepth(map, depthOn, realistic);
       if (!trackHands() && !replay3d.active()) {
+        updateStatus(realistic, map);
         poses = [];
         scene.setContacts([], { L: 0, R: 0 }, opacity);
         calm.reset();
@@ -660,6 +711,7 @@ async function loadPlayView(
         output,
         replay3d.active() ? replay3d.time() : now,
       );
+      updateStatus(realistic, map, smooth.output);
       const pads = rigs.flatMap((rig) =>
         rig.apply(smooth.output, {
           visibility: smooth.visibility[rig.side],
@@ -670,7 +722,11 @@ async function loadPlayView(
       for (const rig of rigs)
         setVideoSkinTint(
           rig.root,
-          live ? observations.color(rig.side) : undefined,
+          live
+            ? observations.color(
+                smooth.output?.hands.find((h) => h.side === rig.side)?.playerId,
+              )
+            : undefined,
         );
       updateCloud(cloud);
       showStatus(observations.status(camera, now));
@@ -960,7 +1016,8 @@ async function loadPlayView(
     rooms.setAttribute("aria-label", pl.play3d.room.label);
     rooms.append(roomBuild, ...roomButtons.values(), addShot, fuse);
     void roomControl.select(roomMode(query));
-    const updateDepth = debug ? depthPanel(container, overlays) : undefined;
+    const updateDepth = depthPanel(container, overlays);
+    const updateStatus = handStatus(toolbar);
     signalPanel(toolbar, overlays, parsedSignals.panel);
     overlays.append(refreshControl());
     toolbar.append(roomNote, status, hint);
@@ -989,6 +1046,8 @@ async function loadPlayView(
       start: view.start,
       stop: () => {
         view.stop();
+        observations.setPreview(false);
+        calm.reset();
         poses = [];
         scene.scene.environmentIntensity = 0.62;
         for (const rig of rigs) rig.root.visible = false;
@@ -1476,7 +1535,11 @@ const detectorSignals = () => ({
   prior: () => scorePrior,
 });
 let scorePrior: ScorePrior | undefined;
-let detect = detector({ ...alignment(log.session()), ...detectorSignals() });
+let detect = detector({
+  ...alignment(log.session()),
+  ...detectorSignals(),
+  anatomy,
+});
 let detected: Output | undefined;
 let playbackOutput: Output | undefined;
 let controls = defaults;
@@ -1502,6 +1565,7 @@ function resetDetection() {
   present();
   detect = detector({
     ...alignment(log.session()),
+    anatomy,
     tagOffset,
     ...detectorSignals(),
   });

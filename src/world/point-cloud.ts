@@ -36,6 +36,7 @@ export interface PointCloud {
   rgb: Uint8Array;
   heightAt: (uv: Point) => number | undefined;
   surfaceAt?: (uv: Point) => number | undefined;
+  nearestHand?: (pointMm: Joint) => Joint | undefined;
 }
 
 export interface PixelCloud extends PointCloud {
@@ -168,10 +169,44 @@ function handSurface(
         const offset = offsets[i] ?? -1;
         if (offset < 0) continue;
         const h = Number(positions[offset + 1]);
-        if (h > 13 && h < 240) heights.push(h);
+        if (h > (mask ? 2 : 13) && h < 240) heights.push(h);
       }
     if (heights.length >= 3) return median(heights);
   };
+}
+
+function handPoints() {
+  const radius = 32;
+  const stride = 128;
+  const cells = new Map<number, Joint[]>();
+  const cell = (p: Joint) =>
+    Math.floor(p.x / radius) + stride * Math.floor(p.z / radius);
+  const neighbors = [-stride, 0, stride].flatMap((row) => [
+    row - 1,
+    row,
+    row + 1,
+  ]);
+  function add(p: Joint) {
+    if (p.y <= 2 || p.y >= 240) return;
+    const key = cell(p);
+    const points = cells.get(key) ?? [];
+    points.push(p);
+    cells.set(key, points);
+  }
+  function nearestHand(p: Joint) {
+    let best = radius ** 2;
+    let nearest: Joint | undefined;
+    const key = cell(p);
+    for (const delta of neighbors)
+      for (const q of cells.get(key + delta) ?? []) {
+        const d = (q.x - p.x) ** 2 + (q.y - p.y) ** 2 + (q.z - p.z) ** 2;
+        if (d >= best) continue;
+        best = d;
+        nearest = q;
+      }
+    return nearest;
+  }
+  return { add, nearestHand };
 }
 
 export function pointCloud(
@@ -201,12 +236,14 @@ function projectCloud(
   const positions = new Float32Array(area.width * area.height * 3);
   const colors = new Uint8Array(positions.length);
   const offsets = new Int32Array(frame.width * frame.height).fill(-1);
+  const hands = handPoints();
   let count = 0;
   function add(i: number) {
     const depth = depthOf(Number(frame.inverse[i]));
     if (!(depth > 0)) return;
     const p = point(i, depth);
     if (!bounds(p)) return;
+    if (mask?.[i]) hands.add(p);
     offsets[i] = count;
     positions.set([p.x, p.y, p.z], count);
     colors.set(frame.rgba.subarray(i * 4, i * 4 + 3), count);
@@ -222,6 +259,7 @@ function projectCloud(
     positionsMm: positions.subarray(0, count),
     rgb: colors.subarray(0, count),
     surfaceAt: handSurface(frame, offsets, positions, mask),
+    nearestHand: mask && hands.nearestHand,
     heightAt(uv) {
       const offset = offsets[index(frame, uv)] ?? -1;
       return offset < 0 ? undefined : positions[offset + 1];

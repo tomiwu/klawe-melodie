@@ -1,4 +1,4 @@
-import type { Joint, Side, TrackedHand } from "../camera/types";
+import type { Joint, TrackedHand } from "../camera/types";
 
 export type Proportions = {
   readonly widthMm: number;
@@ -42,70 +42,111 @@ export function proportions(
   if (valid) return { widthMm, lengthMm, fingersMm };
 }
 
-function middle(samples: Proportions[], previous?: Proportions) {
-  const median = (read: (p: Proportions) => number) => {
-    const next = samples.map(read).sort((a, b) => a - b)[
+function middle(samples: Proportions[]) {
+  const median = (read: (p: Proportions) => number) =>
+    samples.map(read).sort((a, b) => a - b)[
       Math.floor(samples.length / 2)
     ] as number;
-    return previous ? read(previous) * 0.75 + next * 0.25 : next;
-  };
   const finger = (i: number) => median((p) => p.fingersMm[i] as number);
+  const lengthMm = median((p) => p.lengthMm);
   return {
-    widthMm: median((p) => p.widthMm),
-    lengthMm: median((p) => p.lengthMm),
+    widthMm: Math.max(
+      0.6 * lengthMm,
+      median((p) => p.widthMm),
+    ),
+    lengthMm,
     fingersMm: [finger(0), finger(1), finger(2), finger(3), finger(4)],
   } as const;
 }
 
-export function liveSize() {
-  const samples: Proportions[] = [];
-  let profile: Proportions | undefined;
-  let last: object | number | undefined;
-  let calibrated = false;
-  return (
-    sample: Proportions | undefined,
-    frame: object | number,
-    cloud: boolean,
-  ) => {
-    if (!sample || frame === last || (calibrated && !cloud)) return profile;
-    if (cloud && !calibrated) {
-      samples.length = 0;
-      profile = undefined;
-      calibrated = true;
+type Samples = { open: Proportions[]; other: Proportions[]; colors: number[] };
+
+function average(colors: number[]) {
+  const channel = (shift: number) =>
+    Math.round(
+      colors.reduce((sum, rgb) => sum + ((rgb >> shift) & 255), 0) /
+        colors.length,
+    );
+  return (channel(16) << 16) | (channel(8) << 8) | channel(0);
+}
+
+function playerScan() {
+  const samples = new Map<string, Samples>();
+  const profiles = new Map<string, Proportions>();
+  let tone: number | undefined;
+  function forHand(id: string) {
+    const data = samples.get(id) ?? { open: [], other: [], colors: [] };
+    samples.set(id, data);
+    return data;
+  }
+  function lock() {
+    const tones: number[] = [];
+    for (const [id, { open, other, colors }] of samples) {
+      const best = open.length >= 6 ? open : [...open, ...other];
+      if (best.length >= 6) profiles.set(id, middle(best));
+      if (colors.length) tones.push(average(colors));
     }
-    last = frame;
-    samples.push(sample);
-    if (samples.length > 7) samples.shift();
-    profile = middle(samples, profile);
-    return profile;
-  };
+    if (tones.length) tone = average(tones);
+    samples.clear();
+  }
+  return { forHand, lock, profiles, color: () => tone };
 }
 
 export function handScan() {
-  const samples: Record<Side, Proportions[]> = { L: [], R: [] };
-  const fixed: Partial<Record<Side, Proportions>> = {};
+  const players = new Map<string, ReturnType<typeof playerScan>>();
   let start: number | undefined;
   let done = false;
+  function player(id = "") {
+    const data = players.get(id) ?? playerScan();
+    players.set(id, data);
+    return data;
+  }
   function lock() {
     if (done) return;
     done = true;
-    for (const side of ["L", "R"] as const)
-      if (samples[side].length >= 6) fixed[side] = middle(samples[side]);
+    for (const data of players.values()) data.lock();
   }
-  function add(side: Side, hand: TrackedHand, ms: number) {
+  function add(id: string, hand: TrackedHand, ms: number) {
     if (done || hand.score < 0.75) return;
     start ??= ms;
     if (ms - start >= 2200) {
       lock();
       return;
     }
-    const sample = proportions(hand.world ?? [], 1000, true);
-    if (sample) samples[side].push(sample);
+    const data = player(hand.playerId).forHand(id);
+    const points = hand.world ?? [];
+    const open = proportions(points, 1000, true);
+    if (open) data.open.push(open);
+    else {
+      const other = proportions(points, 1000);
+      if (other) data.other.push(other);
+    }
+  }
+  function tint(id: string, rgb: number, playerId?: string) {
+    if (!done) player(playerId).forHand(id).colors.push(rgb);
+  }
+  function rescan() {
+    start = undefined;
+    done = false;
+    players.clear();
+  }
+  function profile(id: string, playerId = "") {
+    return players.get(playerId)?.profiles.get(id);
+  }
+  function estimate(id: string, playerId = "") {
+    return (
+      profile(id, playerId) ??
+      players.get(playerId)?.profiles.values().next().value
+    );
   }
   return {
     add,
+    tint,
     lock,
+    rescan,
     scanning: () => !done,
-    profile: (side: Side) => fixed[side],
+    profile,
+    estimate,
+    color: (playerId = "") => players.get(playerId)?.color(),
   };
 }

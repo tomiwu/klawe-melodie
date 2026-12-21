@@ -19,8 +19,17 @@ export interface HandCue {
   readonly tipHeightMm?: readonly (number | undefined)[];
 }
 
-export interface TrackedHand {
+export interface HandIdentity {
   readonly side: Side;
+  readonly playerId?: string;
+  readonly handId?: string;
+}
+
+export function handKey({ playerId = "", handId, side }: HandIdentity) {
+  return JSON.stringify([playerId, handId ?? side]);
+}
+
+export interface TrackedHand extends HandIdentity {
   readonly score: number;
   readonly tips: readonly Point[];
   readonly image?: readonly Joint[];
