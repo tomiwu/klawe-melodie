@@ -169,7 +169,13 @@ function target(
     y: freeHeight(tip, finger, residual, contact ? 0 : arch(finger)),
     z: p.z + dz,
   };
-  return contact ? mix(free, contact.point, contact.weight) : free;
+  return contact ? attract(free, contact) : free;
+}
+
+function attract(free: Joint, contact: Contact): Joint {
+  const at = mix(free, contact.point, contact.weight);
+  if (contact.height === undefined) return at;
+  return { ...at, y: free.y + (contact.point.y - free.y) * contact.height };
 }
 
 function shows(hand: Hand | undefined, visibility: number) {

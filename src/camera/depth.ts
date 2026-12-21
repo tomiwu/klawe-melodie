@@ -125,6 +125,7 @@ export function videoObservations(
   let latest:
     { cloud: PointCloud; frame: HandFrame; readyAtMs: number } | undefined;
   let unavailable = false;
+  let active = true;
   let unaligned: Camera | undefined;
   function reset() {
     environment.reset();
@@ -237,12 +238,18 @@ export function videoObservations(
     register(camera, raster);
     const frame = registeredFrame(source, camera);
     sampleColors(raster, frame);
-    if (!infer || (!camera && !debug)) return;
+    if (!infer || !active || (!camera && !debug)) return;
     const pass = plan(raster, frame, camera);
     if (pass) await request(infer, raster, frame, pass.rect, camera);
   }
+  function setActive(on: boolean) {
+    active = on;
+    if (on) return;
+    raw = undefined;
+    latest = undefined;
+  }
   function read(camera: Camera | undefined, now: number) {
-    if (!camera || camera !== current) return;
+    if (!active || !camera || camera !== current) return;
     if (!latest) return environment.background();
     const age = now - latest.readyAtMs;
     if (age < 0) return;
@@ -273,6 +280,7 @@ export function videoObservations(
     setRefreshMode,
     refreshMode: scheduler.refreshMode,
     submit,
+    setActive,
     read,
     status,
     align,

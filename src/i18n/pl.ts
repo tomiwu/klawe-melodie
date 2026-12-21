@@ -156,6 +156,7 @@ export const pl = {
       ambiguous: "niejednoznaczne",
       range: "poza zasięgiem",
       busy: "zajęte palce",
+      anatomy: "niemożliwy rozstaw palców",
     },
   },
   appTitle: "Klawe Melodie",
@@ -280,6 +281,72 @@ export const pl = {
       model: "Nie udało się wczytać sprawdzania palców. Gramy bez niego.",
     },
   },
+  signals: {
+    panel: "Sygnały",
+    label: "Sygnały wejściowe",
+    items: {
+      midiPhysics: {
+        label: "Fizyka MIDI",
+        detail:
+          "Siła uderzenia z MIDI przyspiesza kontakt palca i opuszcza palec na klawisz.",
+      },
+      anatomicalSpan: {
+        label: "Rozstaw dłoni",
+        detail:
+          "Odrzuca akordy, których nie da się zagrać dłonią o zmierzonych proporcjach.",
+      },
+      bonePerspective: {
+        label: "Perspektywa kości",
+        detail:
+          "Odtwarza wysokość palców ze skrócenia perspektywicznego zmierzonych kości.",
+      },
+      scorePrior: {
+        label: "Podpowiedź z nut",
+        detail:
+          "Nuty tylko rozstrzygają remisy. Nigdy nie potwierdzają dotyku palca.",
+      },
+      depthModel: {
+        label: "Depth Anything",
+        detail: "Lokalna mapa głębi i chmura punktów z kamery.",
+      },
+      handSilhouette: {
+        label: "Sylwetka dłoni",
+        detail:
+          "Porównuje obraz z pustą klawiaturą i odrzuca dłonie bez pokrycia w obrazie.",
+      },
+      fingertipShadow: {
+        label: "Cień opuszka",
+        detail:
+          "Szacuje wysokość opuszka z cienia na białym klawiszu. Nie tworzy dotyku.",
+      },
+      keyShading: {
+        label: "Ruch klawisza",
+        detail:
+          "Przyciemnienie krawędzi klawisza wzmacnia czas MIDI. Nie zastępuje nuty.",
+      },
+      opticalFlow: {
+        label: "Przepływ optyczny",
+        detail:
+          "Wygładza ruch punktów dłoni i na 2 klatki zastępuje zgubiony punkt.",
+      },
+      mirageModel: {
+        label: "Mirage (lokalny)",
+        detail:
+          "Lokalny model tylko do pianina: sprawdza dłonie nad klawiaturą i obszar gry. Nie tworzy dłoni ani dotyku.",
+      },
+      wilorModel: {
+        label: "WiLoR-mini (3D dłonie)",
+        detail:
+          "Lokalny model pozy 3D z 21 punktami dłoni. Lekko koryguje wysokość istniejącej dłoni.",
+      },
+    },
+    status: {
+      off: "wył.",
+      connecting: "łączę…",
+      active: "aktywny",
+      offline: "brak serwera",
+    },
+  },
   play3d: {
     cloud: "Chmura punktów",
     complete: "Uzupełnij punkty",
@@ -299,6 +366,25 @@ export const pl = {
       calibrating:
         "Dopasowuję mapę głębi do klawiatury. Na chwilę odsłoń klawisze.",
       fixture: "Przygotowuję przykładową chmurę punktów…",
+    },
+    room: {
+      build: "Dokończ pokój 3D",
+      busy: "Generowanie pokoju 3D...",
+      label: "Tryb pokoju 3D",
+      off: "Wył.",
+      fast: "Szybkie domknięcie",
+      world: "Model świata 3D",
+      worldNote:
+        "Model świata 3D połączy się z lokalnym serwerem (:8766) po jego zainstalowaniu.",
+      worldReady: "Pokój 3D wczytany z lokalnego serwera (:8766).",
+      worldOffline:
+        "Lokalny serwer pokoju 3D (:8766) nie odpowiada. Uruchom scripts/local_room3d.py.",
+      worldMissingEngine:
+        "Lokalny serwer (:8766) działa, ale brak zainstalowanego modelu (ml-sharp / DA3).",
+      worldError:
+        "Nie udało się wygenerować pokoju 3D na lokalnym serwerze (:8766).",
+      addShot: (count: number) => `Dodaj ujęcie (${String(count)}/3)`,
+      buildMultiview: "Złóż pokój (DA3)",
     },
     depth: "Mapa głębokości",
     depthRefresh: "Odświeżanie głębi",

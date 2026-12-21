@@ -1,5 +1,6 @@
 import { Group, PerspectiveCamera, Scene, type Camera } from "three";
 import { cloudLayer } from "./cloud";
+import { roomLayer } from "./room-layer";
 import { skeletonOverlay } from "./skeleton";
 import { describe, expect, it } from "vitest";
 import type { HandCue } from "../hand/guide";
@@ -45,6 +46,8 @@ function setup(withControls = true) {
     models: new Group(),
     handModels: new Group(),
     cloud: cloudLayer(),
+    roomLayer: roomLayer(),
+    setRoomLayer: () => undefined,
     skeleton: skeletonOverlay(),
     camera: new PerspectiveCamera(),
     keys: new Map(),

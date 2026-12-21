@@ -8,12 +8,24 @@ export interface Joint extends Point {
   readonly z: number;
 }
 
+export interface PoseCue {
+  readonly joints: readonly Joint[];
+  readonly weight: number;
+}
+
+export interface HandCue {
+  readonly pose?: PoseCue;
+  readonly velocity?: readonly Point[];
+  readonly tipHeightMm?: readonly (number | undefined)[];
+}
+
 export interface TrackedHand {
   readonly side: Side;
   readonly score: number;
   readonly tips: readonly Point[];
   readonly image?: readonly Joint[];
   readonly world?: readonly Joint[];
+  readonly cue?: HandCue;
 }
 
 export interface HandFrame {

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { backProject, nominal, project, ray } from "./camera";
+import { backProject, halfAngle, nominal, project, ray } from "./camera";
 
 it("places the optical axis at the image centre with square pixels", () => {
   const camera = nominal();
@@ -45,4 +45,20 @@ it("rejects parallel and backward intersections", () => {
   expect(
     backProject({ ...nominal(), angles: { x: 0, y: 0, z: 0 } }, p, 0).z,
   ).toBeNaN();
+});
+
+it("keeps the focal length when the sensor widens with a wider field of view", () => {
+  const camera = nominal();
+  const wide = {
+    ...camera,
+    width: 2560,
+    height: 1440,
+    halfFov: Math.atan(2 * Math.tan(halfAngle(camera))),
+  };
+  const p = { x: 90, y: 20, z: -40 };
+  const a = project(camera, p);
+  const b = project(wide, p);
+  expect(b.x - 1280).toBeCloseTo(a.x - 640, 8);
+  expect(b.y - 720).toBeCloseTo(a.y - 360, 8);
+  expect(halfAngle(camera)).toBeCloseTo((34 * Math.PI) / 180, 12);
 });

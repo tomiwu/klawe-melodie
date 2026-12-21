@@ -18,6 +18,13 @@ import {
 } from "./notes/colours";
 import { drawFrame, drawGame, type GameScene } from "./render/blocks";
 import { toHandFrame, type RawResult } from "./camera/landmarks";
+import { visualCues } from "./camera/visual-cues";
+import {
+  visionClient,
+  visionUrl,
+  type VisionModel,
+} from "./camera/local-vision-client";
+import { localVision } from "./camera/local-vision";
 import { parseMessage } from "./midi/parse";
 import type { HandFrame } from "./camera/types";
 import { fixtureFrame } from "./camera/fixture";
@@ -36,7 +43,9 @@ import {
 } from "./play3d/depth-map";
 import { environmentCloud } from "./world/environment-cloud";
 import { board } from "./world/keys";
-import type { PointCloud } from "./world/point-cloud";
+import type { PointCloud, Raster } from "./world/point-cloud";
+import type { Camera } from "./world/camera";
+import { expectedFrom, type ScorePrior } from "./tracking/score-prior";
 import type { AlignedHand } from "./play3d/skeleton";
 import {
   alignment,
@@ -89,6 +98,12 @@ import {
 } from "./camera/finger-check";
 import { sourceOf } from "./play3d/canvas-source";
 import { VIEWPOINTS, isCloudView } from "./play3d/camera";
+import {
+  SIGNAL_KEYS,
+  parseSignals,
+  signalController,
+  type SignalKey,
+} from "./signal/input-signals";
 import { createPointerKeys, toNdc } from "./play3d/pointer";
 import type { PlayScene } from "./play3d/scene";
 import { createStage, type StageView } from "./play3d/stage";
@@ -129,8 +144,27 @@ const synthetic = demoCloud || query.get("hands") === "fixture";
 const localCloud =
   cloudMode === "local" &&
   ["localhost", "127.0.0.1"].includes(location.hostname);
-let observations = videoObservations();
-observations.setRefreshMode(depthRefresh(query));
+const parsedSignals = parseSignals(query);
+const signals = signalController(parsedSignals.signals);
+const cues = visualCues(signals.isOn);
+const vision = localVision(visionClient({ origin: visionUrl(query) }));
+vision.sync(signals.state());
+function makeObservations(
+  infer?: Parameters<typeof videoObservations>[0],
+  debugFlag?: boolean,
+  mode?: Parameters<typeof videoObservations>[3],
+) {
+  const next = videoObservations(infer, debugFlag, undefined, mode);
+  next.setActive(signals.isOn("depthModel"));
+  return next;
+}
+let observations = makeObservations(undefined, undefined, depthRefresh(query));
+signals.subscribe((state) => {
+  observations.setActive(state.depthModel);
+  vision.sync(state);
+});
+let roomShot: { raster: Raster; camera: Camera | undefined } | undefined;
+let roomBackground: PointCloud | undefined;
 const offline = query.get("offline") === "1";
 const trackKey = "klawe-melodie.track";
 let cameraFound = false;
@@ -278,6 +312,64 @@ function exposeForTests(
   }
 }
 
+function signalPanel(
+  toolbar: HTMLElement,
+  overlays: HTMLElement,
+  open: boolean,
+) {
+  const ui = pl.signals;
+  const toggle = makeText("button", "signals-toggle", ui.panel);
+  const group = document.createElement("div");
+  group.className = "signals";
+  group.setAttribute("role", "group");
+  group.setAttribute("aria-label", ui.label);
+  const buttons = new Map<SignalKey, HTMLElement>();
+  const badges = new Map<VisionModel, HTMLElement>();
+  for (const key of SIGNAL_KEYS) {
+    const item = ui.items[key];
+    const button = makeText("button", `signal-${key}`, item.label);
+    button.dataset["signal"] = key;
+    button.title = item.detail;
+    button.addEventListener("click", () => {
+      signals.toggle(key);
+    });
+    buttons.set(key, button);
+    if (key === "mirageModel" || key === "wilorModel") {
+      const model: VisionModel = key === "mirageModel" ? "mirage" : "wilor";
+      const badge = makeText("span", "signal-status", "");
+      badge.dataset["signalStatus"] = key;
+      badges.set(model, badge);
+      const wrap = document.createElement("span");
+      wrap.className = "signal-item";
+      wrap.append(button, badge);
+      group.append(wrap);
+    } else group.append(button);
+  }
+  function show(on: boolean) {
+    toggle.setAttribute("aria-pressed", String(on));
+    toggle.setAttribute("aria-expanded", String(on));
+    group.hidden = !on;
+  }
+  function sync() {
+    for (const [key, button] of buttons)
+      button.setAttribute("aria-pressed", String(signals.isOn(key)));
+    for (const [model, badge] of badges) {
+      const status = vision.status(model);
+      badge.dataset["state"] = status;
+      badge.textContent = ui.status[status];
+    }
+  }
+  toggle.addEventListener("click", () => {
+    show(group.hidden !== false);
+  });
+  signals.subscribe(sync);
+  vision.subscribe(sync);
+  sync();
+  show(open);
+  overlays.append(toggle);
+  toolbar.append(group);
+}
+
 function refreshControl() {
   const ui = pl.play3d;
   const group = document.createElement("div");
@@ -353,8 +445,9 @@ function depthPanel(container: HTMLElement, toolbar: HTMLElement) {
     show(!panel.isConnected);
   });
   show(depthVisible);
-  return (live: DepthMap | undefined) => {
-    if (!panel.isConnected || !context) return;
+  return (live: DepthMap | undefined, enabled: boolean) => {
+    panel.hidden = !enabled;
+    if (!enabled || !panel.isConnected || !context) return;
     const map = preview ? example : live;
     const mode = observations.refreshMode();
     if (previous === map && previousMode === mode) return;
@@ -444,7 +537,10 @@ async function loadPlayView(
     let poses: Pose[] = [];
     const { handPipeline } = await import("./signal/pipeline");
     const { createReplay3d } = await import("./play3d/replay3d");
-    const calm = handPipeline();
+    const calm = handPipeline(
+      () => signals.isOn("midiPhysics"),
+      cues.depression,
+    );
     const replay3d = createReplay3d((pitch, on) => {
       scene.mark(pitch, "pressed", on);
     });
@@ -458,6 +554,7 @@ async function loadPlayView(
         generated.points.visible
           ? generated.points.geometry.getAttribute("position").count
           : 0,
+      __roomVisible: () => scene.roomLayer.group.visible,
       __replay3d: replay3d,
       __skinOpacity: () =>
         rigs.map(({ root }) => {
@@ -481,9 +578,10 @@ async function loadPlayView(
     });
     function updateCloud(cloud: PointCloud | undefined) {
       const realistic = scene.viewpoint() === "realistic";
+      const shown = cloudVisible && signals.isOn("depthModel");
       const visible = rigs.filter((rig) => rig.root.visible);
       const hands =
-        realistic || (cloudVisible && (synthetic || complete))
+        realistic || (shown && (synthetic || complete))
           ? visible.map((rig) => ({
               side: rig.side,
               joints: rig.landmarks(),
@@ -491,13 +589,13 @@ async function loadPlayView(
           : [];
       scene.skeleton.update(realistic ? hands : []);
       const pressed =
-        cloudVisible && (synthetic || complete)
+        shown && (synthetic || complete)
           ? [...scene.keys]
               .filter(([, mesh]) => mesh.rotation.x > 0)
               .map(([pitch]) => pitch)
           : [];
       const keys = () => board(new Map(pressed.map((pitch) => [pitch, 1])));
-      if (synthetic && cloudVisible) {
+      if (synthetic && shown) {
         const moved = hands.some((hand, i) =>
           hand.joints.some((point, j) => {
             const last = sampled[i]?.joints[j];
@@ -521,17 +619,21 @@ async function loadPlayView(
         }
         cloud = fixture;
       }
-      layer.update(cloud, cloudVisible);
+      roomBackground = cloud;
+      layer.update(shown ? cloud : undefined, shown);
       generated.update(
-        cloudVisible && complete ? cloud : undefined,
+        shown && complete ? cloud : undefined,
         hands,
-        cloudVisible && complete ? keys() : [],
+        shown && complete ? keys() : [],
       );
     }
     function updateHands(now: number) {
       scene.opacity.set(opacity);
+      const upcoming = cue();
+      scorePrior = upcoming ? [expectedFrom(upcoming)] : undefined;
       const live = !replay3d.active() && !playbackOutput && lab !== "review";
-      updateDepth?.(live ? observations.depth(now) : undefined);
+      const depthOn = signals.isOn("depthModel");
+      updateDepth?.(live ? observations.depth(now) : undefined, depthOn);
       if (!trackHands() && !replay3d.active()) {
         poses = [];
         scene.setContacts([], { L: 0, R: 0 }, opacity);
@@ -691,9 +793,13 @@ async function loadPlayView(
     toolbar.setAttribute("aria-label", pl.play3d.viewpointsLabel);
     const presets = document.createElement("div");
     const overlays = document.createElement("div");
-    toolbar.append(presets, overlays);
+    const rooms = document.createElement("div");
+    toolbar.append(presets, overlays, rooms);
     const cloudButton = makeText("button", "cloud", pl.play3d.cloud);
     const completion = makeText("button", "complete", pl.play3d.complete);
+    const roomBuild = makeText("button", "room-build", pl.play3d.room.build);
+    const roomNote = makeText("p", "room-note", "");
+    roomNote.setAttribute("role", "status");
     const hint = makeText("p", "orbit-hint", pl.play3d.orbitHint);
     const status = makeText("p", "cloud-status", "");
     status.setAttribute("role", "status");
@@ -746,9 +852,118 @@ async function loadPlayView(
       });
       overlays.append(completion);
     }
+    const { createRoomControl, MAX_SHOTS, MIN_SHOTS, roomMode, roomModes } =
+      await import("./play3d/room-control");
+    const { buildFastRoom } = await import("./play3d/room-layer");
+    const { currentShot, worldOutcome } = await import("./play3d/room-outcome");
+    const { outpaintBorder } = await import("./camera/room-outpaint");
+    const {
+      checkRoomHealth,
+      requestMultiviewRoom,
+      requestSharpRoom,
+      roomServerUrl,
+    } = await import("./camera/room-world");
+    const roomServer = roomServerUrl(query);
+    const roomLabels = {
+      off: pl.play3d.room.off,
+      fast: pl.play3d.room.fast,
+      world: pl.play3d.room.world,
+    };
+    const worldNotes = {
+      idle: pl.play3d.room.worldNote,
+      ready: pl.play3d.room.worldReady,
+      offline: pl.play3d.room.worldOffline,
+      "missing-engine": pl.play3d.room.worldMissingEngine,
+      error: pl.play3d.room.worldError,
+    };
+    const roomButtons = new Map(
+      roomModes.map((mode) => [
+        mode,
+        makeText("button", `room-${mode}`, roomLabels[mode]),
+      ]),
+    );
+    const roomShots: { raster: Raster; camera: Camera }[] = [];
+    const addShot = makeText(
+      "button",
+      "room-add-shot",
+      pl.play3d.room.addShot(0),
+    );
+    const fuse = makeText(
+      "button",
+      "room-multiview",
+      pl.play3d.room.buildMultiview,
+    );
+    const roomControl = createRoomControl({
+      buildFast: async () => {
+        const shot = roomShot;
+        const border =
+          localCloud && shot?.camera
+            ? await outpaintBorder(shot.camera, shot.raster)
+            : undefined;
+        return buildFastRoom(roomBackground, border);
+      },
+      buildWorld: async () => {
+        const { raster, camera } = currentShot(roomShot);
+        const health = await checkRoomHealth(roomServer);
+        if (!health.ok) return { status: "offline" };
+        const result = await requestSharpRoom(roomServer, raster, {
+          outpaint: health.outpaint && localCloud,
+        });
+        return worldOutcome(result, camera);
+      },
+      buildMultiview: async () => {
+        const camera = roomShots[0]?.camera ?? currentShot(roomShot).camera;
+        const result = await requestMultiviewRoom(
+          roomServer,
+          roomShots.map((shot) => shot.raster),
+        );
+        return worldOutcome(result, camera);
+      },
+      captureShot: () => {
+        roomShots.push(currentShot(roomShot));
+        return true;
+      },
+      clearShots: () => {
+        roomShots.length = 0;
+      },
+      apply: scene.setRoomLayer,
+      render: ({ mode, busy, status, shots }) => {
+        const world = mode === "world";
+        roomBuild.textContent = busy
+          ? pl.play3d.room.busy
+          : pl.play3d.room.build;
+        roomBuild.toggleAttribute("disabled", busy);
+        roomBuild.setAttribute("aria-busy", String(busy));
+        for (const [name, button] of roomButtons)
+          button.setAttribute("aria-pressed", String(name === mode));
+        roomNote.textContent = world ? worldNotes[status] : "";
+        addShot.hidden = fuse.hidden = !world;
+        addShot.textContent = pl.play3d.room.addShot(shots);
+        addShot.toggleAttribute("disabled", busy || shots >= MAX_SHOTS);
+        fuse.toggleAttribute("disabled", busy || shots < MIN_SHOTS);
+      },
+    });
+    addShot.addEventListener("click", () => {
+      roomControl.addShot();
+    });
+    fuse.addEventListener("click", () => {
+      void roomControl.runMultiview();
+    });
+    roomBuild.addEventListener("click", () => {
+      void roomControl.run();
+    });
+    for (const [mode, button] of roomButtons)
+      button.addEventListener("click", () => {
+        void roomControl.select(mode);
+      });
+    rooms.setAttribute("role", "group");
+    rooms.setAttribute("aria-label", pl.play3d.room.label);
+    rooms.append(roomBuild, ...roomButtons.values(), addShot, fuse);
+    void roomControl.select(roomMode(query));
     const updateDepth = debug ? depthPanel(container, overlays) : undefined;
+    signalPanel(toolbar, overlays, parsedSignals.panel);
     overlays.append(refreshControl());
-    toolbar.append(status, hint);
+    toolbar.append(roomNote, status, hint);
     showCloud(cloudVisible);
     showPressed(scene.viewpoint());
     container.append(toolbar);
@@ -1256,7 +1471,12 @@ const log = recorder(
 );
 
 let observe: ((e: Entry) => void) | undefined;
-let detect = detector(alignment(log.session()));
+const detectorSignals = () => ({
+  signals: signals.state,
+  prior: () => scorePrior,
+});
+let scorePrior: ScorePrior | undefined;
+let detect = detector({ ...alignment(log.session()), ...detectorSignals() });
 let detected: Output | undefined;
 let playbackOutput: Output | undefined;
 let controls = defaults;
@@ -1280,7 +1500,11 @@ function resetDetection() {
   detected = undefined;
   frames.clear();
   present();
-  detect = detector({ ...alignment(log.session()), tagOffset });
+  detect = detector({
+    ...alignment(log.session()),
+    tagOffset,
+    ...detectorSignals(),
+  });
 }
 function publish(sample: Sample) {
   const entry = log.add(sample);
@@ -2180,7 +2404,7 @@ function sessionControls(
     )
       setLab("review");
     close.hidden = lab !== "review";
-    const run = detector(alignment(session));
+    const run = detector({ ...alignment(session), ...detectorSignals() });
     const down = new Set<number>();
     if (!override) configure(session.controls ?? defaults);
     let source: Entry["kind"] = "camera";
@@ -2502,10 +2726,9 @@ async function openSource(
     if (callbacks) video.requestVideoFrameCallback(timestamp);
     const landmarker = await createLandmarker();
     const capture = videoRaster();
-    observations = videoObservations(
+    observations = makeObservations(
       localCloud ? inferDepth : undefined,
       debug,
-      undefined,
       observations.refreshMode(),
     );
     let sampleStart = 0;
@@ -2537,29 +2760,40 @@ async function openSource(
         );
         if (log.active())
           log.session().imageSize = [video.videoWidth, video.videoHeight];
+        const raster = capture(video);
+        const camera = detected?.registered ? detected.camera : undefined;
+        const refined = vision.process(
+          raster,
+          cues.process(raster, frame, camera),
+          camera,
+        );
         publish({
           kind: "camera",
-          frame: { ...frame, atMs: log.time(frame.atMs) },
+          frame: { ...refined, atMs: log.time(frame.atMs) },
           imageSize: [video.videoWidth, video.videoHeight],
           raw,
           inferenceMs: log.time(nowMs),
           estimatedTime: metadata?.captureTime === undefined,
           ...(metadata && { presentedFrames: metadata.presentedFrames }),
         });
-        const raster = capture(video);
-        if (raster)
-          void observations.submit(
-            raster,
-            frame,
-            detected?.registered ? detected.camera : undefined,
-          );
+        if (raster) {
+          roomShot = { raster, camera };
+          void observations.submit(raster, frame, camera);
+        }
         video.dataset["frameMs"] = String(
           Math.round(performance.now() - nowMs),
         );
         return frame;
       },
       close: () => {
+        cues.reset();
+        vision.reset();
         observations.reset();
+        observations = makeObservations(
+          undefined,
+          undefined,
+          observations.refreshMode(),
+        );
         landmarker.close();
         release();
       },
@@ -2893,6 +3127,7 @@ function buildFingerCheck(container: HTMLElement) {
   let session: AbortController | null = null;
   function reset(keepBaseline = false) {
     latest = null;
+    cues.reset();
     mapping = keyboardMap(null, null);
     panel.reset(keepBaseline);
     check.reset?.();
