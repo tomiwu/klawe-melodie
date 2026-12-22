@@ -249,6 +249,9 @@ export const pl = {
   camera: {
     adjust:
       "Sprawdź ustawienie kamery. Ustaw klawiaturę tak jak podczas kalibracji.",
+    picker: "Kamera",
+    defaultCamera: "Domyślna kamera",
+    pickerLocked: "Zatrzymaj nagrywanie, aby zmienić kamerę.",
     track: "Śledź dłonie w 3D",
     scan: "Pokaż obie otwarte dłonie nad klawiszami przez 2–3 sekundy.",
     setup: "Ustaw kamerę",

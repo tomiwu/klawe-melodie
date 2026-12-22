@@ -124,12 +124,8 @@ test("loads the six songs from public/songs in the menu order", async ({
   await page.goto("./");
   const group = page.locator('[data-id^="song-"]');
   await expect(group).toHaveText(SIX);
-  expect(urls).toContain(
-    "http://localhost:4173/klawe-melodie/songs/index.json",
-  );
-  expect(urls).toContain(
-    "http://localhost:4173/klawe-melodie/songs/cicha-noc.json",
-  );
+  expect(urls).toContain(new URL("songs/index.json", page.url()).href);
+  expect(urls).toContain(new URL("songs/cicha-noc.json", page.url()).href);
 });
 
 test("a new song file and its id in index.json add a song to the menu", async ({
