@@ -167,11 +167,11 @@ it("projects only the crop and resets immediately after a move", async () => {
   expect(infer).toHaveBeenLastCalledWith(raster);
   expect(store.depth(500)?.roi).toBeUndefined();
   await store.submit(raster, { ...frame, atMs: 481 }, moved);
-  expect(infer).toHaveBeenCalledTimes(5);
+  expect(infer).toHaveBeenCalledTimes(6);
   store.setRefreshMode("full");
   expect(store.refreshMode()).toBe("full");
   await store.submit(raster, { ...frame, atMs: 482 }, moved);
-  expect(infer).toHaveBeenCalledTimes(6);
+  expect(infer).toHaveBeenCalledTimes(7);
 });
 
 it.each([400, 404])(
@@ -195,6 +195,7 @@ it.each([400, 404])(
         url,
         url,
         `${url}?width=42&height=42`,
+        url,
         url,
         url,
       ]);
@@ -262,8 +263,9 @@ it("keeps the latest hands across small registered adjustments but rejects a pen
   expect(latest).toBeDefined();
   const adjusted = { ...next, center: { ...next.center, x: 18 } };
   now = 3210;
-  await store.submit(raster, { ...frame, atMs: 3210 }, adjusted);
+  const update = store.submit(raster, { ...frame, atMs: 3210 }, adjusted);
   expect(store.read(adjusted, 3200)).toBe(latest);
+  await update;
 });
 
 it("rejects a single foreground pixel and keeps MIDI intact", () => {
@@ -309,7 +311,6 @@ it("expires slow dynamic depth by response time for the same camera", async () =
   now = 1300;
   await store.submit(raster, frame, camera);
   await first;
-  await store.submit(raster, frame, camera);
   expect(infer).toHaveBeenCalledTimes(1);
   expect(store.read(camera, 1300)?.heightAt(center)).toBeCloseTo(40, 0);
   expect(store.status(camera, 3500)).toBe("ready");

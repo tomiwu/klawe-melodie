@@ -2,6 +2,7 @@ import argparse
 import logging
 import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from threading import Lock
 from urllib.parse import parse_qsl
 
@@ -18,6 +19,7 @@ else:
 ADDRESS = ("127.0.0.1", 8765)
 WIDTH, HEIGHT = 259, 147
 BINARY = "application/octet-stream"
+COMPUTE_UNITS = ("all", "cpu_and_ne", "cpu_and_gpu", "cpu_only")
 LOOPBACK = r"(?:localhost|127\.0\.0\.1)"
 HOST = re.compile(rf"{LOOPBACK}(?::8765)?", re.ASCII | re.IGNORECASE)
 ORIGIN = re.compile(rf"https?://{LOOPBACK}(?::([0-9]{{1,5}}))?", re.ASCII | re.IGNORECASE)
@@ -44,16 +46,54 @@ def model_size(length):
     return max(14, round(2 * length / 14) * 14)
 
 
-def predict(session, frame, width=WIDTH, height=HEIGHT):
-    rgba = np.frombuffer(frame, np.uint8).reshape(height, width, 4)
-    rgb = cv2.cvtColor(rgba, cv2.COLOR_RGBA2RGB)
+class CoreMLSession:
+    def __init__(self, model, to_image):
+        description = model.get_spec().description
+        source = description.input[0]
+        self.model = model
+        self.to_image = to_image
+        self.input_name = source.name
+        self.output_name = description.output[0].name
+        self.size = source.type.imageType.width, source.type.imageType.height
+
+    def infer(self, rgb):
+        resized = cv2.resize(rgb, self.size, interpolation=cv2.INTER_CUBIC)
+        output = self.model.predict({self.input_name: self.to_image(resized)})
+        depth = np.asarray(output[self.output_name], dtype=np.float32)
+        return depth.squeeze() if depth.ndim > 2 else depth
+
+
+def infer_onnx(session, rgb):
+    height, width = rgb.shape[:2]
     size = model_size(width), model_size(height)
     resized = cv2.resize(rgb, size, interpolation=cv2.INTER_CUBIC)
     pixels = (resized.astype(np.float32) / 255.0 - MEAN) / STD
     tensor = np.ascontiguousarray(pixels.transpose(2, 0, 1)[None])
-    depth = session.run(["predicted_depth"], {"pixel_values": tensor})[0][0]
+    return session.run(["predicted_depth"], {"pixel_values": tensor})[0][0]
+
+
+def predict(session, frame, width=WIDTH, height=HEIGHT):
+    rgba = np.frombuffer(frame, np.uint8).reshape(height, width, 4)
+    rgb = cv2.cvtColor(rgba, cv2.COLOR_RGBA2RGB)
+    depth = session.infer(rgb) if isinstance(session, CoreMLSession) else infer_onnx(session, rgb)
     result = cv2.resize(depth, (width, height), interpolation=cv2.INTER_CUBIC)
     return result.astype("<f4", copy=False).tobytes()
+
+
+def load_coreml(path, compute_units):
+    import coremltools as ct
+    from PIL import Image
+
+    model = ct.models.MLModel(path, compute_units=ct.ComputeUnit[compute_units.upper()])
+    return CoreMLSession(model, Image.fromarray)
+
+
+def load_session(path, compute_units):
+    if Path(path).suffix == ".mlpackage":
+        return load_coreml(path, compute_units)
+    options = ort.SessionOptions()
+    options.intra_op_num_threads = 4
+    return ort.InferenceSession(path, options, providers=["CPUExecutionProvider"])
 
 
 class DepthHandler(BaseHTTPRequestHandler):
@@ -135,11 +175,15 @@ class DepthHandler(BaseHTTPRequestHandler):
 def main():
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     parser = argparse.ArgumentParser(description="Run Depth Anything V2 Small on this computer.")
-    parser.add_argument("--model", required=True, help="Specify the path to the ONNX model.")
+    parser.add_argument("--model", required=True, help="Specify the path to the ONNX or .mlpackage model.")
+    parser.add_argument(
+        "--compute-units",
+        choices=COMPUTE_UNITS,
+        default="cpu_and_ne",
+        help="Select the compute units for a Core ML model.",
+    )
     args = parser.parse_args()
-    options = ort.SessionOptions()
-    options.intra_op_num_threads = 4
-    session = ort.InferenceSession(args.model, options, providers=["CPUExecutionProvider"])
+    session = load_session(args.model, args.compute_units)
     with ThreadingHTTPServer(ADDRESS, DepthHandler) as server:
         server.session = session
         server.inference_lock = Lock()

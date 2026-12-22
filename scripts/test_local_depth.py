@@ -4,20 +4,53 @@ from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 from io import BytesIO
 from threading import Lock, Thread
-from unittest.mock import Mock
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 import numpy as np
 
 if __package__:
-    from .local_depth import BINARY, DepthHandler, dimensions
+    from .local_depth import BINARY, DepthHandler, dimensions, load_session, predict
 else:
-    from local_depth import BINARY, DepthHandler, dimensions
+    from local_depth import BINARY, DepthHandler, dimensions, load_session, predict
 
 
 class Session:
     def run(self, outputs, inputs):
         self.shape = inputs["pixel_values"].shape
         return [np.ones((1, *self.shape[2:]), dtype=np.float32)]
+
+
+class CoreMLTest(unittest.TestCase):
+    def load(self, output, path="depth.mlpackage"):
+        size = SimpleNamespace(width=518, height=392)
+        source = SimpleNamespace(name="image", type=SimpleNamespace(imageType=size))
+        target = SimpleNamespace(name="depth")
+        model = Mock()
+        model.get_spec.return_value.description = SimpleNamespace(input=[source], output=[target])
+        model.predict.return_value = {"depth": output}
+        coreml = Mock(ComputeUnit={"CPU_AND_NE": "ne"})
+        coreml.models.MLModel.return_value = model
+        pillow = SimpleNamespace(Image=SimpleNamespace(fromarray=lambda pixels: pixels))
+        with patch.dict("sys.modules", {"coremltools": coreml, "PIL": pillow}):
+            session = load_session(path, "cpu_and_ne")
+        coreml.models.MLModel.assert_called_once_with(path, compute_units="ne")
+        return session, model
+
+    def test_mlpackage_prediction(self):
+        ramp = np.repeat(np.linspace(0, 1, 392, dtype=np.float16)[:, None], 518, axis=1)
+        frame = np.full((80, 120, 4), (10, 20, 30, 255), np.uint8).tobytes()
+        for output in (ramp, ramp[None]):
+            session, model = self.load(output)
+            depth = np.frombuffer(predict(session, frame, 120, 80), "<f4").reshape(80, 120)
+            pixels = model.predict.call_args.args[0]["image"]
+            self.assertEqual((pixels.shape, pixels.dtype), ((392, 518, 3), np.uint8))
+            self.assertEqual(pixels[0, 0].tolist(), [10, 20, 30])
+            self.assertTrue((np.diff(depth[:, 0]) > 0).all())
+            np.testing.assert_allclose(depth, np.repeat(depth[:, :1], 120, axis=1), atol=1e-6)
+
+    def test_mlpackage_directory_path(self):
+        self.load(np.ones((392, 518)), "models/depth.mlpackage/")
 
 
 class DepthTest(unittest.TestCase):
@@ -50,6 +83,15 @@ class DepthTest(unittest.TestCase):
             self.assertEqual(self.session.shape, shape)
             self.assertEqual(len(body), size * 4)
             np.testing.assert_allclose(np.frombuffer(body, "<f4"), 1, atol=1e-6)
+
+    def test_loopback_origin(self):
+        origin = "http://127.0.0.1:5174"
+        headers = {"Host": "127.0.0.1:8765", "Content-Type": BINARY, "Origin": origin}
+        self.connection.request("POST", "/depth?width=14&height=14", bytes(784), headers)
+        response = self.connection.getresponse()
+        self.assertEqual(response.status, 200)
+        self.assertEqual(response.headers["Access-Control-Allow-Origin"], origin)
+        self.assertEqual(len(response.read()), 784)
 
     def test_dimension_limits(self):
         self.assertEqual(dimensions("width=14&height=14"), (14, 14))

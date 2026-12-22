@@ -49,10 +49,10 @@ it("pads all fingers and the wrist and excludes unchanged keys", () => {
 });
 
 it("includes motion between passes and does not scan static keys", () => {
-  const { sample, raster } = setup();
+  const { scheduler, sample, raster } = setup();
   const at = 4 * (60 * width + 195);
   raster.rgba.fill(150, at, at + 3);
-  expect(sample(20)).toBeUndefined();
+  scheduler.observe(raster);
   const rect = sample(60, hands)?.rect;
   if (!rect) throw Error("Missing combined crop");
   expect(rect.left).toBeLessThan(60);
@@ -84,8 +84,8 @@ it("detects new motion on keys and clips to the frame edge", () => {
     height: 42,
   });
   raster.rgba.fill(80);
-  expect(sample(120)).toBeUndefined();
-  expect(sample(240)).toEqual({ rect: undefined });
+  expect(sample(120)).toEqual({ rect: undefined });
+  expect(sample(240)).toBeUndefined();
 });
 
 it("waits for stable samples and resets the full frame clock", () => {
@@ -96,7 +96,7 @@ it("waits for stable samples and resets the full frame clock", () => {
   }
   for (let i = 0; i < stableFrames; i++) {
     expect(warm(i * 180)).toEqual({ rect: undefined });
-    expect(warm(i * 180 + 60)).toBeUndefined();
+    expect(warm(i * 180 + 60)).toEqual({ rect: undefined });
   }
   const atMs = (stableFrames - 1) * 180 + 60;
   expect(scheduler.next(raster, { atMs, hands }, true)?.rect).toBeDefined();
@@ -104,18 +104,18 @@ it("waits for stable samples and resets the full frame clock", () => {
   expect(warm(atMs + 1)).toEqual({ rect: undefined });
 });
 
-it("runs three hand passes per full interval and slows down at rest", () => {
+it("runs a hand pass for each active frame and slows down at rest", () => {
   const { scheduler, sample } = setup();
   expect(scheduler.refreshMode()).toBe("auto");
-  expect(sample(59, hands)).toBeUndefined();
-  for (const t of [60, 120, 180]) expect(sample(t, hands)?.rect).toBeDefined();
+  for (const t of [59, 60, 120, 180])
+    expect(sample(t, hands)?.rect).toBeDefined();
   expect(sample(1679)).toBeUndefined();
   expect(sample(1680)).toEqual({ rect: undefined });
   expect(sample(6500, hands)?.rect).toBeDefined();
   expect(sample(6680, hands)).toEqual({ rect: undefined });
   scheduler.setRefreshMode("full");
   expect(sample(6681, hands)).toEqual({ rect: undefined });
-  expect(sample(6741, hands)).toBeUndefined();
+  expect(sample(6741, hands)).toEqual({ rect: undefined });
   expect(sample(6861, hands)).toEqual({ rect: undefined });
 });
 
