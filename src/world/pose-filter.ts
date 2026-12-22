@@ -1,11 +1,16 @@
 import type { Camera } from "./camera";
-import { blend, poseDelta } from "./solver";
+import { blend, poseDelta, type PoseDelta } from "./solver";
 
-export type Tier = "aruco2" | "aruco1" | "stickers";
+export type Tier = "keys" | "aruco2" | "aruco1" | "stickers";
 
-const rank: Record<Tier, number> = { stickers: 0, aruco1: 1, aruco2: 2 };
-const DEADBAND_MM = 1;
-const DEADBAND_DEGREES = 0.2;
+const rank: Record<Tier, number> = {
+  stickers: 0,
+  aruco1: 1,
+  aruco2: 2,
+  keys: 3,
+};
+const DEADBAND = { mm: 1, degrees: 0.2 };
+const HELD_DEADBAND = { mm: 4, degrees: 0.5 };
 const JUMP_MM = 25;
 const JUMP_DEGREES = 4;
 const ALPHA = 0.25;
@@ -18,6 +23,15 @@ export function tierOf(tags: number): Tier {
   return tags >= 2 ? "aruco2" : "aruco1";
 }
 
+function still(delta: PoseDelta, tier: Tier) {
+  const limit = tier === "keys" ? HELD_DEADBAND : DEADBAND;
+  return delta.mm < limit.mm && delta.degrees < limit.degrees;
+}
+
+function jumps(delta: PoseDelta, tier: Tier) {
+  return tier === "keys" || delta.mm > JUMP_MM || delta.degrees > JUMP_DEGREES;
+}
+
 export function poseFilter() {
   let current: Camera | undefined;
   let tier: Tier = "stickers";
@@ -28,6 +42,10 @@ export function poseFilter() {
     tier = next;
     candidate = undefined;
     return pose;
+  }
+
+  function pinned() {
+    return current !== undefined && rank[tier] >= rank.aruco2;
   }
 
   function agrees(pose: Camera, next: Tier) {
@@ -46,12 +64,11 @@ export function poseFilter() {
 
   function glide(base: Camera, pose: Camera, next: Tier) {
     const delta = poseDelta(base, pose);
-    if (delta.mm < DEADBAND_MM && delta.degrees < DEADBAND_DEGREES) {
+    if (still(delta, next)) {
       candidate = undefined;
       return base;
     }
-    if (delta.mm > JUMP_MM || delta.degrees > JUMP_DEGREES)
-      return confirm(pose, next, base);
+    if (jumps(delta, next)) return confirm(pose, next, base);
     candidate = undefined;
     current = blend(base, delta, ALPHA);
     return current;
@@ -59,14 +76,14 @@ export function poseFilter() {
 
   function update(next: Tier, pose: Camera): Camera {
     if (!current || rank[next] > rank[tier]) return accept(pose, next);
-    if (tier === "aruco2" && next !== "aruco2") return current;
+    if (pinned() && rank[next] < rank[tier]) return current;
     return glide(current, pose, next);
   }
 
   return {
     update,
     tier: () => tier,
-    pinned: () => current !== undefined && tier === "aruco2",
+    pinned,
     set(pose: Camera) {
       current = pose;
       candidate = undefined;

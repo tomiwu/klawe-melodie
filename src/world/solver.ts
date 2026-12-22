@@ -156,7 +156,11 @@ function move(camera: Camera, delta: number[], online: boolean): Camera {
   };
 }
 
-function supported(camera: Camera, pairs: readonly Pair[], limit: number) {
+export function supported(
+  camera: Camera,
+  pairs: readonly Pair[],
+  limit: number,
+) {
   const inliers = pairs.filter((pair) => error(camera, pair) <= limit);
   return inliers.length > pairs.length / 2 && spread(inliers);
 }
@@ -286,7 +290,11 @@ function descend(
   return camera;
 }
 
-function iterate(camera: Camera, pairs: readonly Pair[], yawOnly: boolean) {
+export function iterate(
+  camera: Camera,
+  pairs: readonly Pair[],
+  yawOnly = false,
+) {
   let pose = camera;
   for (let i = 0; i < 20; i++) {
     const delta = correction(pose, pairs, yawOnly);

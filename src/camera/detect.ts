@@ -1,26 +1,29 @@
 import { detectStickers, type Image, type Sticker } from "./stickers";
+import { keyBand, type KeyBand, type KeyLine } from "./key-band";
 import type { Tag } from "./aruco";
 import type { Point } from "./types";
 
-interface Line {
-  x: number;
-  lean: number;
-}
 const names = ["C#", "D#", "F#", "G#", "A#"];
 const steps = [1, 2, 1, 1, 2];
 const width = 320;
 
-function rows(image: Image, vertical: boolean) {
+function sampler(image: Image, vertical: boolean) {
   const scale = (vertical ? image.height : image.width) / width;
+  const level = (x: number, y: number) => {
+    const across = (vertical ? y : x) * scale;
+    const down = (vertical ? x : y) * scale;
+    const column = Math.floor(image.width - across);
+    const i = 4 * (Math.floor(down) * image.width + column);
+    return image.data[i + 1] ?? 0;
+  };
+  return { scale, level };
+}
+
+function rows(image: Image, vertical: boolean) {
+  const { scale, level } = sampler(image, vertical);
   const height = Math.round((vertical ? image.width : image.height) / scale);
   return Array.from({ length: height }, (_, y) =>
-    Uint8Array.from({ length: width }, (_, x) => {
-      const across = ((vertical ? y : x) + 0.5) * scale;
-      const down = ((vertical ? x : y) + 0.5) * scale;
-      const column = Math.floor(image.width - across);
-      const i = 4 * (Math.floor(down) * image.width + column);
-      return image.data[i + 1] ?? 0;
-    }),
+    Uint8Array.from({ length: width }, (_, x) => level(x + 0.5, y + 0.5)),
   );
 }
 
@@ -57,7 +60,7 @@ function stripe(lines: number[][]) {
   return { top, bottom };
 }
 
-function fit(points: Point[], mid: number): Line {
+function fit(points: Point[], mid: number): KeyLine {
   const avg = (f: (p: Point) => number) =>
     points.reduce((sum, p) => sum + f(p), 0) / points.length;
   const x = avg((p) => p.x),
@@ -92,7 +95,7 @@ function tracks(lines: number[][]) {
     });
 }
 
-function pattern(keys: Line[]) {
+function pattern(keys: KeyLine[]) {
   const gaps = keys.slice(1).map((k, i) => k.x - (keys[i]?.x ?? 0));
   const unit =
     gaps.toSorted((a, b) => a - b)[Math.floor(gaps.length * 0.3)] ?? 1;
@@ -223,6 +226,17 @@ function scan(image: Image, vertical: boolean) {
   } as const;
 }
 
+function bounds(
+  image: Image,
+  { found, vertical, keys, mid, unit, top, bottom }: ReturnType<typeof scan>,
+): Partial<KeyBand> {
+  if (!found) return {};
+  const { scale, level } = sampler(image, vertical);
+  const step = Math.min(1, 1 / scale);
+  const size = bottom - top;
+  return keyBand(level, { keys, mid, size, unit, center: width / 2, step });
+}
+
 export function detectKeyboard(image: Image) {
   const horizontal = scan(image, false);
   const vertical = !horizontal.found && scan(image, true);
@@ -230,7 +244,11 @@ export function detectKeyboard(image: Image) {
     vertical && vertical.found && vertical.groups.includes(3)
       ? vertical
       : horizontal;
-  return { ...band, stickers: detectStickers(image) };
+  return {
+    ...band,
+    ...bounds(image, band),
+    stickers: detectStickers(image),
+  };
 }
 
 export type Detection = Omit<
