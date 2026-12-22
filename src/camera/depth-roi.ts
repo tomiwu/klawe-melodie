@@ -85,12 +85,12 @@ export function normalizedRoi(rect: PixelRect, frame: Raster): NormalizedRoi {
 }
 
 function select(raster: Raster, box: Bounds, adaptive: boolean) {
-  if (!adaptive) return { interval: 180 };
+  if (!adaptive) return { interval: 0 };
   const rect = region(box, raster);
   if (!rect) return { interval: 1500 };
   if (rect.width * rect.height > raster.width * raster.height * 0.75)
-    return { interval: 180 };
-  return { interval: 60, rect };
+    return { interval: 0 };
+  return { interval: 0, rect };
 }
 
 export function depthScheduler(initialMode: RefreshMode = "auto") {
