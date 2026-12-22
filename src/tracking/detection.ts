@@ -1,32 +1,41 @@
 import type { Detection } from "../camera/detect";
 import { createFrameBuffer } from "../camera/frame-buffer";
+import { handScan } from "../hands3d/scan";
 import {
   keyboardTransform,
   type Anchor,
   type Calibration,
 } from "../camera/mapping";
-import type { HandFrame, Side, TrackedHand } from "../camera/types";
+import { handKey, type HandFrame, type TrackedHand } from "../camera/types";
 import { midiToNoteEvent } from "../input/bus";
 import { backProject, nominal, project, type Camera } from "../world/camera";
 import type { Tag } from "../camera/aruco";
 import { lift } from "../world/lift";
 import { pixel, registration } from "../world/registration";
-import { keyAt, keyContact, pitchMm } from "../world/keys";
+import { keyAt, pitchMm } from "../world/keys";
 import { inView } from "../world/snapshot";
+import { defaultProportions } from "./anatomical-span";
+import {
+  assign,
+  assignGroup,
+  MAX_GROUP,
+  proposed,
+  same,
+  type Scoring,
+} from "./assign";
 import { distance, fromTransform, measure, plane } from "./plane";
 import { refinement } from "./refinement";
 import type { Arrival } from "./replay";
-import type { Decision, Hand, Id, Output, Session, Tip } from "./session";
+import type { Decision, Hand, Output, Session, Tip } from "./session";
+import type { ScorePrior } from "./score-prior";
+import { strikeWeight } from "../signal/midi-physics";
+import { BASELINE_SIGNALS, type InputSignals } from "../signal/input-signals";
 
-export const proposed = {
-  gapMs: 100,
-  hideMs: 500,
-  margin: 0.06,
-  reach: 0.65,
-  checkW: 0.3,
-};
-const same = (a: Id | null, b: Id) =>
-  a?.side === b.side && a.finger === b.finger;
+export { proposed };
+const CHORD_MS = 60;
+const moved = (a: Decision, b: Decision) =>
+  a.reason !== b.reason || a.chosen?.finger !== b.chosen?.finger;
+
 const visible = (frame: HandFrame) => frame.hands.filter((h) => h.score >= 0.5);
 
 function calibration(registered: () => Camera | null) {
@@ -67,7 +76,11 @@ function calibration(registered: () => Camera | null) {
       low = { pitch, point };
       return true;
     }
-    if (pitch === 84 && low && Math.abs(point.x - low.point.x) > 0.2) {
+    if (
+      pitch === 84 &&
+      low &&
+      Math.hypot(point.x - low.point.x, point.y - low.point.y) > 0.05
+    ) {
       value = { low, high: { pitch, point } };
       pending = true;
       drift = false;
@@ -84,64 +97,6 @@ function calibration(registered: () => Camera | null) {
     value: () => value,
     drift: () => drift,
     next,
-  };
-}
-
-function candidate(tip: Tip, pitch: number, previous: Tip[]) {
-  const { side, finger, measured: p } = tip;
-  const contact = keyContact(pitch, p);
-  const distanceW = distance(p, contact);
-  const down = (previous.find((t) => same(t, tip))?.measured.y ?? p.y) - p.y;
-  const dx = Math.abs(p.x - (4 + keyAt(pitch).x / pitchMm));
-  const score =
-    1 -
-    distanceW -
-    0.3 * dx -
-    0.2 * p.y +
-    0.15 * Math.max(-1, Math.min(1, down));
-  return { side, finger, score, distanceW, contact };
-}
-
-function reject(
-  best: ReturnType<typeof candidate> | undefined,
-  margin: number | null,
-) {
-  if (!best) return "busy";
-  if (best.distanceW > proposed.reach) return "range";
-  if (margin !== null && margin < proposed.margin) return "ambiguous";
-  return "matched";
-}
-
-function scoreMargin([best, next]: ReturnType<typeof candidate>[]) {
-  return best && next ? best.score - next.score : null;
-}
-
-function assign(
-  decision: Decision,
-  tips: Tip[],
-  held: Decision[],
-  previous: Tip[],
-): Decision {
-  const free = tips.filter((t) => !held.some((d) => same(d.chosen, t)));
-  const ranked = free
-    .map((t) => candidate(t, decision.pitch, previous))
-    .sort((a, b) => b.score - a.score);
-  const [best] = ranked;
-  const margin = scoreMargin(ranked);
-  const reason = reject(best, margin);
-  const match = reason === "matched" ? best : undefined;
-  return {
-    ...decision,
-    ranked: ranked.map(({ side, finger, distanceW, score }) => ({
-      side,
-      finger,
-      distanceW,
-      score,
-    })),
-    margin,
-    reason,
-    chosen: match ? { side: match.side, finger: match.finger } : null,
-    contact: match?.contact ?? null,
   };
 }
 
@@ -175,11 +130,11 @@ export function atRender(output: Output | undefined, t: number) {
 }
 
 function history() {
-  const seen = new Map<Side, { hand: Hand; t: number }>();
+  const seen = new Map<string, { hand: Hand; t: number }>();
   return (current: Hand[], stamp: number, t: number) => {
     for (const hand of current) {
       hand.seenMs = stamp;
-      seen.set(hand.side, { hand, t: stamp });
+      seen.set(handKey(hand), { hand, t: stamp });
     }
     return [...seen.values()].map(({ hand, t: last }): Hand => {
       if (expired(hand, t)) return hide(hand);
@@ -193,6 +148,9 @@ function history() {
 type Settings = Pick<Session, "mirrored" | "offsetMs" | "tagOffset"> & {
   entries?: never;
   imageSize?: [number, number];
+  signals?: () => InputSignals;
+  prior?: () => ScorePrior | undefined;
+  anatomy?: ReturnType<typeof handScan>;
 };
 
 export function detector(settings: Settings) {
@@ -214,7 +172,18 @@ function projectedAnchors(camera: Camera): Calibration {
   return { low: anchor(60), high: anchor(84) };
 }
 
-function tracking({ mirrored, offsetMs, imageSize, tagOffset }: Settings) {
+function tracking({
+  mirrored,
+  offsetMs,
+  imageSize,
+  tagOffset,
+  signals,
+  prior,
+  anatomy = handScan(),
+}: Settings) {
+  const on = () => signals?.() ?? BASELINE_SIGNALS;
+  const onsets = new Map<number, number>();
+  let playing = false;
   let pose = registration(
     nominal(imageSize?.[0], imageSize?.[1], mirrored),
     tagOffset,
@@ -241,14 +210,60 @@ function tracking({ mirrored, offsetMs, imageSize, tagOffset }: Settings) {
   function outside(pitch: number) {
     return pitch < 36 || pitch > 96 || !inView(pose.camera(), keyAt(pitch, 1));
   }
-  function hands(frame: HandFrame, sources?: Map<Side, TrackedHand>) {
+  function boneProfile(hand: TrackedHand) {
+    if (!on().bonePerspective) return undefined;
+    return (
+      anatomy.estimate(hand.handId ?? hand.side, hand.playerId) ??
+      defaultProportions
+    );
+  }
+  function scoring(d: Decision, frame: HandFrame, t: number): Scoring {
+    const offset = frame.atMs - (onsets.get(d.pitch) ?? t);
+    return {
+      strike: strikeWeight(on().midiPhysics, d.velocity, offset),
+      ...(on().scorePrior && { prior: prior?.() }),
+    };
+  }
+  function place(
+    base: Decision,
+    frame: HandFrame,
+    tips: Tip[],
+    before: Tip[],
+    t: number,
+  ) {
+    const down = [...held.values()];
+    const own = scoring(base, frame, t);
+    if (!on().anatomicalSpan)
+      return { decision: assign(base, tips, down, before, own), revised: [] };
+    const mates = down
+      .filter(
+        (d) => d.chosen && t - (onsets.get(d.pitch) ?? -Infinity) <= CHORD_MS,
+      )
+      .slice(-(MAX_GROUP - 1));
+    const fixed = down.filter((d) => !mates.includes(d));
+    const byPitch = new Map(mates.map((d) => [d.pitch, d]));
+    const solved = assignGroup(
+      [...mates, base],
+      tips,
+      fixed,
+      before,
+      (pitch) => scoring(byPitch.get(pitch) ?? base, frame, t),
+      (side) => anatomy.profile(side),
+    );
+    const revised = solved
+      .slice(0, -1)
+      .filter((d, i) => moved(d, mates[i] as Decision));
+    return { decision: solved.at(-1) as Decision, revised };
+  }
+  function hands(frame: HandFrame, sources?: Map<Hand, TrackedHand>) {
     const map = fromTransform(model.transform());
-    const unique = new Map<Side, Hand>();
+    const unique = new Map<string, Hand>();
     for (const h of visible(frame).toSorted((a, b) => a.score - b.score)) {
-      const hand = pose.locked() ? lift(pose.camera(), h) : measure(h, map);
-      hand.scale = model.scale(hand.side);
-      sources?.set(hand.side, h);
-      unique.set(hand.side, hand);
+      const hand = pose.locked()
+        ? lift(pose.camera(), h, boneProfile(h))
+        : measure(h, map);
+      sources?.set(hand, h);
+      unique.set(handKey(hand), hand);
     }
     return [...unique.values()];
   }
@@ -256,10 +271,12 @@ function tracking({ mirrored, offsetMs, imageSize, tagOffset }: Settings) {
     pitch: number,
     onSeq: number,
     t: number,
-  ): { decision: Decision } & Pick<Output, "refinement"> {
+    velocity: number,
+  ): { decision: Decision; revised?: Decision[] } & Pick<Output, "refinement"> {
     const frame = buffer.closest(t, Infinity);
     const base: Decision = {
       pitch,
+      velocity,
       onSeq,
       frameMs: frame?.atMs ?? null,
       ranked: [],
@@ -272,34 +289,38 @@ function tracking({ mirrored, offsetMs, imageSize, tagOffset }: Settings) {
     if (!frame || !visible(frame).length) return { decision: base };
     if (Math.abs(frame.atMs - t) > proposed.gapMs)
       return { decision: { ...base, reason: "stale" } };
-    const anchor = cal.tap(pitch, frame, keyboard, reflected);
+    const anchor = playing
+      ? undefined
+      : cal.tap(pitch, frame, keyboard, reflected);
     if (anchor && pose.source() !== "aruco") {
-      held.clear();
       if (cal.drift()) {
         const { width, height } = pose.camera();
         pose = registration(nominal(width, height, mirrored), pose.offset());
       }
       model = refinement(initial());
       register();
+      releaseMoved(hands(latest), 0);
       if (outside(pitch)) return { decision: { ...base, reason: "outOfView" } };
     }
-    const sources = new Map<Side, TrackedHand>();
-    const tips = hands(frame, sources).flatMap((h) => h.tips);
+    const sources = new Map<Hand, TrackedHand>();
+    const placed = hands(frame, sources);
+    const tips = placed.flatMap((h) => h.tips);
     const before =
       previous.atMs < frame.atMs ? hands(previous).flatMap((h) => h.tips) : [];
-    const down = [...held.values()];
-    const decision = assign(base, tips, down, before);
+    const { decision, revised } = place(base, frame, tips, before, t);
     if (!decision.chosen || (anchor && pose.source() !== "aruco"))
-      return { decision };
-    const source = sources.get(decision.chosen.side);
+      return { decision, revised };
+    const chosen = placed.find((h) => h.side === decision.chosen?.side);
+    const source = chosen && sources.get(chosen);
     if (pose.locked()) {
       const point = source?.tips[decision.chosen.finger - 1];
-      if (point) pose.refine(pitch, point);
-      return { decision };
+      if (point && !playing) pose.refine(pitch, point);
+      return { decision, revised };
     }
     return {
       decision,
-      refinement: source && model.add(decision, source.tips, down),
+      revised,
+      refinement: source && model.add(decision, source.tips),
     };
   }
   function midi(e: Extract<Arrival, { kind: "midi" }>) {
@@ -308,9 +329,21 @@ function tracking({ mirrored, offsetMs, imageSize, tagOffset }: Settings) {
     const old = held.get(note.note);
     held.delete(note.note);
     if (note.type === "noteOff") return { changes: old ? [old] : [] };
-    const { decision, refinement } = press(note.note, e.seq, e.event.t);
+    if (note.note !== cal.next()) {
+      playing = pose.locked();
+    }
+    onsets.set(note.note, e.event.t);
+    const {
+      decision,
+      revised = [],
+      refinement,
+    } = press(note.note, e.seq, e.event.t, note.velocity);
     held.set(note.note, decision);
-    return { changes: [decision], ...(refinement ? { refinement } : {}) };
+    for (const d of revised) held.set(d.pitch, d);
+    return {
+      changes: [decision, ...revised],
+      ...(refinement ? { refinement } : {}),
+    };
   }
   function releaseMoved(current: Hand[], gap: number) {
     const tips = gap >= proposed.hideMs ? [] : current.flatMap((h) => h.tips);
@@ -333,6 +366,7 @@ function tracking({ mirrored, offsetMs, imageSize, tagOffset }: Settings) {
     resize(e.imageSize);
     tags = e.result.tags ?? [];
     tagSize = e.tagSize ?? 25;
+    if (playing) return;
     const flip = mirrored !== (e.mirrored ?? mirrored);
     pose.observe(tags, tagSize, flip);
     blocked = e.blocked ?? false;
@@ -342,8 +376,27 @@ function tracking({ mirrored, offsetMs, imageSize, tagOffset }: Settings) {
     register();
     if (keyboard.found && !pose.locked()) model.rebase(initial());
   }
+  function observed(cameraFrame: boolean) {
+    const sources = new Map<Hand, TrackedHand>();
+    const current = hands(latest, sources);
+    if (cameraFrame && anatomy.scanning())
+      for (const hand of current)
+        anatomy.add(
+          hand.handId ?? hand.side,
+          sources.get(hand) as TrackedHand,
+          latest.atMs,
+        );
+    for (const hand of current) {
+      const profile = anatomy.estimate(hand.handId ?? hand.side, hand.playerId);
+      if (profile) hand.profile = profile;
+    }
+    return current;
+  }
   return (e: Arrival): Output => {
-    if (e.kind === "resetOffset") pose.resetOffset();
+    if (e.kind === "resetOffset") {
+      playing = false;
+      pose.resetOffset();
+    }
     if (e.kind === "keyboard") scan(e);
     if (e.kind === "camera") {
       resize(e.imageSize);
@@ -352,7 +405,7 @@ function tracking({ mirrored, offsetMs, imageSize, tagOffset }: Settings) {
       buffer.push(latest);
     }
     const result = e.kind === "midi" ? midi(e) : { changes: [] as Decision[] };
-    const current = hands(latest);
+    const current = observed(e.kind === "camera");
     if (e.kind === "camera")
       result.changes = releaseMoved(current, latest.atMs - previous.atMs);
     for (const [pitch, d] of held) {
@@ -364,6 +417,7 @@ function tracking({ mirrored, offsetMs, imageSize, tagOffset }: Settings) {
     const anchors = cal.value();
     return {
       t: e.receivedMs,
+      scanning: anatomy.scanning(),
       camera: pose.camera(),
       tags,
       ...(tagSize && { tagSize }),

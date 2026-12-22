@@ -1,5 +1,6 @@
 import { midiToNoteEvent } from "../input/bus";
 import { detector } from "../tracking/detection";
+import { defaults, presentation } from "../tracking/display";
 import { replay, type Arrival } from "../tracking/replay";
 import { alignment, type Output, type Session } from "../tracking/session";
 
@@ -15,6 +16,7 @@ export function createReplay3d(press: Press, options: ReplayOptions = {}) {
   let latest: Output | undefined;
   let clock = 0;
   function mark(entry: Arrival) {
+    if (entry.kind === "reset") release();
     if (entry.kind !== "midi") return;
     const note = midiToNoteEvent(entry.event.data);
     if (!note) return;
@@ -35,15 +37,23 @@ export function createReplay3d(press: Press, options: ReplayOptions = {}) {
   }
   function start(session: Session) {
     stop();
+    const frames = presentation();
+    let controls = session.controls ?? defaults;
     const detect =
       options.createDetector?.(session) ?? detector(alignment(session));
     cursor = replay(
       session,
       (entry) => {
-        latest = detect(entry);
+        if (entry.kind === "reset") frames.clear();
+        frames.push(detect(entry), entry.kind === "camera");
+        latest = frames.read(controls);
         mark(entry);
       },
-      () => undefined,
+      (entry) => {
+        if (entry.kind !== "controls") return;
+        controls = entry.value;
+        latest = frames.read(controls);
+      },
     );
   }
   function advance(untilMs: number) {

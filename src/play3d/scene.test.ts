@@ -1,5 +1,7 @@
 import {
+  Box3,
   DirectionalLight,
+  Matrix4,
   Mesh,
   MeshBasicMaterial,
   MeshPhysicalMaterial,
@@ -8,6 +10,8 @@ import {
   Sprite,
   Vector3,
 } from "three";
+import { buildFastRoom } from "./room-layer";
+import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { createFakeSource } from "../../test/support/fake-canvas";
 import { songById } from "../../test/support/songs";
 import { createHandGuide } from "../hand/guide";
@@ -475,6 +479,49 @@ describe("feedback in the play scene", () => {
     expect(levels.size).toBeGreaterThan(1);
   });
 
+  it.each([16 / 9, 9 / 16, 1, 4])(
+    "keeps front bars behind and above the keys at aspect %f",
+    (aspect) => {
+      const play = createPlayScene();
+      const game = frame({
+        notes: [60, 61].map((pitch) => ({
+          pitch,
+          startSec: 0,
+          durationSec: 4,
+        })),
+        pads: { pulse: [64], cues: [], flashOnStart: false },
+      });
+      play.update(game, 100);
+      const bars = play.bars();
+      expect(bars.length).toBeGreaterThan(0);
+      play.setViewpoint("front");
+      play.fit(aspect);
+      play.mark(64, "pressed", true);
+      play.update(game, 100);
+      expect(play.keys.get(64)?.rotation.x).toBeGreaterThan(0);
+      expect(play.lanes.get(64)?.parent?.visible).toBe(false);
+      const top = screenOf(play, 4, BLACK_RISE, 3).y;
+      const bounds: Box3[] = [];
+      play.scene.updateMatrixWorld(true);
+      play.scene.traverseVisible((node) => {
+        if (node instanceof Mesh && node.geometry instanceof RoundedBoxGeometry)
+          bounds.push(new Box3().setFromObject(node));
+      });
+      expect(bounds).toHaveLength(2);
+      for (const [i, box] of bounds.entries()) {
+        expect(box.max.z).toBeLessThan(KEYBOARD_BACK_Z);
+        expect(play.bars()[i]?.frontZ).toBeCloseTo(box.max.z);
+        const bottom = box.min.clone().project(play.camera).y;
+        expect(bottom).toBeGreaterThan(top);
+        expect(bottom).toBeLessThan(1);
+      }
+      expect(play.pads().find((p) => p.pitch === 64)?.pulse).toBeGreaterThan(0);
+      play.setFreeCamera();
+      expect(play.bars()).toEqual(bars);
+      expect(play.lanes.get(64)?.parent?.visible).toBe(true);
+    },
+  );
+
   it("flashes a correct key and shows a wrong key in red", () => {
     const play = createPlayScene();
     const hit = [{ pitch: 60, kind: "hit" as const, startMs: 1000 }];
@@ -584,7 +631,97 @@ describe("viewpoints", () => {
     expect(play.camera.fov).toBe(FOV);
   });
 
-  it("applies each preset on fit and shows the room", () => {
+  it("overlays RGB points on the hand and keys in the realistic view", () => {
+    const play = createPlayScene();
+    const sample = {
+      positionsMm: new Float32Array([0, 20, 0, 0, 0, 0]),
+      rgb: new Uint8Array([238, 146, 98, 171, 196, 214]),
+    };
+    const { points, update } = play.cloud;
+    update(sample, true);
+    expect(points.geometry.index?.getX(0)).toBe(1);
+    expect(play.handModels.visible).toBe(true);
+    for (const view of ["cloud", "realistic"] as const) {
+      play.setViewpoint(view);
+      expect(points.visible).toBe(true);
+      expect(points.material.size).toBeGreaterThanOrEqual(3.2);
+      expect(points.material.opacity).toBeGreaterThanOrEqual(0.95);
+      expect(points.material.depthTest).toBe(false);
+      expect(points.material.depthWrite).toBe(false);
+      expect(play.handModels.visible).toBe(view === "realistic");
+      expect(play.models.visible).toBe(view === "realistic");
+    }
+    expect(play.skeleton.L.bones.renderOrder).toBeGreaterThan(
+      points.renderOrder,
+    );
+    expect(play.skeleton.R.dots.renderOrder).toBeGreaterThan(
+      points.renderOrder,
+    );
+    expect(play.keys.get(64)?.parent?.visible).toBe(true);
+    update(sample, false);
+    expect(play.handModels.visible).toBe(true);
+    update(sample, true);
+    expect(play.handModels.visible).toBe(true);
+    update(undefined, true);
+    expect(play.handModels.visible).toBe(true);
+    expect(points.visible).toBe(false);
+  });
+
+  it("swaps the plain room for the completed room outside the top view", () => {
+    const play = createPlayScene();
+    const plain = roomOf(play);
+    play.setRoomLayer(buildFastRoom());
+    expect(play.roomLayer.group.visible).toBe(false);
+    play.setViewpoint("player");
+    expect(play.roomLayer.group.visible).toBe(true);
+    expect(plain?.visible).toBe(false);
+    play.setViewpoint("cloud");
+    expect(play.roomLayer.group.visible).toBe(true);
+    play.setRoomLayer(undefined);
+    expect(play.roomLayer.group.visible).toBe(false);
+    play.setViewpoint("player");
+    expect(plain?.visible).toBe(true);
+  });
+
+  it("shows the aligned skeletons only in the realistic preset", () => {
+    const play = createPlayScene();
+    play.setViewpoint("cloud");
+    expect(play.skeleton.group.visible).toBe(false);
+    expect(play.lanes.get(64)?.parent?.visible).toBe(false);
+    expect(roomOf(play)?.visible).toBe(false);
+    const position = play.camera.position.clone();
+    play.setViewpoint("realistic");
+    expect(play.camera.position).toEqual(position);
+    expect(play.models.visible).toBe(true);
+    expect(play.keys.size).toBe(61);
+    const { group, L, R, update } = play.skeleton;
+    expect(group.visible).toBe(true);
+    const joints = Array.from({ length: 21 }, (_, i) => new Vector3(i, 2, 3));
+    update([
+      { side: "L", joints },
+      { side: "R", joints },
+    ]);
+    expect(L.bones.material.color).not.toEqual(R.bones.material.color);
+    expect(L.bones.material.depthTest).toBe(false);
+    expect(L.bones.count).toBe(23);
+    expect(R.dots.material.color.getHex()).toBe(0xffffff);
+    expect(R.dots.count).toBe(5);
+    const matrix = new Matrix4();
+    R.dots.getMatrixAt(2, matrix);
+    expect(new Vector3().setFromMatrixPosition(matrix)).toEqual(joints[12]);
+    L.bones.getMatrixAt(0, matrix);
+    expect(new Vector3().setFromMatrixPosition(matrix)).toEqual(
+      new Vector3(7, 2, 3),
+    );
+    update([{ side: "R", joints }]);
+    expect(L.root.visible).toBe(false);
+    expect(R.root.visible).toBe(true);
+    play.setFreeCamera();
+    expect(group.visible).toBe(false);
+    expect(play.lanes.get(64)?.parent?.visible).toBe(true);
+  });
+
+  it("applies each play preset on fit and shows the room", () => {
     const play = createPlayScene();
     for (const viewpoint of ["player", "side", "front"] as const) {
       play.setViewpoint(viewpoint);

@@ -9,7 +9,7 @@ import {
 } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { fingerChain } from "./contact";
-import { palm } from "./palm";
+import { control, type HandControl } from "./controller";
 import {
   LEARNED_RIG_PARAMS,
   predictHandResidual,
@@ -21,6 +21,7 @@ import { knuckles, nails, tint } from "./skin";
 import type { Hand, Id, Output, Tip } from "../tracking/session";
 import type { Joint, Side } from "../camera/types";
 import { blackRise } from "../play3d/keyboard";
+import { pitchMm } from "../world/keys";
 import { mix, type Contact, type Fusion } from "../signal/midi-fusion";
 
 function orient(joints: Bone[], pivot: Group, model: Object3D) {
@@ -35,7 +36,13 @@ function orient(joints: Bone[], pivot: Group, model: Object3D) {
   const knuckleSpread = Math.abs(at(21) - at(6));
   pivot.scale.setScalar(2.0 / knuckleSpread);
   pivot.updateMatrixWorld(true);
-  return { bones, left };
+  const point = (i: number) =>
+    (bones[i] as Bone).getWorldPosition(new Vector3());
+  const palmArea =
+    point(6).distanceTo(point(21)) *
+    point(0).distanceTo(point(11)) *
+    pitchMm ** 2;
+  return { bones, left, palmArea };
 }
 
 type Triple = [number, number, number];
@@ -162,7 +169,13 @@ function target(
     y: freeHeight(tip, finger, residual, contact ? 0 : arch(finger)),
     z: p.z + dz,
   };
-  return contact ? mix(free, contact.point, contact.weight) : free;
+  return contact ? attract(free, contact) : free;
+}
+
+function attract(free: Joint, contact: Contact): Joint {
+  const at = mix(free, contact.point, contact.weight);
+  if (contact.height === undefined) return at;
+  return { ...at, y: free.y + (contact.point.y - free.y) * contact.height };
 }
 
 function shows(hand: Hand | undefined, visibility: number) {
@@ -180,11 +193,11 @@ const BLENDS = [1, 0.5, 0];
 const SHIFT_ERROR = 0.004;
 const FREE_FLOOR = 0.1;
 const MIDDLE_REACH = 5.55;
-const MIN_ARCH_SPAN = 4.85;
 export const MAX_ROOT_Z = 6.2;
 
 type Residual = ReturnType<typeof predictHandResidual>;
 type Pose = { height: number; depth: number; residual: Residual };
+type Command = Pose & { channels: HandControl };
 
 function lerp(from: number, to: number, blend: number) {
   return from + (to - from) * blend;
@@ -206,23 +219,32 @@ export function blendPose(residual: Residual, blend: number): Pose {
   };
 }
 
-function depthLimit(hand: Hand) {
-  return clamp(hand.joints[0]?.z ?? MAX_ROOT_Z, [MAX_ROOT_Z, 7.5]);
+function wristHeight(pose: Command, shift: Shift) {
+  const { arch, wrist } = pose.channels;
+  const lift = clamp(wrist.y - pose.height, [0, 0.65]);
+  return clamp(
+    pose.height +
+      pose.residual.dy +
+      arch * 0.25 +
+      lift * 0.6 +
+      (shift.lift ?? 0),
+    [0.95, 2.65],
+  );
 }
 
 function position(
   hand: Hand,
   targets: Joint[],
   shift: Shift,
-  pose: Pose,
+  pose: Command,
   scale: number,
 ) {
   const { residual } = pose;
   const center = targets
     .reduce<Vector3>((v, p) => v.add(p), new Vector3())
     .divideScalar(targets.length);
-  const wrist = hand.joints[0] ?? center;
-  const limit = depthLimit(hand);
+  const wrist = hand.joints[0] ? pose.channels.wrist : center;
+  const limit = clamp(pose.channels.wrist.z, [MAX_ROOT_Z, 7.5]);
   const depth = pose.depth;
   center.x +=
     clamp((wrist.x - center.x) * 0.33, [-0.6, 0.6]) +
@@ -234,7 +256,7 @@ function position(
     center.z + 9,
     limit,
   );
-  center.y = clamp(pose.height + residual.dy + (shift.lift ?? 0), [0.95, 2.35]);
+  center.y = wristHeight(pose, shift);
   const archDepth =
     hand.joints.length === 21
       ? (targets[2] as Joint).z + MIDDLE_REACH * scale
@@ -252,6 +274,23 @@ function tilt(residual: Residual) {
 
 type Chain = ReturnType<typeof fingerChain>;
 
+function traceHand(
+  root: Group,
+  chains: Chain[],
+  channels: HandControl,
+  measured: Vector3[][],
+  contacts: (Contact | undefined)[],
+  scale: number,
+) {
+  root.scale.setScalar(scale);
+  root.position.copy(channels.wrist);
+  root.quaternion.copy(channels.orientation);
+  root.updateMatrixWorld(true);
+  return chains.map((chain, i) =>
+    chain.trace(measured[i] as Vector3[], contacts[i]),
+  );
+}
+
 function chainMiss(chain: Chain, target: Joint, pressed: boolean) {
   const pad = chain.pad();
   return pressed ? pad.distanceTo(target) : Math.max(0, FREE_FLOOR - pad.y);
@@ -261,14 +300,6 @@ function misses(chains: Chain[], targets: Joint[], pressed: boolean[]) {
   return chains.map((chain, i) =>
     chainMiss(chain, targets[i] as Joint, pressed[i] === true),
   );
-}
-
-function palmWidth(hand: Hand, scale: number) {
-  const index = hand.joints[5];
-  const little = hand.joints[17];
-  if (!index || !little) return scale;
-  const span = Math.hypot(index.x - little.x, index.z - little.z);
-  return clamp(span / 2, [1.1 * scale, 1.2 * scale]);
 }
 
 function wideChord(targets: Joint[], pressed: boolean[], finger: number) {
@@ -289,17 +320,20 @@ function place(
   targets: Joint[],
   shift: Shift,
   pressed: boolean[],
-  pose: Pose,
+  pose: Command,
 ) {
-  const learned = (hand.scale / 4) * pose.residual.scaleMul;
-  const available = depthLimit(hand) - (targets[2] as Joint).z;
-  const scale = Math.min(learned, Math.max(0.9, available / MIN_ARCH_SPAN));
-  root.scale.set(palmWidth(hand, scale), scale, scale);
+  const scale = hand.profile ? hand.profile.widthMm / 48 : 1.12;
+  root.scale.setScalar(scale);
   root.position.copy(position(hand, targets, shift, pose, scale));
-  root.quaternion.copy(palm(hand.joints).multiply(tilt(pose.residual)));
+  root.quaternion.copy(pose.channels.orientation).multiply(tilt(pose.residual));
   root.updateMatrixWorld(true);
   chains.forEach((chain, i) => {
-    chain.start(targets[i] as Joint, wideChord(targets, pressed, i));
+    chain.size(hand.profile, scale);
+    chain.start(
+      targets[i] as Joint,
+      wideChord(targets, pressed, i),
+      pose.channels.fingers[i - 1],
+    );
   });
   root.updateMatrixWorld(true);
   for (let step = 0; step < 30; step++) {
@@ -358,7 +392,7 @@ function search(
   hand: Hand,
   targets: Joint[],
   pressed: boolean[],
-  pose: Pose,
+  pose: Command,
 ): Attempt {
   const evaluate = (shift: Shift) =>
     place(root, chains, hand, targets, shift, pressed, pose);
@@ -386,7 +420,7 @@ function improvesReach(trial: Attempt, best: Attempt) {
 function pivotWrist(
   initial: Attempt,
   pressed: boolean[],
-  evaluate: (pose: Pose, shift: Shift) => Attempt,
+  evaluate: (pose: Command, shift: Shift) => Attempt,
 ) {
   if (!needsPivot(initial.error, pressed)) return initial;
   const { pose, shift } = initial;
@@ -411,10 +445,11 @@ function fit(
   targets: Joint[],
   pressed: boolean[],
   residual: Residual,
+  channels: HandControl,
 ) {
   let best: Attempt | undefined;
   for (const blend of BLENDS) {
-    const pose = blendPose(residual, blend);
+    const pose = { ...blendPose(residual, blend), channels };
     const attempt = search(root, chains, hand, targets, pressed, pose);
     if (!best || attempt.error < best.error) best = attempt;
     if (best.error < SHIFT_ERROR) return;
@@ -444,12 +479,14 @@ function pressedPitches(output: Output, side: Side) {
   return output.held.filter((d) => d.chosen?.side === side).map((d) => d.pitch);
 }
 
-function thumbDirection(hand: Hand) {
+function thumbDirection(hand: Hand, opposition: number) {
   const mcp = hand.joints[2];
   const tip = hand.joints[4];
   if (!mcp || !tip) return undefined;
   const axis = new Vector3(tip.x - mcp.x, 0, tip.z - mcp.z);
-  return axis.length() > 0.25 ? axis.normalize() : undefined;
+  return axis.length() > 0.25
+    ? new Vector3(Math.sin(opposition), 0, -Math.cos(opposition))
+    : undefined;
 }
 
 function inwardBend(hand: Hand) {
@@ -471,7 +508,7 @@ export function bind(model: Object3D) {
   mesh.castShadow = true;
   mesh.receiveShadow = true;
   mesh.frustumCulled = false;
-  const { bones, left } = orient(mesh.skeleton.bones, pivot, model);
+  const { bones, left, palmArea } = orient(mesh.skeleton.bones, pivot, model);
   const side: Side = left ? "L" : "R";
   taper(mesh);
   lengthen(model);
@@ -503,6 +540,10 @@ export function bind(model: Object3D) {
     onFade(next: (visibility: number) => void) {
       fade = next;
     },
+    landmarks: () =>
+      bones
+        .filter((_, index) => index === 0 || index % 5 !== 0)
+        .map((bone) => bone.getWorldPosition(new Vector3())),
     geometrySnapshot: (): RigGeometrySnapshot => ({
       side,
       scale: root.scale.x,
@@ -537,12 +578,32 @@ export function bind(model: Object3D) {
         LEARNED_RIG_PARAMS.temporalAlpha,
       );
       const residual = smooth;
+      const channels = control(hand, residual.thumbTuck, residual.thumbCurl);
+      last = output;
+      if (channels.measured && hand.profile) {
+        const { widthMm, lengthMm } = hand.profile;
+        const scale = Math.sqrt((widthMm * lengthMm) / palmArea);
+        const goals = traceHand(
+          root,
+          chains,
+          channels,
+          channels.measured,
+          contacts,
+          scale,
+        );
+        pads = result(side, chains, goals);
+        return pads;
+      }
       const targets = hand.tips.map((t, i) =>
         target(t, i, residual, contacts[i]),
       );
       (chains[0] as Chain).configure(
-        thumbConfig(residual),
-        thumbDirection(hand),
+        thumbConfig({
+          ...residual,
+          thumbTuck: channels.thumb.tuck,
+          thumbCurl: channels.thumb.curl,
+        }),
+        thumbDirection(hand, channels.thumb.opposition),
         hand.joints[1],
         contacts[0]?.weight,
         inwardBend(hand),
@@ -554,8 +615,8 @@ export function bind(model: Object3D) {
         targets,
         contacts.map((c) => c !== undefined),
         residual,
+        channels,
       );
-      last = output;
       pads = result(side, chains, targets);
       return pads;
     },

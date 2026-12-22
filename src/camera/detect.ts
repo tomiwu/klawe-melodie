@@ -10,15 +10,15 @@ const names = ["C#", "D#", "F#", "G#", "A#"];
 const steps = [1, 2, 1, 1, 2];
 const width = 320;
 
-function rows(image: Image) {
-  const height = Math.round((image.height * width) / image.width);
-  const scale = image.width / width;
+function rows(image: Image, vertical: boolean) {
+  const scale = (vertical ? image.height : image.width) / width;
+  const height = Math.round((vertical ? image.width : image.height) / scale);
   return Array.from({ length: height }, (_, y) =>
     Uint8Array.from({ length: width }, (_, x) => {
-      const i =
-        4 *
-        (Math.floor((y + 0.5) * scale) * image.width +
-          Math.floor((width - x - 0.5) * scale));
+      const across = ((vertical ? y : x) + 0.5) * scale;
+      const down = ((vertical ? x : y) + 0.5) * scale;
+      const column = Math.floor(image.width - across);
+      const i = 4 * (Math.floor(down) * image.width + column);
       return image.data[i + 1] ?? 0;
     }),
   );
@@ -174,8 +174,8 @@ export function guidance(p: Placement) {
 function plausible(size: number, count: number, groups: number[]) {
   return size >= 5 && count >= 5 && groups.some((n) => [2, 3].includes(n));
 }
-export function detectKeyboard(image: Image) {
-  const pixels = rows(image),
+function scan(image: Image, vertical: boolean) {
+  const pixels = rows(image, vertical),
     height = pixels.length;
   const lines = pixels.map(centers);
   const band = stripe(lines);
@@ -212,7 +212,7 @@ export function detectKeyboard(image: Image) {
   };
   return {
     ...placement,
-    stickers: detectStickers(image),
+    vertical,
     width,
     groups,
     keys,
@@ -222,7 +222,33 @@ export function detectKeyboard(image: Image) {
     guidance: guidance(placement),
   } as const;
 }
-export type Detection = Omit<ReturnType<typeof detectKeyboard>, "stickers"> & {
+
+export function detectKeyboard(image: Image) {
+  const horizontal = scan(image, false);
+  const vertical = !horizontal.found && scan(image, true);
+  const band =
+    vertical && vertical.found && vertical.groups.includes(3)
+      ? vertical
+      : horizontal;
+  return { ...band, stickers: detectStickers(image) };
+}
+
+export type Detection = Omit<
+  ReturnType<typeof detectKeyboard>,
+  "stickers" | "vertical"
+> & {
+  vertical?: boolean;
   stickers?: Sticker[];
   tags?: Tag[];
 };
+
+export function hasKeyboard(d: Detection | null) {
+  return d?.found || (d?.stickers?.length ?? 0) >= 4;
+}
+
+export function imagePoint(d: Detection, p: Point, reflected = false) {
+  const u = p.x / d.width,
+    v = p.y / d.height;
+  const x = d.vertical ? v : u;
+  return { x: reflected ? 1 - x : x, y: d.vertical ? u : v };
+}

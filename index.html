@@ -18,6 +18,7 @@
       }
       #hand {
         position: fixed;
+        container-type: inline-size;
         inset: 0;
         z-index: 0;
         background: #0b0b10;
@@ -25,7 +26,7 @@
       #hand[hidden] {
         display: none;
       }
-      #hand canvas {
+      #hand > canvas {
         display: block;
         width: 100%;
         height: 100%;
@@ -33,32 +34,118 @@
         user-select: none;
       }
       #hand .viewpoints {
+        --start: 240px;
+        --end: 240px;
         position: absolute;
         top: 12px;
-        left: 50%;
-        transform: translateX(-50%);
+        left: var(--start);
+        right: var(--end);
+        width: fit-content;
+        margin: auto;
+        max-width: calc(100% - var(--start) - var(--end));
+        box-sizing: border-box;
         z-index: 2;
-        display: flex;
-        flex-wrap: wrap;
-        justify-content: center;
-        align-items: center;
-        gap: 6px 8px;
-        max-width: calc(100vw - 360px);
-        padding: 6px 10px;
+        display: grid;
+        gap: 7px;
+        padding: 9px;
         border-radius: 14px;
-        background: rgba(12, 14, 20, 0.62);
+        background: #111b29f5;
         border: 1px solid rgba(255, 255, 255, 0.12);
-        backdrop-filter: blur(8px);
         color: #eceff1;
         font:
           13px system-ui,
           sans-serif;
         pointer-events: auto;
       }
+      #hand .viewpoints div {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 5px;
+        justify-content: center;
+      }
+      #hand .viewpoints div[hidden] {
+        display: none;
+      }
+      #hand .depth-map[hidden] {
+        display: none;
+      }
+      #hand .viewpoints .signals button[aria-pressed="true"] {
+        background: #2d3f1f;
+        border-color: #9bd05a;
+        color: #d9f5b0;
+      }
+      #hand .viewpoints .signal-item {
+        display: flex;
+        flex: auto;
+        align-items: center;
+        gap: 4px;
+      }
+      #hand .viewpoints .signal-status {
+        padding: 3px 8px;
+        border-radius: 999px;
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        background: rgba(255, 255, 255, 0.06);
+        color: #c8d0d8;
+        font-size: 12px;
+        white-space: nowrap;
+      }
+      #hand .viewpoints .signal-status[data-state="connecting"] {
+        border-color: #e0c060;
+        color: #f2dc9a;
+      }
+      #hand .viewpoints .signal-status[data-state="active"] {
+        background: #2d3f1f;
+        border-color: #9bd05a;
+        color: #d9f5b0;
+      }
+      #hand .viewpoints .signal-status[data-state="offline"] {
+        background: #3f2222;
+        border-color: #d07070;
+        color: #f5c0c0;
+      }
+      #hand .viewpoints div:empty {
+        display: none;
+      }
+      #hand .viewpoints .hand-status {
+        align-items: center;
+        justify-self: center;
+        padding: 3px 5px;
+        border: 1px solid #395367;
+        border-radius: 16px;
+        background: #0b1420;
+        color: #d9e8f6;
+        font-size: 12px;
+        font-variant-numeric: tabular-nums;
+      }
+      #hand .hand-status span {
+        padding: 2px 5px;
+        white-space: nowrap;
+      }
+      #hand .hand-status button {
+        color: #98f5de;
+        border-radius: 12px;
+        padding: 4px 9px;
+      }
+      #hand .depth-refresh {
+        align-items: center;
+        flex: auto;
+      }
+      #hand .depth-refresh span {
+        margin: 0 5px;
+        font-weight: 500;
+        color: #c4d6e6;
+      }
+      @container (max-width: 480px) {
+        #hand .depth-refresh span {
+          width: 100%;
+          text-align: center;
+        }
+      }
       #hand .viewpoints button {
         font: inherit;
         color: inherit;
-        padding: 5px 12px;
+        padding: 6px 10px;
+        flex: auto;
         border-radius: 9px;
         border: 1px solid rgba(255, 255, 255, 0.16);
         background: rgba(255, 255, 255, 0.06);
@@ -69,25 +156,136 @@
         border-color: #5ec8ff;
         color: #08121a;
       }
+      #hand .viewpoints div + div button[aria-pressed="true"] {
+        background: #173e42;
+        border-color: #61cec0;
+        color: #98f5de;
+      }
+      #hand .viewpoints button:hover {
+        border-color: white;
+      }
+      #hand .viewpoints button:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+      #hand .viewpoints button:disabled:hover {
+        border-color: rgba(255, 255, 255, 0.16);
+      }
       #hand .viewpoints p {
         margin: 0;
-        flex-basis: 100%;
         text-align: center;
         font-size: 11px;
         opacity: 0.7;
       }
-      @media (max-width: 900px) {
+      #hand .viewpoints [role="status"]:empty {
+        display: none;
+      }
+      #hand .viewpoints [role="status"] {
+        padding: 9px 12px;
+        border: 1px solid #eab959;
+        border-radius: 9px;
+        color: #ffe1a0;
+        background: #382a17;
+        font-size: 15px;
+        font-weight: 600;
+        line-height: 1.4;
+        opacity: 1;
+      }
+      :where(body:has(#app[hidden])) #hand .viewpoints {
+        --start: 12px;
+      }
+      :where(body.fixture, body:has(#camera[hidden])) #hand .viewpoints {
+        --end: 12px;
+      }
+      @container (min-width: 1040px) {
+        body:has(#camera.setup:not([hidden])) #hand .viewpoints {
+          --end: 482px;
+        }
+      }
+      #hand .depth-map {
+        position: absolute;
+        bottom: 14px;
+        left: 14px;
+        width: min(340px, 38%, 40vh);
+        margin: 0;
+        padding: 10px;
+        border: 1px solid #415567;
+        border-radius: 12px;
+        background: #0b1420f5;
+        color: #ecf5ff;
+        font:
+          12px/1.4 system-ui,
+          sans-serif;
+        pointer-events: none;
+      }
+      #hand .depth-map figcaption {
+        font-weight: 600;
+      }
+      #hand:has(
+          [data-id="viewpoint-cloud"][aria-pressed="true"],
+          [data-id="viewpoint-realistic"][aria-pressed="true"]
+        )
+        .depth-map {
+        right: 14px;
+        left: auto;
+      }
+      #hand .depth-map canvas {
+        display: block;
+        width: 100%;
+        margin: 7px 0;
+        border-radius: 4px;
+      }
+      #hand .depth-map div {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      #hand .depth-map span {
+        flex: 1;
+        height: 7px;
+        border-radius: 4px;
+      }
+      @container (min-width: 1040px) {
         #hand .viewpoints {
-          max-width: calc(100vw - 24px);
-          top: 64px;
+          --start: 240px;
+          --end: 240px;
+        }
+      }
+      @container (max-width: 800px) {
+        #hand .viewpoints {
+          --start: 6px;
+          --end: 6px;
+          top: 76px;
+          font-size: 12px;
+          padding: 6px;
+        }
+        body:has(#app[hidden]) #hand .viewpoints {
+          top: 6px;
+        }
+        #hand .viewpoints button {
+          padding: 5px 7px;
         }
       }
       body.hand-on #app {
         pointer-events: none;
         color: #eceff1;
+        padding: 6px;
+        max-width: 224px;
+      }
+      body.hand-on #app h1,
+      body.hand-on #app h2 {
+        margin: 6px 4px;
+        font-size: 18px;
       }
       body.hand-on #app button {
         pointer-events: auto;
+        font: 600 15px system-ui;
+        border: 1px solid #42536a;
+        color: white;
+        background: #172436;
+        border-radius: 10px;
+        min-height: 40px;
+        padding: 6px 14px;
       }
       #app {
         position: relative;
@@ -777,6 +975,46 @@
         max-width: min(54vw, 30vh);
         max-height: calc(50vh - 70px);
         overflow: auto;
+      }
+      @media (max-width: 1039px) {
+        body.hand-on #camera.setup {
+          top: auto;
+          bottom: 8px;
+          max-height: 50vh;
+        }
+      }
+      @media (max-width: 1220px) {
+        body.hand-on:has(#monitor:not([hidden]) section) #app:not([hidden]) {
+          display: flex;
+          align-items: center;
+          max-width: none;
+        }
+        body.hand-on:has(#monitor:not([hidden]) section) #app h1 {
+          display: none;
+        }
+        body.hand-on:has(#monitor:not([hidden]) section) #camera:not(.setup) {
+          top: auto;
+          bottom: 8px;
+          max-width: 26vw;
+        }
+      }
+      @media (max-width: 800px) {
+        body.hand-on #app:not([hidden]) {
+          display: flex;
+          align-items: center;
+          max-width: none;
+        }
+        body.hand-on #app h1 {
+          display: none;
+        }
+        body.hand-on #app h2 {
+          font-size: 14px;
+        }
+        body.hand-on #camera:not(.setup) {
+          top: auto;
+          bottom: 8px;
+          max-width: 40vw;
+        }
       }
     </style>
   </head>

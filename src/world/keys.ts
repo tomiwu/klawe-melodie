@@ -164,6 +164,15 @@ export function keyAt(midi: number, down = 0): Key {
   };
 }
 
+export function keyPatches(key: Key) {
+  const { patches, height } = profile(key.midi);
+  return patches.map((patch) => ({
+    ...patch,
+    point: (x: number, z: number) =>
+      rotate({ x, y: height, z }, height, key.angle),
+  }));
+}
+
 export function board(
   down: ReadonlyMap<number, number> = new Map(),
 ): readonly Key[] {

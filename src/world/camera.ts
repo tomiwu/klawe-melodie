@@ -6,6 +6,7 @@ export interface Camera {
   readonly center: Joint;
   readonly angles: Joint;
   readonly mirrored: boolean;
+  readonly halfFov?: number;
 }
 
 const halfFov = (34 * Math.PI) / 180;
@@ -26,8 +27,12 @@ function rotate(a: number, b: number, angle: number): [number, number] {
   return [a * c - b * s, a * s + b * c];
 }
 
+export function halfAngle(camera: Camera) {
+  return camera.halfFov ?? halfFov;
+}
+
 function focal(camera: Camera) {
-  return camera.width / (2 * Math.tan(halfFov));
+  return camera.width / (2 * Math.tan(halfAngle(camera)));
 }
 
 function horizontal(camera: Camera, x: number) {

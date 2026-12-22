@@ -1,4 +1,4 @@
-import type { Joint, Side } from "../camera/types";
+import { handKey, type Joint, type Side } from "../camera/types";
 import type { Hand, Output, Tip } from "../tracking/session";
 import { clampDt, oneEuro, oneEuro3 } from "./one-euro";
 
@@ -7,13 +7,13 @@ export const MIN_STEP = 0.35;
 export const RISE_SECONDS = 0.06;
 export const COAST_MS = 400;
 export const FADE_MS = 350;
+export const HAND_LAG_MS = 40;
 
 export const MIN_Z = -0.5;
 export const MAX_Z = 3.4;
 export const MIN_Y = -0.2;
 export const MAX_Y = 2.2;
 
-const SIDES: Side[] = ["L", "R"];
 const PALM = [0, 5, 9, 13, 17];
 const QUIET_WIDTH = 0.18;
 const SWEEP_SPEED = 45;
@@ -47,7 +47,10 @@ export function bound(point: Joint): Joint {
 }
 
 function channel() {
-  const filter = oneEuro3();
+  const filter = oneEuro3({
+    minCutoff: 1000 / (2 * Math.PI * HAND_LAG_MS),
+    beta: 0.08,
+  });
   let last: Joint | undefined;
   return (point: Joint, dt: number, step: number) => {
     last = filter.next(last ? limit(last, point, step) : point, dt);
@@ -128,10 +131,16 @@ function translation(last: Hand | undefined, hand: Hand, dt: number) {
 }
 
 function follow(track: Track, hand: Hand, dt: number): Hand {
+  if (hand.cloudAnchored !== track.last?.cloudAnchored) {
+    track.joints = bank();
+    track.tips = bank();
+  }
   track.origin += translation(track.last, hand, dt);
   const step = Math.max(MIN_STEP, MAX_SPEED * dt);
   const measured = track.tips(
-    hand.tips.map((tip) => bound(tip.measured)),
+    hand.tips.map((tip) =>
+      hand.cloudAnchored ? tip.measured : bound(tip.measured),
+    ),
     dt,
     step,
     track.origin,
@@ -139,7 +148,12 @@ function follow(track: Track, hand: Hand, dt: number): Hand {
   return {
     ...hand,
     scale: track.scale.next(hand.scale, dt),
-    joints: track.joints(hand.joints.map(boundJoint), dt, step, track.origin),
+    joints: track.joints(
+      hand.cloudAnchored ? hand.joints : hand.joints.map(boundJoint),
+      dt,
+      step,
+      track.origin,
+    ),
     tips: hand.tips.map((tip, i) => ({
       ...tip,
       measured: measured[i] as Joint,
@@ -192,11 +206,11 @@ function holding(output: Output, side: Side) {
   return output.held.some((d) => d.chosen?.side === side);
 }
 
-export function handFilter() {
-  let tracks = { L: createTrack(), R: createTrack() };
+export function handFilter(clearMissing = false) {
+  const tracks = new Map<string, Track>();
   let clock = Number.NaN;
   function reset() {
-    tracks = { L: createTrack(), R: createTrack() };
+    tracks.clear();
   }
   function update(output: Output | undefined, nowMs: number): Filtered {
     const elapsed = Math.max(0, nowMs - clock);
@@ -206,18 +220,33 @@ export function handFilter() {
       reset();
       return { output, visibility: { L: 0, R: 0 } };
     }
-    const hands = SIDES.flatMap((side) => {
-      const hand = step(
-        tracks[side],
-        output.hands.find((h) => h.side === side),
-        { dt, ms: elapsed, held: holding(output, side) },
-      );
-      return hand ? [hand] : [];
-    });
-    return {
-      output: { ...output, hands },
-      visibility: { L: tracks.L.visibility, R: tracks.R.visibility },
-    };
+    const current = new Map(output.hands.map((h) => [handKey(h), h]));
+    const visibility = { L: 0, R: 0 };
+    const hands: Hand[] = [];
+    for (const key of new Set([...tracks.keys(), ...current.keys()])) {
+      const track = tracks.get(key) ?? createTrack();
+      const hand = advance(track, current.get(key), output, dt, elapsed);
+      if (!hand) {
+        tracks.delete(key);
+        continue;
+      }
+      tracks.set(key, track);
+      hands.push(hand);
+      visibility[hand.side] = Math.max(visibility[hand.side], track.visibility);
+    }
+    return { output: { ...output, hands }, visibility };
+  }
+  function advance(
+    track: Track,
+    current: Hand | undefined,
+    output: Output,
+    dt: number,
+    ms: number,
+  ) {
+    if (!current && clearMissing) return;
+    const side = current?.side ?? track.last?.side;
+    if (side)
+      return step(track, current, { dt, ms, held: holding(output, side) });
   }
   return { update, reset };
 }

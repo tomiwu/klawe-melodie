@@ -86,6 +86,11 @@ function assemble(rest: Vector3[], rotations: Quaternion[]): Pose {
 const segment = (rest: Vector3[], i: number) =>
   (rest[i + 1] as Vector3).clone().sub(rest[i] as Vector3);
 
+export function coupled(flexion: number) {
+  const pip = clamp(flexion, LIMITS.pip);
+  return [pip, clamp(pip * LIMITS.dipCoupling, LIMITS.dip)];
+}
+
 const fingerOnce =
   (spread: Limit) => (rest: Vector3[], target: Vector3, down: Vector3) => {
     const base = rest[1] as Vector3;
@@ -100,11 +105,7 @@ const fingerOnce =
       segments.map((v) => ({ length: v.length(), tilt: 0 })),
       (s) => {
         const pip = LIMITS.pip[0] + s * (LIMITS.pip[1] - LIMITS.pip[0]);
-        const dip = Math.max(
-          LIMITS.dip[0],
-          Math.min(LIMITS.dip[1], pip * LIMITS.dipCoupling),
-        );
-        return [pip, dip];
+        return coupled(pip);
       },
       { x: t.dot(u), y: t.dot(down) },
       LIMITS.mcpFlexion,

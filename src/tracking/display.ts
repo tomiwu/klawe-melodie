@@ -41,17 +41,23 @@ export function presentation() {
     if (frames.length > 3) frames.pop();
   }
   function read({ threshold, latency }: Controls) {
+    const latest = frames[0];
+    if (!latest) return;
+    if (!latency && !latest.held.length && !latest.changes.length)
+      return latest;
     const frame = frames[latency];
-    if (!frame) return;
     const filter = (d: Decision) => confident(d, threshold);
     const hands = frames
       .slice(0, latency)
-      .reduce((hands, next) => hands.map((h) => blend(h, next)), frame.hands);
+      .reduce(
+        (hands, next) => hands.map((h) => blend(h, next)),
+        frame?.hands ?? [],
+      );
     return {
-      ...frame,
+      ...(frame ?? latest),
       hands,
-      changes: frame.changes.map(filter),
-      held: frame.held.map(filter),
+      changes: latest.changes.map(filter),
+      held: latest.held.map(filter),
     };
   }
   return {

@@ -1,20 +1,18 @@
 import type { Joint } from "../camera/types";
-import { distance } from "../tracking/plane";
-import type { Decision, Id, Output, Tip } from "../tracking/session";
-import { keyContact } from "../world/keys";
+import type { Decision, Id, Output } from "../tracking/session";
+import { attackFor, FIXED_ATTACK_SECONDS, heightPull } from "./midi-physics";
 import { clampDt } from "./one-euro";
 
-export const ATTACK_SECONDS = 0.035;
+export const ATTACK_SECONDS = FIXED_ATTACK_SECONDS;
 export const RELEASE_SECONDS = 0.09;
-export const REACH = 0.85;
 
-const GROUNDABLE = ["ambiguous", "range", "busy", "missing", "stale"];
 const FLOOR = 0.01;
 
-export type Contact = { point: Joint; weight: number };
+export type Contact = { point: Joint; weight: number; height?: number };
 export type Fusion = { contact: (id: Id) => Contact | undefined };
 
-type Envelope = { weight: number; point: Joint };
+type Target = { pitch: number; point: Joint; velocity?: number };
+type Envelope = Target & { weight: number };
 
 export const keyOf = (id: Id) => `${id.side}${String(id.finger)}`;
 
@@ -27,62 +25,69 @@ export function mix(from: Joint, to: Joint, weight: number): Joint {
 }
 
 export function exact(held: readonly Decision[]) {
-  const wanted = new Map<string, Joint>();
-  for (const { chosen, contact } of held)
-    if (chosen && contact) wanted.set(keyOf(chosen), contact);
+  const wanted = new Map<string, Target>();
+  for (const { pitch, chosen, contact, velocity } of held)
+    if (chosen && contact)
+      wanted.set(keyOf(chosen), { pitch, point: contact, velocity });
   return wanted;
 }
 
-export function nearest(pitch: number, tips: readonly Tip[]) {
-  let best: { tip: Tip; point: Joint; gap: number } | undefined;
-  for (const tip of tips) {
-    const point = keyContact(pitch, tip.measured);
-    const gap = distance(tip.measured, point);
-    if (gap <= REACH && gap < (best?.gap ?? Infinity))
-      best = { tip, point, gap };
-  }
-  return best;
+export type Depression = (pitch: number) => number | undefined;
+
+const PRESSED = 0.5;
+const RAISED = 0.1;
+const FASTER = 0.7;
+
+function attackWith(attack: number, seen: number | undefined) {
+  return seen !== undefined && seen >= PRESSED ? attack * FASTER : attack;
 }
 
-function open(d: Decision) {
-  return !d.chosen && GROUNDABLE.includes(d.reason);
+function releaseWith(seen: number | undefined) {
+  return seen !== undefined && seen <= RAISED
+    ? RELEASE_SECONDS * FASTER
+    : RELEASE_SECONDS;
 }
 
-export function grounded(output: Output) {
-  const wanted = exact(output.held);
-  const tips = output.hands.flatMap((h) => h.tips);
-  for (const decision of output.held.filter(open)) {
-    const match = nearest(
-      decision.pitch,
-      tips.filter((tip) => !wanted.has(keyOf(tip))),
-    );
-    if (match) wanted.set(keyOf(match.tip), match.point);
-  }
-  return wanted;
-}
-
-function ease(weight: number, goal: number, dt: number) {
-  const tau = goal > weight ? ATTACK_SECONDS : RELEASE_SECONDS;
+function ease(weight: number, goal: number, dt: number, tau: number) {
   return weight + (goal - weight) * (1 - Math.exp(-dt / tau));
 }
 
-export function midiFusion() {
+export function midiFusion(
+  physics: () => boolean = () => false,
+  depression: Depression = () => undefined,
+) {
   const envelopes = new Map<string, Envelope>();
   let clock = Number.NaN;
-  function advance(wanted: Map<string, Joint>, dt: number) {
-    for (const [key, point] of wanted)
-      envelopes.set(key, { weight: envelopes.get(key)?.weight ?? 0, point });
+  function release(
+    wanted: Map<string, Target>,
+    held: readonly Decision[],
+    dt: number,
+  ) {
     for (const [key, envelope] of envelopes) {
-      const weight = ease(envelope.weight, wanted.has(key) ? 1 : 0, dt);
-      if (weight < FLOOR && !wanted.has(key)) envelopes.delete(key);
+      if (wanted.has(key)) continue;
+      const tau = releaseWith(depression(envelope.pitch));
+      const weight = ease(envelope.weight, 0, dt, tau);
+      if (weight < FLOOR || held.some((d) => d.pitch === envelope.pitch))
+        envelopes.delete(key);
       else envelope.weight = weight;
+    }
+  }
+  function advance(held: readonly Decision[], dt: number, on: boolean) {
+    const wanted = exact(held);
+    release(wanted, held, dt);
+    for (const [key, target] of wanted) {
+      const attack = attackFor(on, target.velocity);
+      const tau = attackWith(attack, depression(target.pitch));
+      const weight = ease(envelopes.get(key)?.weight ?? 0, 1, dt, tau);
+      envelopes.set(key, { ...target, weight });
     }
   }
   function update(output: Output | undefined, nowMs: number): Fusion {
     const dt = clampDt((nowMs - clock) / 1000);
     clock = nowMs;
-    advance(output ? grounded(output) : new Map<string, Joint>(), dt);
-    return { contact: (id) => contactOf(envelopes.get(keyOf(id))) };
+    const on = physics();
+    advance(output?.held ?? [], dt, on);
+    return { contact: (id) => contactOf(envelopes.get(keyOf(id)), on) };
   }
   return {
     update,
@@ -92,6 +97,13 @@ export function midiFusion() {
   };
 }
 
-function contactOf(envelope: Envelope | undefined): Contact | undefined {
-  return envelope && { point: envelope.point, weight: envelope.weight };
+function contactOf(
+  envelope: Envelope | undefined,
+  physics: boolean,
+): Contact | undefined {
+  if (!envelope) return undefined;
+  const { point, weight } = envelope;
+  return physics
+    ? { point, weight, height: heightPull(weight) }
+    : { point, weight };
 }

@@ -156,6 +156,7 @@ export const pl = {
       ambiguous: "niejednoznaczne",
       range: "poza zasięgiem",
       busy: "zajęte palce",
+      anatomy: "niemożliwy rozstaw palców",
     },
   },
   appTitle: "Klawe Melodie",
@@ -249,12 +250,13 @@ export const pl = {
     adjust:
       "Sprawdź ustawienie kamery. Ustaw klawiaturę tak jak podczas kalibracji.",
     track: "Śledź dłonie w 3D",
+    scan: "Pokaż obie otwarte dłonie nad klawiszami przez 2–3 sekundy.",
     setup: "Ustaw kamerę",
     skip: "Pomiń",
     next: "Dalej",
     guidance: {
       missing:
-        "Nie widzę klawiatury. Ustaw kamerę tak, żeby było widać klawisze.",
+        "Nie rozpoznaję klawiatury. Pokaż klawisze, naklejki lub znaczniki ArUco.",
       raise: "Podnieś kamerę wyżej",
       lower: "Obniż kamerę",
       left: "Przesuń kamerę w lewo",
@@ -279,7 +281,134 @@ export const pl = {
       model: "Nie udało się wczytać sprawdzania palców. Gramy bez niego.",
     },
   },
+  signals: {
+    panel: "Sygnały",
+    label: "Sygnały wejściowe",
+    items: {
+      midiPhysics: {
+        label: "Fizyka MIDI",
+        detail:
+          "Siła uderzenia z MIDI przyspiesza kontakt palca i opuszcza palec na klawisz.",
+      },
+      anatomicalSpan: {
+        label: "Rozstaw dłoni",
+        detail:
+          "Odrzuca akordy, których nie da się zagrać dłonią o zmierzonych proporcjach.",
+      },
+      bonePerspective: {
+        label: "Perspektywa kości",
+        detail:
+          "Odtwarza wysokość palców ze skrócenia perspektywicznego zmierzonych kości.",
+      },
+      scorePrior: {
+        label: "Podpowiedź z nut",
+        detail:
+          "Nuty tylko rozstrzygają remisy. Nigdy nie potwierdzają dotyku palca.",
+      },
+      depthModel: {
+        label: "Depth Anything",
+        detail: "Lokalna mapa głębi i chmura punktów z kamery.",
+      },
+      handSilhouette: {
+        label: "Sylwetka dłoni",
+        detail:
+          "Porównuje obraz z pustą klawiaturą i odrzuca dłonie bez pokrycia w obrazie.",
+      },
+      fingertipShadow: {
+        label: "Cień opuszka",
+        detail:
+          "Szacuje wysokość opuszka z cienia na białym klawiszu. Nie tworzy dotyku.",
+      },
+      keyShading: {
+        label: "Ruch klawisza",
+        detail:
+          "Przyciemnienie krawędzi klawisza wzmacnia czas MIDI. Nie zastępuje nuty.",
+      },
+      opticalFlow: {
+        label: "Przepływ optyczny",
+        detail:
+          "Wygładza ruch punktów dłoni i na 2 klatki zastępuje zgubiony punkt.",
+      },
+      mirageModel: {
+        label: "Mirage (lokalny)",
+        detail:
+          "Lokalny model tylko do pianina: sprawdza dłonie nad klawiaturą i obszar gry. Nie tworzy dłoni ani dotyku.",
+      },
+      wilorModel: {
+        label: "WiLoR-mini (3D dłonie)",
+        detail:
+          "Lokalny model pozy 3D z 21 punktami dłoni. Lekko koryguje wysokość istniejącej dłoni.",
+      },
+    },
+    status: {
+      off: "wył.",
+      connecting: "łączę…",
+      active: "aktywny",
+      offline: "brak serwera",
+    },
+  },
   play3d: {
+    cloud: "Chmura punktów",
+    complete: "Uzupełnij punkty",
+    generated:
+      "Turkusowe punkty to lokalne uzupełnienie geometryczne, nie pomiar.",
+    cloudStatus: {
+      setup:
+        "Uruchom z parametrem cloud=local (kamera na żywo) lub cloud=fixture (przykład).",
+      local:
+        "Aby użyć lokalnego serwera głębi, otwórz aplikację na localhost lub 127.0.0.1.",
+      camera: "Chmura punktów wymaga aktywnej kamery i śledzenia dłoni.",
+      unregistered:
+        "Chmura punktów wymaga rejestracji klawiatury. Pokaż znaczniki ArUco lub skalibruj klawisze.",
+      unavailable:
+        "Brak połączenia z lokalnym serwerem głębi (127.0.0.1:8765).",
+      waiting: "Czekam na dane głębi z lokalnego serwera…",
+      calibrating:
+        "Dopasowuję mapę głębi do klawiatury. Na chwilę odsłoń klawisze.",
+      fixture: "Przygotowuję przykładową chmurę punktów…",
+    },
+    room: {
+      build: "Dokończ pokój 3D",
+      busy: "Generowanie pokoju 3D...",
+      label: "Tryb pokoju 3D",
+      off: "Wył.",
+      fast: "Szybkie domknięcie",
+      world: "Model świata 3D",
+      worldNote:
+        "Model świata 3D połączy się z lokalnym serwerem (:8766) po jego zainstalowaniu.",
+      worldReady: "Pokój 3D wczytany z lokalnego serwera (:8766).",
+      worldOffline:
+        "Lokalny serwer pokoju 3D (:8766) nie odpowiada. Uruchom scripts/local_room3d.py.",
+      worldMissingEngine:
+        "Lokalny serwer (:8766) działa, ale brak zainstalowanego modelu (ml-sharp / DA3).",
+      worldError:
+        "Nie udało się wygenerować pokoju 3D na lokalnym serwerze (:8766).",
+      addShot: (count: number) => `Dodaj ujęcie (${String(count)}/3)`,
+      buildMultiview: "Złóż pokój (DA3)",
+    },
+    depth: "Mapa głębokości",
+    handStatus: "Głębia i dopasowanie dłoni",
+    noDepth: "Brak głębi",
+    depthRegion: (percent: number) => `ROI ${String(percent)}%`,
+    depthRate: (region: string, hz: number) =>
+      `Głębia: ${region} · ${String(hz)} Hz`,
+    cloudHand: "Dłoń: chmura",
+    estimatedHand: "Dłoń: oszacowanie",
+    outside: "Poza klawiaturą",
+    scanLocked: "Skan: zablokowany",
+    scanning: "Skan: trwa…",
+    rescan: "Skanuj dłonie ponownie",
+    depthRefresh: "Odświeżanie głębi",
+    refresh: { auto: "Auto (dłonie)", full: "Pełna klatka" },
+    depthModel: "Depth Anything V2 Small",
+    depthExample: "Przykład",
+    depthLive: "Na żywo",
+    depthFar: "Daleko",
+    depthNear: "Blisko",
+    depthWaiting: "Oczekiwanie na mapę z lokalnego modelu…",
+    depthUnavailable: "Nie udało się wczytać przykładowej mapy.",
+    depthSetup:
+      "Uruchom lokalny model i otwórz widok z parametrem cloud=local.",
     teacher: "Pokaż dłonie nauczyciela",
     label: "Klawiatura 3D z torami",
     viewpointsLabel: "Widok kamery 3D",
@@ -288,6 +417,8 @@ export const pl = {
       player: "Od gracza",
       side: "Z boku",
       front: "Z przodu",
+      cloud: "Chmura 3D",
+      realistic: "Realistyczny",
     },
     orbitHint:
       "Przeciągnij, aby obrócić widok. Użyj kółka, aby zmienić powiększenie.",

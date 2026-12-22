@@ -18,9 +18,36 @@ import {
 } from "./notes/colours";
 import { drawFrame, drawGame, type GameScene } from "./render/blocks";
 import { toHandFrame, type RawResult } from "./camera/landmarks";
+import { visualCues } from "./camera/visual-cues";
+import {
+  visionClient,
+  visionUrl,
+  type VisionModel,
+} from "./camera/local-vision-client";
+import { localVision } from "./camera/local-vision";
 import { parseMessage } from "./midi/parse";
 import type { HandFrame } from "./camera/types";
 import { fixtureFrame } from "./camera/fixture";
+import { handScan } from "./hands3d/scan";
+import {
+  inferDepth,
+  videoObservations,
+  videoRaster,
+  type DepthMap,
+} from "./camera/depth";
+import {
+  depthOptions,
+  depthGradient,
+  depthPixels,
+  depthRefresh,
+  fixtureDepth,
+} from "./play3d/depth-map";
+import { environmentCloud } from "./world/environment-cloud";
+import { board } from "./world/keys";
+import type { PointCloud, Raster } from "./world/point-cloud";
+import type { Camera } from "./world/camera";
+import { expectedFrom, type ScorePrior } from "./tracking/score-prior";
+import type { AlignedHand } from "./play3d/skeleton";
 import {
   alignment,
   recorder,
@@ -61,7 +88,7 @@ import type { createWorldView } from "./world/view";
 import type { Offset } from "./world/tags";
 import { guide, protocols, targetKeys, type Task } from "./tracking/protocol";
 import { keyboardMap, type Pose } from "./hands3d/retarget";
-import type { Detection } from "./camera/detect";
+import { hasKeyboard, imagePoint, type Detection } from "./camera/detect";
 import { driftMonitor, moved } from "./camera/drift";
 import {
   createFingerCheck,
@@ -71,6 +98,13 @@ import {
   type Source,
 } from "./camera/finger-check";
 import { sourceOf } from "./play3d/canvas-source";
+import { VIEWPOINTS, isCloudView } from "./play3d/camera";
+import {
+  SIGNAL_KEYS,
+  parseSignals,
+  signalController,
+  type SignalKey,
+} from "./signal/input-signals";
 import { createPointerKeys, toNdc } from "./play3d/pointer";
 import type { PlayScene } from "./play3d/scene";
 import { createStage, type StageView } from "./play3d/stage";
@@ -102,14 +136,44 @@ import type {
 
 const TICK_MS = 50;
 let mapping = keyboardMap(null, null);
-const synthetic =
-  new URLSearchParams(location.search).get("hands") === "fixture";
-const offline = new URLSearchParams(location.search).get("offline") === "1";
+const query = new URLSearchParams(location.search);
+const { debug, visible: depthVisible } = depthOptions(query);
+const initialView = VIEWPOINTS.find((name) => name === query.get("view"));
+const cloudMode = query.get("cloud");
+const demoCloud = cloudMode === "fixture";
+const synthetic = demoCloud || query.get("hands") === "fixture";
+const localCloud =
+  cloudMode === "local" &&
+  ["localhost", "127.0.0.1"].includes(location.hostname);
+const parsedSignals = parseSignals(query);
+const signals = signalController(parsedSignals.signals);
+const cues = visualCues(signals.isOn);
+const vision = localVision(visionClient({ origin: visionUrl(query) }));
+vision.sync(signals.state());
+const anatomy = handScan();
+function makeObservations(
+  infer?: Parameters<typeof videoObservations>[0],
+  debugFlag?: boolean,
+  mode?: Parameters<typeof videoObservations>[3],
+) {
+  const next = videoObservations(infer, debugFlag, undefined, mode, anatomy);
+  next.setActive(signals.isOn("depthModel"));
+  return next;
+}
+let observations = makeObservations(undefined, undefined, depthRefresh(query));
+signals.subscribe((state) => {
+  observations.setActive(state.depthModel);
+  vision.sync(state);
+});
+let roomShot: { raster: Raster; camera: Camera | undefined } | undefined;
+let roomBackground: PointCloud | undefined;
+const offline = query.get("offline") === "1";
 const trackKey = "klawe-melodie.track";
 let cameraFound = false;
 type Lab = "live" | "free" | "review" | null;
 let lab: Lab = null;
 let liveTargets: number[] = [];
+const reviewed = new Set<number>();
 let highlight: (pitches: number[]) => void;
 let cameraStream: MediaStream | undefined;
 let attachVideo: ((stream: MediaStream) => void) | undefined;
@@ -237,16 +301,223 @@ interface HandStage {
 }
 
 function exposeForTests(
-  scene: Pick<PlayScene, "bars" | "hand" | "pads">,
+  scene: Pick<PlayScene, "bars" | "hand" | "pads" | "keys">,
 ): void {
   const hooks = {
     __playBars: scene.bars,
     __playHand: scene.hand,
     __playPads: scene.pads,
+    __playKeyAngle: (pitch: number) => scene.keys.get(pitch)?.rotation.x,
   };
   for (const [name, value] of Object.entries(hooks)) {
     Object.defineProperty(window, name, { value, configurable: true });
   }
+}
+
+function signalPanel(
+  toolbar: HTMLElement,
+  overlays: HTMLElement,
+  open: boolean,
+) {
+  const ui = pl.signals;
+  const toggle = makeText("button", "signals-toggle", ui.panel);
+  const group = document.createElement("div");
+  group.className = "signals";
+  group.setAttribute("role", "group");
+  group.setAttribute("aria-label", ui.label);
+  const buttons = new Map<SignalKey, HTMLElement>();
+  const badges = new Map<VisionModel, HTMLElement>();
+  for (const key of SIGNAL_KEYS) {
+    const item = ui.items[key];
+    const button = makeText("button", `signal-${key}`, item.label);
+    button.dataset["signal"] = key;
+    button.title = item.detail;
+    button.addEventListener("click", () => {
+      signals.toggle(key);
+    });
+    buttons.set(key, button);
+    if (key === "mirageModel" || key === "wilorModel") {
+      const model: VisionModel = key === "mirageModel" ? "mirage" : "wilor";
+      const badge = makeText("span", "signal-status", "");
+      badge.dataset["signalStatus"] = key;
+      badges.set(model, badge);
+      const wrap = document.createElement("span");
+      wrap.className = "signal-item";
+      wrap.append(button, badge);
+      group.append(wrap);
+    } else group.append(button);
+  }
+  function show(on: boolean) {
+    toggle.setAttribute("aria-pressed", String(on));
+    toggle.setAttribute("aria-expanded", String(on));
+    group.hidden = !on;
+  }
+  function sync() {
+    for (const [key, button] of buttons)
+      button.setAttribute("aria-pressed", String(signals.isOn(key)));
+    for (const [model, badge] of badges) {
+      const status = vision.status(model);
+      badge.dataset["state"] = status;
+      badge.textContent = ui.status[status];
+    }
+  }
+  toggle.addEventListener("click", () => {
+    show(group.hidden !== false);
+  });
+  signals.subscribe(sync);
+  vision.subscribe(sync);
+  sync();
+  show(open);
+  overlays.append(toggle);
+  toolbar.append(group);
+}
+
+function refreshControl() {
+  const ui = pl.play3d;
+  const group = document.createElement("div");
+  group.className = "depth-refresh";
+  group.setAttribute("role", "group");
+  group.setAttribute("aria-label", ui.depthRefresh);
+  group.append(makeText("span", "refresh-label", ui.depthRefresh));
+  const options = (["auto", "full"] as const).map((mode) => {
+    const button = makeText("button", `refresh-${mode}`, ui.refresh[mode]);
+    button.addEventListener("click", () => {
+      observations.setRefreshMode(mode);
+      update();
+    });
+    group.append(button);
+    return { button, mode };
+  });
+  function update() {
+    const active = observations.refreshMode();
+    for (const { button, mode } of options)
+      button.setAttribute("aria-pressed", String(active === mode));
+  }
+  update();
+  return group;
+}
+
+function depthRegion(map: DepthMap) {
+  const roi = map.roi;
+  return roi && observations.refreshMode() === "auto"
+    ? pl.play3d.depthRegion(Math.round(100 * roi.width * roi.height))
+    : pl.play3d.refresh.full;
+}
+
+function handStatus(toolbar: HTMLElement) {
+  const ui = pl.play3d;
+  const pill = document.createElement("div");
+  pill.className = "hand-status";
+  pill.setAttribute("role", "group");
+  pill.setAttribute("aria-label", ui.handStatus);
+  const depth = makeText("span", "hand-depth", ui.noDepth);
+  const fit = makeText("span", "hand-fit", ui.outside);
+  const scan = makeText("span", "hand-scan", ui.scanning);
+  const rescan = makeText("button", "rescan", ui.rescan);
+  rescan.addEventListener("click", () => {
+    observations.rescan();
+    scan.textContent = ui.scanning;
+  });
+  pill.append(depth, fit, scan, rescan);
+  toolbar.append(pill);
+  function set(element: HTMLElement, value: string) {
+    if (element.textContent !== value) element.textContent = value;
+  }
+  return (realistic: boolean, map?: DepthMap, output?: Output) => {
+    pill.hidden = !realistic;
+    if (!realistic) return;
+    const hands = output?.hands ?? [];
+    set(depth, map ? ui.depthRate(depthRegion(map), map.hz ?? 0) : ui.noDepth);
+    set(
+      fit,
+      !hands.length
+        ? ui.outside
+        : hands.every((h) => h.cloudAnchored)
+          ? ui.cloudHand
+          : ui.estimatedHand,
+    );
+    set(scan, observations.scanning() ? ui.scanning : ui.scanLocked);
+  };
+}
+
+function depthPanel(container: HTMLElement, toolbar: HTMLElement) {
+  const ui = pl.play3d;
+  const preview = synthetic || !localCloud;
+  const button = makeText("button", "depth", ui.depth);
+  const panel = document.createElement("figure");
+  panel.className = "depth-map";
+  const caption = makeText("figcaption", "depth-model", ui.depthModel);
+  const status = makeText(
+    "p",
+    "depth-status",
+    localCloud || synthetic ? ui.depthWaiting : ui.depthSetup,
+  );
+  const canvas = document.createElement("canvas");
+  canvas.setAttribute("role", "img");
+  canvas.setAttribute("aria-label", ui.depth);
+  const context = canvas.getContext("2d");
+  const legend = document.createElement("div");
+  const scale = document.createElement("span");
+  scale.style.background = depthGradient;
+  legend.append(ui.depthFar, scale, ui.depthNear);
+  panel.append(caption, status);
+  toolbar.append(button);
+  let previous: DepthMap | undefined;
+  let previousMode = observations.refreshMode();
+  let example: DepthMap | undefined;
+  let loading = false;
+  function show(on: boolean) {
+    button.setAttribute("aria-pressed", String(on));
+    if (!on) {
+      panel.remove();
+      return;
+    }
+    container.append(panel);
+    if (!preview || example || loading) return;
+    loading = true;
+    void fixtureDepth()
+      .then((map) => {
+        example = map;
+      })
+      .catch(() => {
+        status.textContent = ui.depthUnavailable;
+      })
+      .finally(() => {
+        loading = false;
+      });
+  }
+  button.addEventListener("click", () => {
+    show(!panel.isConnected);
+  });
+  show(depthVisible);
+  return (live: DepthMap | undefined, enabled: boolean, realistic: boolean) => {
+    button.hidden = !debug && !realistic;
+    button.toggleAttribute("disabled", !enabled);
+    panel.hidden = !enabled || button.hidden;
+    observations.setPreview(!panel.hidden && panel.isConnected);
+    if (panel.hidden || !panel.isConnected || !context) return;
+    const map = preview ? example : live;
+    const mode = observations.refreshMode();
+    if (previous === map && previousMode === mode) return;
+    previous = map;
+    previousMode = mode;
+    if (!map) {
+      caption.textContent = ui.depthModel;
+      panel.replaceChildren(caption, status);
+      return;
+    }
+    if (!canvas.isConnected) {
+      canvas.width = map.width;
+      canvas.height = map.height;
+      panel.replaceChildren(caption, canvas, legend);
+    }
+    caption.textContent = `${ui.depthModel} · ${preview ? ui.depthExample : ui.depthLive} · ${depthRegion(map)}`;
+    context.putImageData(
+      new ImageData(depthPixels(map, mode), map.width, map.height),
+      0,
+      0,
+    );
+  };
 }
 
 async function loadPlayView(
@@ -271,18 +542,67 @@ async function loadPlayView(
     const scene = createPlayScene({
       makeCanvas: () => sourceOf(document.createElement("canvas")),
     });
+    if (initialView) scene.setViewpoint(initialView);
+    const gl = renderer.getContext();
+    const info = gl.getExtension("WEBGL_debug_renderer_info");
+    if (
+      info &&
+      /swiftshader|llvmpipe/i.test(
+        String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)),
+      )
+    ) {
+      for (const light of scene.scene.children)
+        if (light instanceof three.DirectionalLight)
+          light.shadow.mapSize.set(512, 512);
+    }
     exposeForTests(scene);
-    let rigs: Awaited<ReturnType<typeof import("./hands3d/rig").loadPair>> = [];
-    let requested = false;
+    const { loadPair } = await import("./hands3d/rig");
+    const { setVideoSkinTint } = await import("./hands3d/skin");
+    const rigs = await loadPair().catch((error: unknown) => {
+      console.error("Hand models unavailable", error);
+      return [];
+    });
+    for (const rig of rigs) {
+      rig.root.visible = false;
+      rig.onFade(scene.opacity.add(rig.root));
+      scene.handModels.add(rig.root);
+    }
+    const { completionLayer } = await import("./play3d/cloud");
+    const { cloudFixture } = await import("./play3d/cloud-fixture");
+    const layer = scene.cloud;
+    const generated = completionLayer(debug);
+    scene.scene.add(generated.points);
+    const fixtureEnvironment = environmentCloud();
+    let fixture: PointCloud | undefined;
+    let sampled: AlignedHand[] = [];
+    let sampledKeys = "";
+    let complete = query.get("complete") === "1";
+    let cloudVisible =
+      demoCloud ||
+      localCloud ||
+      (synthetic && complete) ||
+      isCloudView(scene.viewpoint());
     let poses: Pose[] = [];
     const { handPipeline } = await import("./signal/pipeline");
     const { createReplay3d } = await import("./play3d/replay3d");
-    const calm = handPipeline();
+    const calm = handPipeline(
+      () => signals.isOn("midiPhysics"),
+      cues.depression,
+    );
     const replay3d = createReplay3d((pitch, on) => {
       scene.mark(pitch, "pressed", on);
     });
-    const { GHOST_Z } = await import("./play3d/hand");
+    const { GUIDE_Z, teacherCommand } = await import("./play3d/hand");
     Object.assign(window, {
+      __cloudPoints: () =>
+        layer.points.visible
+          ? layer.points.geometry.getAttribute("position").count
+          : 0,
+      __generatedPoints: () =>
+        generated.points.visible
+          ? generated.points.geometry.getAttribute("position").count
+          : 0,
+      __roomVisible: () => scene.roomLayer.group.visible,
       __replay3d: replay3d,
       __skinOpacity: () =>
         rigs.map(({ root }) => {
@@ -299,46 +619,99 @@ async function loadPlayView(
           side: guide.hand ?? "R",
           state: "ghost",
           finger: guide.finger,
-          position: { x: guide.x, y: 0, z: GHOST_Z },
+          position: { x: guide.x, y: 0, z: GUIDE_Z },
         };
         return guide.visible && !container.hidden ? [...poses, ghost] : poses;
       },
     });
+    function updateCloud(cloud: PointCloud | undefined) {
+      const realistic = scene.viewpoint() === "realistic";
+      const shown = cloudVisible && signals.isOn("depthModel");
+      const visible = rigs.filter((rig) => rig.root.visible);
+      const hands =
+        realistic || (shown && (synthetic || complete))
+          ? visible.map((rig) => ({
+              side: rig.side,
+              joints: rig.landmarks(),
+            }))
+          : [];
+      scene.skeleton.update(realistic ? hands : []);
+      const pressed =
+        shown && (synthetic || complete)
+          ? [...scene.keys]
+              .filter(([, mesh]) => mesh.rotation.x > 0)
+              .map(([pitch]) => pitch)
+          : [];
+      const keys = () => board(new Map(pressed.map((pitch) => [pitch, 1])));
+      if (synthetic && shown) {
+        const moved = hands.some((hand, i) =>
+          hand.joints.some((point, j) => {
+            const last = sampled[i]?.joints[j];
+            return !last || point.distanceTo(last) > 0.1;
+          }),
+        );
+        if (
+          !fixture ||
+          moved ||
+          hands.length !== sampled.length ||
+          pressed.join() !== sampledKeys
+        ) {
+          if (pressed.join() !== sampledKeys) fixtureEnvironment.reset();
+          fixture = cloudFixture(
+            visible.map((rig) => rig.root),
+            keys(),
+            fixtureEnvironment,
+          );
+          sampled = hands;
+          sampledKeys = pressed.join();
+        }
+        cloud = fixture;
+      }
+      roomBackground = cloud;
+      layer.update(shown ? cloud : undefined, shown);
+      generated.update(
+        shown && complete ? cloud : undefined,
+        hands,
+        shown && complete ? keys() : [],
+      );
+    }
     function updateHands(now: number) {
       scene.opacity.set(opacity);
+      const upcoming = cue();
+      scorePrior = upcoming ? [expectedFrom(upcoming)] : undefined;
+      const live = !replay3d.active() && !playbackOutput && lab !== "review";
+      const depthOn = signals.isOn("depthModel");
+      const realistic = scene.viewpoint() === "realistic";
+      const map = live && depthOn ? observations.depth(now) : undefined;
+      updateDepth(map, depthOn, realistic);
       if (!trackHands() && !replay3d.active()) {
+        updateStatus(realistic, map);
         poses = [];
         scene.setContacts([], { L: 0, R: 0 }, opacity);
         calm.reset();
-        for (const rig of rigs) rig.apply(undefined);
+        layer.update(undefined, false);
+        generated.update(undefined, [], []);
+        scene.skeleton.update([]);
+        showStatus("camera");
         return;
-      }
-      if (!requested) {
-        requested = true;
-        void import("./hands3d/rig")
-          .then((m) => m.loadPair())
-          .then((pair) => {
-            rigs = pair;
-            for (const rig of rigs) {
-              rig.root.visible = false;
-              rig.onFade(scene.opacity.add(rig.root));
-              scene.scene.add(rig.root);
-            }
-          })
-          .catch((error: unknown) => {
-            console.error("Hand models unavailable", error);
-          });
       }
       const source =
         lab === "review"
           ? playbackOutput
           : (playbackOutput ??
             atRender(displayed, log.time(now) - displayOffset));
-      const output = replay3d.active() ? replay3d.output() : source;
+      const camera = live && source?.registered ? source.camera : undefined;
+      const cloud = observations.read(camera, now);
+      const output = replay3d.active()
+        ? replay3d.output()
+        : live
+          ? observations.align(source, now)
+          : source;
       const smooth = calm.update(
         output,
         replay3d.active() ? replay3d.time() : now,
       );
+      updateStatus(realistic, map, smooth.output);
       const pads = rigs.flatMap((rig) =>
         rig.apply(smooth.output, {
           visibility: smooth.visibility[rig.side],
@@ -346,6 +719,17 @@ async function loadPlayView(
         }),
       );
       scene.setContacts(pads, smooth.visibility, opacity);
+      for (const rig of rigs)
+        setVideoSkinTint(
+          rig.root,
+          live
+            ? observations.color(
+                smooth.output?.hands.find((h) => h.side === rig.side)?.playerId,
+              )
+            : undefined,
+        );
+      updateCloud(cloud);
+      showStatus(observations.status(camera, now));
       poses = rigs.map(({ side, root, directions }) => {
         const press = output?.held.findLast((d) => d.chosen?.side === side);
         const { x, y, z } = root.position;
@@ -373,6 +757,19 @@ async function loadPlayView(
           pads,
           poses: log.active() ? poses.map((p) => ({ ...p })) : [],
         });
+    }
+    function showTeacher() {
+      const guide = scene.hand();
+      const next = cue();
+      if (!guide.visible || !next) {
+        if (poses.length === 0) for (const rig of rigs) rig.apply(undefined);
+        return;
+      }
+      const { output, fusion } = teacherCommand(guide, next.pitch);
+      for (const rig of rigs) {
+        setVideoSkinTint(rig.root, undefined);
+        rig.apply(output, { fusion, visibility: 0.78 });
+      }
     }
     const environment = new three.PMREMGenerator(renderer);
     scene.scene.environment = environment.fromScene(
@@ -404,6 +801,7 @@ async function loadPlayView(
       renderer,
       controls: {
         update: () => {
+          showTeacher();
           orbit.update();
         },
       },
@@ -427,10 +825,10 @@ async function loadPlayView(
         cancelAnimationFrame(id);
       },
     });
-    for (const pitch of liveTargets) scene.mark(pitch, "target", true);
     const pointer = createPointerKeys({ pick: view.pick, input });
     const { createOrbit } = await import("./play3d/orbit");
-    const { VIEWPOINTS } = await import("./play3d/camera");
+    for (const pitch of liveTargets) scene.mark(pitch, "target", true);
+    for (const pitch of reviewed) scene.mark(pitch, "pressed", true);
     const buttons = new Map<string, HTMLElement>();
     const showPressed = (active: string): void => {
       for (const [name, button] of buttons)
@@ -449,6 +847,39 @@ async function loadPlayView(
     toolbar.className = "viewpoints";
     toolbar.setAttribute("role", "toolbar");
     toolbar.setAttribute("aria-label", pl.play3d.viewpointsLabel);
+    const presets = document.createElement("div");
+    const overlays = document.createElement("div");
+    const rooms = document.createElement("div");
+    toolbar.append(presets, overlays, rooms);
+    const cloudButton = makeText("button", "cloud", pl.play3d.cloud);
+    const completion = makeText("button", "complete", pl.play3d.complete);
+    const roomBuild = makeText("button", "room-build", pl.play3d.room.build);
+    const roomNote = makeText("p", "room-note", "");
+    roomNote.setAttribute("role", "status");
+    const hint = makeText("p", "orbit-hint", pl.play3d.orbitHint);
+    const status = makeText("p", "cloud-status", "");
+    status.setAttribute("role", "status");
+    const available = localCloud || synthetic;
+    function showStatus(
+      state: ReturnType<typeof observations.status> | "camera",
+    ) {
+      const messages = pl.play3d.cloudStatus;
+      let message = "";
+      if (cloudVisible && !layer.points.visible) {
+        if (synthetic) message = messages.fixture;
+        else if (!localCloud)
+          message = cloudMode === "local" ? messages.local : messages.setup;
+        else if (state !== "ready") message = messages[state];
+      }
+      if (message !== status.textContent) status.textContent = message;
+    }
+    function showCloud(on: boolean) {
+      cloudVisible = on;
+      cloudButton.setAttribute("aria-pressed", String(on));
+      completion.setAttribute("aria-pressed", String(complete && on));
+      hint.textContent =
+        debug && complete && on ? pl.play3d.generated : pl.play3d.orbitHint;
+    }
     for (const name of VIEWPOINTS) {
       const button = makeText(
         "button",
@@ -460,13 +891,138 @@ async function loadPlayView(
           name,
           canvas.clientWidth / Math.max(canvas.clientHeight, 1),
         );
+        if (isCloudView(name)) showCloud(true);
         showPressed(name);
       });
       buttons.set(name, button);
-      toolbar.append(button);
+      presets.append(button);
     }
-    toolbar.append(makeText("p", "orbit-hint", pl.play3d.orbitHint));
-    showPressed("top");
+    cloudButton.addEventListener("click", () => {
+      showCloud(!cloudVisible);
+    });
+    overlays.append(cloudButton);
+    if (available && debug) {
+      completion.addEventListener("click", () => {
+        complete = !cloudVisible || !complete;
+        showCloud(true);
+      });
+      overlays.append(completion);
+    }
+    const { createRoomControl, MAX_SHOTS, MIN_SHOTS, roomMode, roomModes } =
+      await import("./play3d/room-control");
+    const { buildFastRoom } = await import("./play3d/room-layer");
+    const { currentShot, worldOutcome } = await import("./play3d/room-outcome");
+    const { outpaintBorder } = await import("./camera/room-outpaint");
+    const {
+      checkRoomHealth,
+      requestMultiviewRoom,
+      requestSharpRoom,
+      roomServerUrl,
+    } = await import("./camera/room-world");
+    const roomServer = roomServerUrl(query);
+    const roomLabels = {
+      off: pl.play3d.room.off,
+      fast: pl.play3d.room.fast,
+      world: pl.play3d.room.world,
+    };
+    const worldNotes = {
+      idle: pl.play3d.room.worldNote,
+      ready: pl.play3d.room.worldReady,
+      offline: pl.play3d.room.worldOffline,
+      "missing-engine": pl.play3d.room.worldMissingEngine,
+      error: pl.play3d.room.worldError,
+    };
+    const roomButtons = new Map(
+      roomModes.map((mode) => [
+        mode,
+        makeText("button", `room-${mode}`, roomLabels[mode]),
+      ]),
+    );
+    const roomShots: { raster: Raster; camera: Camera }[] = [];
+    const addShot = makeText(
+      "button",
+      "room-add-shot",
+      pl.play3d.room.addShot(0),
+    );
+    const fuse = makeText(
+      "button",
+      "room-multiview",
+      pl.play3d.room.buildMultiview,
+    );
+    const roomControl = createRoomControl({
+      buildFast: async () => {
+        const shot = roomShot;
+        const border =
+          localCloud && shot?.camera
+            ? await outpaintBorder(shot.camera, shot.raster)
+            : undefined;
+        return buildFastRoom(roomBackground, border);
+      },
+      buildWorld: async () => {
+        const { raster, camera } = currentShot(roomShot);
+        const health = await checkRoomHealth(roomServer);
+        if (!health.ok) return { status: "offline" };
+        const result = await requestSharpRoom(roomServer, raster, {
+          outpaint: health.outpaint && localCloud,
+        });
+        return worldOutcome(result, camera);
+      },
+      buildMultiview: async () => {
+        const camera = roomShots[0]?.camera ?? currentShot(roomShot).camera;
+        const result = await requestMultiviewRoom(
+          roomServer,
+          roomShots.map((shot) => shot.raster),
+        );
+        return worldOutcome(result, camera);
+      },
+      captureShot: () => {
+        roomShots.push(currentShot(roomShot));
+        return true;
+      },
+      clearShots: () => {
+        roomShots.length = 0;
+      },
+      apply: scene.setRoomLayer,
+      render: ({ mode, busy, status, shots }) => {
+        const world = mode === "world";
+        roomBuild.textContent = busy
+          ? pl.play3d.room.busy
+          : pl.play3d.room.build;
+        roomBuild.toggleAttribute("disabled", busy);
+        roomBuild.setAttribute("aria-busy", String(busy));
+        for (const [name, button] of roomButtons)
+          button.setAttribute("aria-pressed", String(name === mode));
+        roomNote.textContent = world ? worldNotes[status] : "";
+        addShot.hidden = fuse.hidden = !world;
+        addShot.textContent = pl.play3d.room.addShot(shots);
+        addShot.toggleAttribute("disabled", busy || shots >= MAX_SHOTS);
+        fuse.toggleAttribute("disabled", busy || shots < MIN_SHOTS);
+      },
+    });
+    addShot.addEventListener("click", () => {
+      roomControl.addShot();
+    });
+    fuse.addEventListener("click", () => {
+      void roomControl.runMultiview();
+    });
+    roomBuild.addEventListener("click", () => {
+      void roomControl.run();
+    });
+    for (const [mode, button] of roomButtons)
+      button.addEventListener("click", () => {
+        void roomControl.select(mode);
+      });
+    rooms.setAttribute("role", "group");
+    rooms.setAttribute("aria-label", pl.play3d.room.label);
+    rooms.append(roomBuild, ...roomButtons.values(), addShot, fuse);
+    void roomControl.select(roomMode(query));
+    const updateDepth = depthPanel(container, overlays);
+    const updateStatus = handStatus(toolbar);
+    signalPanel(toolbar, overlays, parsedSignals.panel);
+    overlays.append(refreshControl());
+    toolbar.append(roomNote, status, hint);
+    showCloud(cloudVisible);
+    showPressed(scene.viewpoint());
     container.append(toolbar);
     const locate = (event: PointerEvent): { x: number; y: number } =>
       toNdc(
@@ -490,6 +1046,8 @@ async function loadPlayView(
       start: view.start,
       stop: () => {
         view.stop();
+        observations.setPreview(false);
+        calm.reset();
         poses = [];
         scene.scene.environmentIntensity = 0.62;
         for (const rig of rigs) rig.root.visible = false;
@@ -972,7 +1530,16 @@ const log = recorder(
 );
 
 let observe: ((e: Entry) => void) | undefined;
-let detect = detector(alignment(log.session()));
+const detectorSignals = () => ({
+  signals: signals.state,
+  prior: () => scorePrior,
+});
+let scorePrior: ScorePrior | undefined;
+let detect = detector({
+  ...alignment(log.session()),
+  ...detectorSignals(),
+  anatomy,
+});
 let detected: Output | undefined;
 let playbackOutput: Output | undefined;
 let controls = defaults;
@@ -992,14 +1559,22 @@ function display(output: Output, kind: Entry["kind"]) {
   present();
 }
 function resetDetection() {
+  observations.reset();
   detected = undefined;
   frames.clear();
   present();
-  detect = detector({ ...alignment(log.session()), tagOffset });
+  detect = detector({
+    ...alignment(log.session()),
+    anatomy,
+    tagOffset,
+    ...detectorSignals(),
+  });
 }
 function publish(sample: Sample) {
   const entry = log.add(sample);
   if (isInput(entry)) {
+    if (entry.kind === "reset" || entry.kind === "resetOffset")
+      observations.reset();
     detected = detect(entry);
     if (detected.tagOffset !== tagOffset) {
       tagOffset = detected.tagOffset;
@@ -1689,8 +2264,6 @@ function sessionControls(
     showControls(value);
     present();
     panel.refresh();
-    if (lab === "review")
-      reviewKeys(playbackOutput?.held.map((d) => d.pitch) ?? []);
   }
   const showControls = tuning(section, (value) => {
     override = true;
@@ -1885,7 +2458,9 @@ function sessionControls(
     if (recording && movie.video.hidden) movie.load(recording);
     movie.sync(session, 0);
     panel.clear(session.offsetMs);
+    const hasNotes = session.entries.some((e) => noteRow(e) !== null);
     if (
+      hasNotes ||
       session.entries.some(
         (e) =>
           e.kind === "camera" || e.kind === "render" || e.kind === "output",
@@ -1893,12 +2468,18 @@ function sessionControls(
     )
       setLab("review");
     close.hidden = lab !== "review";
-    const run = detector(alignment(session));
+    const run = detector({ ...alignment(session), ...detectorSignals() });
+    const down = new Set<number>();
     if (!override) configure(session.controls ?? defaults);
     let source: Entry["kind"] = "camera";
     clock = replay(
       session,
       (e) => {
+        const note = noteRow(e);
+        if (e.kind === "reset") down.clear();
+        if (note?.type === "noteOn") down.add(note.note);
+        if (note?.type === "noteOff") down.delete(note.note);
+        if (note || e.kind === "reset") reviewKeys([...down]);
         panel.show(e);
         source = e.kind;
         if (saved) return;
@@ -1915,6 +2496,7 @@ function sessionControls(
         if (!override && e.kind === "controls") configure(e.value);
         if (saved && e.kind === "output") {
           display(e.value, source);
+          if (!hasNotes) reviewKeys(e.value.held.map((d) => d.pitch));
           source = "camera";
           panel.show(e);
         }
@@ -1923,7 +2505,6 @@ function sessionControls(
         if (e.kind === "render" && playbackOutput) {
           playbackOutput =
             atRender(playbackOutput, e.t - displayOffset) ?? playbackOutput;
-          reviewKeys(playbackOutput.held.map((d) => d.pitch));
         }
       },
     );
@@ -2044,7 +2625,6 @@ function sessionControls(
       panel.focus(mark.onSeq);
     }
     notice.textContent = `${pl.live.marked} #${String(id)}`;
-    if (playbackOutput) reviewKeys(playbackOutput.held.map((d) => d.pitch));
   });
   const close = button(pl.live.back, () => {
     stop.click();
@@ -2209,6 +2789,12 @@ async function openSource(
     const callbacks = typeof video.requestVideoFrameCallback === "function";
     if (callbacks) video.requestVideoFrameCallback(timestamp);
     const landmarker = await createLandmarker();
+    const capture = videoRaster();
+    observations = makeObservations(
+      localCloud ? inferDepth : undefined,
+      debug,
+      observations.refreshMode(),
+    );
     let sampleStart = 0;
     return {
       schedule: callbacks
@@ -2238,21 +2824,40 @@ async function openSource(
         );
         if (log.active())
           log.session().imageSize = [video.videoWidth, video.videoHeight];
+        const raster = capture(video);
+        const camera = detected?.registered ? detected.camera : undefined;
+        const refined = vision.process(
+          raster,
+          cues.process(raster, frame, camera),
+          camera,
+        );
         publish({
           kind: "camera",
-          frame: { ...frame, atMs: log.time(frame.atMs) },
+          frame: { ...refined, atMs: log.time(frame.atMs) },
           imageSize: [video.videoWidth, video.videoHeight],
           raw,
           inferenceMs: log.time(nowMs),
           estimatedTime: metadata?.captureTime === undefined,
           ...(metadata && { presentedFrames: metadata.presentedFrames }),
         });
+        if (raster) {
+          roomShot = { raster, camera };
+          void observations.submit(raster, frame, camera);
+        }
         video.dataset["frameMs"] = String(
           Math.round(performance.now() - nowMs),
         );
         return frame;
       },
       close: () => {
+        cues.reset();
+        vision.reset();
+        observations.reset();
+        observations = makeObservations(
+          undefined,
+          undefined,
+          observations.refreshMode(),
+        );
         landmarker.close();
         release();
       },
@@ -2353,7 +2958,7 @@ function buildCameraPanel(
     }),
   });
   function guidance() {
-    if (detected?.poseSource === "aruco") return "good";
+    if (detected?.registered || hasKeyboard(last)) return "good";
     return last?.guidance ?? "missing";
   }
   function controls(on: boolean) {
@@ -2364,7 +2969,7 @@ function buildCameraPanel(
   }
   function finish(use: boolean) {
     accepted = use;
-    baseline = last?.found || last?.tags?.length ? last : null;
+    baseline = hasKeyboard(last) || last?.tags?.length ? last : null;
     due = 0;
     controls(false);
     resetHands();
@@ -2410,10 +3015,13 @@ function buildCameraPanel(
   function warning() {
     if (detected?.poseSource === "aruco") return "";
     if (!ready) return prompt;
+    if (detected?.registered) return "";
     if (far) return pl.camera.adjust;
     if (!last) return "";
-    if (last.guidance !== "good") return pl.camera.guidance[last.guidance];
-    return baseline && moved(baseline, last) ? pl.camera.adjust : "";
+    if (!hasKeyboard(last)) return pl.camera.guidance[last.guidance];
+    return baseline?.found && last.found && moved(baseline, last)
+      ? pl.camera.adjust
+      : "";
   }
   function scan() {
     if (
@@ -2484,7 +3092,11 @@ function buildCameraPanel(
         accepted = false;
         last = null;
         due = 0;
-        controls(active && lab !== "free");
+        controls(
+          active &&
+            lab !== "free" &&
+            !(initialView && (synthetic || localCloud)),
+        );
       }
       prompt = view.message ?? "";
       if (lab && prompt === pl.camera.calibrateLow) prompt = "";
@@ -2497,15 +3109,19 @@ function buildCameraPanel(
       container.hidden = !view.visible;
       if (active) scan();
       message.textContent = setup ? pl.camera.guidance[guidance()] : warning();
-      feedback.textContent = view.feedback?.text ?? "";
+      const scanning = !synthetic && !setup && detected?.scanning;
+      feedback.textContent =
+        view.feedback?.text ?? (scanning ? pl.camera.scan : "");
       if (view.feedback) feedback.dataset["kind"] = view.feedback.kind;
       else delete feedback.dataset["kind"];
       if (context === null) return;
       context.clearRect(0, 0, CAMERA_WIDTH, CAMERA_HEIGHT);
       if (setup && last?.found) {
         context.beginPath();
-        for (const p of last.corners)
-          context.lineTo(p.x, (p.y * CAMERA_HEIGHT) / last.height);
+        for (const p of last.corners) {
+          const uv = imagePoint(last, p);
+          context.lineTo(uv.x * CAMERA_WIDTH, uv.y * CAMERA_HEIGHT);
+        }
         context.closePath();
         context.strokeStyle = "#36ff77";
         context.lineWidth = 2;
@@ -2575,6 +3191,7 @@ function buildFingerCheck(container: HTMLElement) {
   let session: AbortController | null = null;
   function reset(keepBaseline = false) {
     latest = null;
+    cues.reset();
     mapping = keyboardMap(null, null);
     panel.reset(keepBaseline);
     check.reset?.();
@@ -2778,12 +3395,15 @@ function start(
       handStage.mark(pitch, "target", true);
     }
   };
-  const reviewed = new Set<number>();
   function reviewKeys(pitches: number[]) {
     if (lab !== "review") return;
-    for (const pitch of reviewed) handStage.mark(pitch, "pressed", false);
-    reviewed.clear();
+    for (const pitch of reviewed) {
+      if (pitches.includes(pitch)) continue;
+      reviewed.delete(pitch);
+      handStage.mark(pitch, "pressed", false);
+    }
     for (const pitch of pitches) {
+      if (reviewed.has(pitch)) continue;
       reviewed.add(pitch);
       handStage.mark(pitch, "pressed", true);
     }
@@ -2812,8 +3432,7 @@ function start(
     );
     return toggleDebugSession;
   };
-  if (new URLSearchParams(location.search).get("debug") === "1")
-    ensureSession();
+  if (debug) ensureSession();
   syncRecordingFlag();
   const togglePositioning = (): void => {
     const active = lab === "free" || lab === "live";
@@ -2836,7 +3455,7 @@ function start(
       if (command === "togglePositioning") togglePositioning();
       else toggleRecording();
     },
-    debug: new URLSearchParams(location.search).get("debug") === "1",
+    debug,
     renderMonitor: panel.show,
     download: downloadText,
     fetch: (url, init) => fetch(url, init),
@@ -2954,16 +3573,19 @@ function start(
     app.setCameraAvailable(true);
   };
   wireMonitorShortcut(app);
-  if (!offline)
-    void hasCamera().then((found) => {
-      cameraFound = found;
-      app.setCameraAvailable(found);
-      if (found && log.active() && !lab && !cameraStream) setLab("free");
-    });
+  const cameraCheck = offline
+    ? Promise.resolve()
+    : hasCamera().then((found) => {
+        cameraFound = found;
+        app.setCameraAvailable(found);
+        if (found && log.active() && !lab && !cameraStream) setLab("free");
+      });
   setInterval(() => {
     app.tick();
   }, TICK_MS);
-  void app.start();
+  if (initialView)
+    void cameraCheck.then(() => app.start(query.get("song") ?? songs[0]?.id));
+  else void app.start();
 }
 
 const root = document.getElementById("app");
