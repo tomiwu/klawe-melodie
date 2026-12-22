@@ -2,6 +2,7 @@ import type { Tag } from "../camera/aruco";
 import { imagePoint, type Detection } from "../camera/detect";
 import type { Calibration } from "../camera/mapping";
 import type { Point } from "../camera/types";
+import { fitBlackKeys } from "./black-keys";
 import { backProject, project, type Camera } from "./camera";
 import { board, keyAt, keyContact, pitchMm, toStage, toWorld } from "./keys";
 import { poseFilter, tierOf, type Tier } from "./pose-filter";
@@ -127,17 +128,28 @@ export function registration(initial: Camera, offset?: Offset) {
     fixed = pairs;
     locked = true;
   }
-  function observe(tags: Tag[], size: number, reflected: boolean) {
+  function observe(
+    tags: Tag[],
+    size: number,
+    reflected: boolean,
+    d?: Detection,
+  ) {
     const result = locate(camera, tags, size, reflected, correction);
     if (Boolean(tagsPose) !== Boolean(result)) {
       taps = [];
       fixed = [];
     }
     tagsPose = result?.pose;
-    if (result) update(result.pose, result.pairs, tierOf(tags.length));
+    if (!result) return;
+    const refined = d && fitBlackKeys(result.pose, d, reflected);
+    if (refined) {
+      correction = undefined;
+      update(refined.pose, refined.pairs, "keys");
+    } else if (filter.tier() !== "keys")
+      update(result.pose, result.pairs, tierOf(tags.length));
   }
   function align(pairs: Pair[]) {
-    if (correction || !tagsPose) return;
+    if (correction || !tagsPose || filter.tier() === "keys") return;
     const fit = alignment(tagsPose, pairs);
     if (!fit) return;
     correction = fit.offset;

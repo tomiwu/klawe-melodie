@@ -142,3 +142,25 @@ it("takes an external pose and resets", () => {
   expect(filter.pinned()).toBe(false);
   expect(filter.update("stickers", moved(90))).toEqual(moved(90));
 });
+
+it("holds a keys pose still and ignores single outliers", () => {
+  const filter = poseFilter();
+  filter.update("aruco2", moved(80));
+  expect(filter.update("keys", start)).toBe(start);
+  expect(filter.pinned()).toBe(true);
+  for (const mm of [3.9, -3, 12, 0.5, -20, 6, 2])
+    expect(filter.update("keys", moved(mm, 0.2))).toBe(start);
+  for (let i = 0; i < 8; i++)
+    expect(filter.update("aruco2", moved(80))).toBe(start);
+  expect(filter.tier()).toBe("keys");
+});
+
+it("follows a moved camera after five agreeing keys poses", () => {
+  const filter = poseFilter();
+  filter.update("keys", start);
+  for (let i = 0; i < 4; i++)
+    expect(filter.update("keys", moved(60 + i))).toBe(start);
+  expect(filter.update("keys", moved(62))).toEqual(moved(62));
+  filter.reset();
+  expect(filter.update("keys", moved(90))).toEqual(moved(90));
+});

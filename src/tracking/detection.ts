@@ -368,7 +368,7 @@ function tracking({
     tagSize = e.tagSize ?? 25;
     if (playing) return;
     const flip = mirrored !== (e.mirrored ?? mirrored);
-    pose.observe(tags, tagSize, flip);
+    pose.observe(tags, tagSize, flip, e.result);
     blocked = e.blocked ?? false;
     if (blocked) return;
     keyboard = e.result;
