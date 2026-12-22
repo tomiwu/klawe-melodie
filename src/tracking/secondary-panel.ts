@@ -1,14 +1,18 @@
 import { pl } from "../i18n/pl";
 import { listCameras } from "./secondary";
 
+export function namedCameras(cameras: { deviceId: string; label: string }[]) {
+  return cameras.map((c, i) => ({
+    value: c.deviceId,
+    text: c.label || pl.tracking.secondCameraName(i + 1),
+  }));
+}
+
 export function cameraOptions(
   cameras: { deviceId: string; label: string }[],
   chosen: string,
 ) {
-  const named = cameras.map((c, i) => ({
-    value: c.deviceId,
-    text: c.label || pl.tracking.secondCameraName(i + 1),
-  }));
+  const named = namedCameras(cameras);
   const kept = named.some((o) => o.value === chosen) ? chosen : "";
   return {
     options: [{ value: "", text: pl.tracking.noSecondCamera }, ...named],
@@ -16,7 +20,13 @@ export function cameraOptions(
   };
 }
 
-function option({ value, text }: { value: string; text: string }) {
+export function optionElement({
+  value,
+  text,
+}: {
+  value: string;
+  text: string;
+}) {
   const el = document.createElement("option");
   el.textContent = text;
   el.value = value;
@@ -32,7 +42,7 @@ export function secondaryPanel(
   select.dataset["id"] = "secondary-camera";
   function show(cameras: MediaDeviceInfo[]) {
     const next = cameraOptions(cameras, select.value);
-    select.replaceChildren(...next.options.map(option));
+    select.replaceChildren(...next.options.map(optionElement));
     select.value = next.selected;
   }
   async function refresh() {

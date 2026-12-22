@@ -17,6 +17,14 @@ import {
 } from "./notes/colours";
 import { drawFrame, drawGame, type GameScene } from "./render/blocks";
 import { toHandFrame, type RawResult } from "./camera/landmarks";
+import {
+  cameraDenied,
+  openMainCamera,
+  poseCameraChanged,
+  savedCamera,
+  type OpenCamera,
+} from "./camera/main-camera";
+import { mainCameraPicker } from "./camera/main-camera-panel";
 import { visualCues } from "./camera/visual-cues";
 import {
   visionClient,
@@ -196,6 +204,10 @@ let liveTargets: number[] = [];
 const reviewed = new Set<number>();
 let highlight: (pitches: number[]) => void;
 let cameraStream: MediaStream | undefined;
+let cameraId: string | undefined;
+let restartCamera: (() => void) | undefined;
+let refreshSecondCamera: (() => void) | undefined;
+let homeCameraSlot: HTMLElement | undefined;
 let attachVideo: ((stream: MediaStream) => void) | undefined;
 let cameraReady: ((available: boolean) => void) | undefined;
 const trackHands = () =>
@@ -1487,6 +1499,13 @@ function makeActionButton(
   return button;
 }
 
+function makeCameraSlot(): HTMLElement {
+  homeCameraSlot = document.createElement("div");
+  if (!picker.element.closest("#camera:not([hidden])"))
+    homeCameraSlot.append(picker.element);
+  return homeCameraSlot;
+}
+
 function makeHomeScreen(
   view: View,
   form: HomeForm,
@@ -1522,6 +1541,7 @@ function makeHomeScreen(
     ),
     makeCarols(form.songs, pick),
     makeActionButton(form.play, onAction),
+    ...(offline || synthetic ? [] : [makeCameraSlot()]),
     makeSettings(settings),
   ];
 }
@@ -1559,6 +1579,7 @@ function drawView(
     drawHome(root, view, view.home, onAction, onDemo, home);
     return;
   }
+  homeCameraSlot = undefined;
   const heading = document.createElement("h1");
   heading.textContent = pl.appTitle;
   const parts: HTMLElement[] = [heading];
@@ -1675,6 +1696,7 @@ function readOffset() {
 let tagOffset = readOffset();
 function syncRecordingFlag(): void {
   document.body.dataset["sessionRecording"] = String(log.active());
+  picker.lock(log.active());
 }
 const log = recorder(
   {
@@ -1717,11 +1739,8 @@ function display(output: Output, kind: Entry["kind"]) {
   frames.push(output, kind === "camera");
   present();
 }
-function resetDetection() {
-  observations.reset();
+function renewDetector() {
   detected = undefined;
-  frames.clear();
-  present();
   detect = detector({
     ...alignment(log.session()),
     anatomy,
@@ -1729,6 +1748,28 @@ function resetDetection() {
     ...detectorSignals(),
   });
 }
+function resetDetection() {
+  observations.reset();
+  frames.clear();
+  present();
+  renewDetector();
+}
+function forgetPose() {
+  tagOffset = undefined;
+  localStorage.removeItem(offsetKey);
+  if (log.active()) log.session().tagOffset = undefined;
+  if (lab === "review") renewDetector();
+  else resetDetection();
+}
+const picker = mainCameraPicker({
+  storage: localStorage,
+  active: () => cameraId,
+  onPick: () => {
+    forgetPose();
+    restartCamera?.();
+  },
+  onRefresh: () => refreshSecondCamera?.(),
+});
 function publish(sample: Sample) {
   const entry = log.add(sample);
   if (isInput(entry)) {
@@ -2443,10 +2484,8 @@ function sessionControls(
   const syncStatus = document.createElement("output");
   syncStatus.dataset["id"] = "sync-status";
   section.append(syncStatus);
-  const secondCamera = secondaryPanel(
-    section,
-    () => cameraStream?.getVideoTracks()[0]?.getSettings().deviceId,
-  );
+  const secondCamera = secondaryPanel(section, picker.current);
+  refreshSecondCamera = () => void secondCamera.refresh();
   let syncTimer: ReturnType<typeof setInterval> | undefined;
   const updateSync = () => {
     syncStatus.textContent = syncText(summarizeSync(log.session()));
@@ -2836,40 +2875,18 @@ async function hasCamera(): Promise<boolean> {
   }
 }
 
-const PREFERRED_VIDEO: MediaStreamConstraints = {
-  video: { width: 1280, height: 720, facingMode: "user" },
-  audio: false,
-};
-const ANY_VIDEO: MediaStreamConstraints = { video: true, audio: false };
-const RETRY_ERRORS = new Set(["OverconstrainedError", "NotFoundError"]);
-const DENIED_ERRORS = new Set(["NotAllowedError", "PermissionDeniedError"]);
 let announceCamera: (() => void) | undefined;
 
-function errorName(error: unknown): string {
-  return error instanceof Error ? error.name : "";
-}
-
-async function requestStream(media: MediaDevices): Promise<MediaStream> {
-  try {
-    return await media.getUserMedia(PREFERRED_VIDEO);
-  } catch (error) {
-    if (!RETRY_ERRORS.has(errorName(error))) throw error;
-    return media.getUserMedia(ANY_VIDEO);
-  }
-}
-
-async function openStream(): Promise<MediaStream> {
+async function openStream(): Promise<OpenCamera> {
   const media = navigator.mediaDevices as MediaDevices | undefined;
   if (!media?.getUserMedia) throw new CameraFailure("noCamera");
   try {
-    const stream = await requestStream(media);
+    const opened = await openMainCamera(media, savedCamera(localStorage));
     cameraFound = true;
     announceCamera?.();
-    return stream;
+    return opened;
   } catch (error) {
-    throw new CameraFailure(
-      DENIED_ERRORS.has(errorName(error)) ? "denied" : "noCamera",
-    );
+    throw new CameraFailure(cameraDenied(error) ? "denied" : "noCamera");
   }
 }
 
@@ -2894,10 +2911,6 @@ async function createLandmarker(): Promise<
   }
 }
 
-function stopStream(stream: MediaStream): void {
-  for (const track of stream.getTracks()) track.stop();
-}
-
 async function openSource(
   video: HTMLVideoElement,
   signal: AbortSignal,
@@ -2911,17 +2924,21 @@ async function openSource(
       close: () => undefined,
     };
   }
-  const stream = await openStream();
+  const { stream, id } = await openStream();
   const release = () => {
-    if (cameraStream === stream) cameraStream = undefined;
-    stopStream(stream);
+    if (cameraStream === stream) cameraStream = cameraId = undefined;
+    releaseStream(stream);
     if (video.srcObject === stream) video.srcObject = null;
+    void picker.refresh();
   };
   try {
     signal.throwIfAborted();
     signal.addEventListener("abort", release, { once: true });
     video.srcObject = stream;
     cameraStream = stream;
+    cameraId = id;
+    if (poseCameraChanged(localStorage, id)) forgetPose();
+    void picker.refresh();
     attachVideo?.(stream);
     await video.play();
     signal.throwIfAborted();
@@ -2948,6 +2965,8 @@ async function openSource(
     const callbacks = typeof video.requestVideoFrameCallback === "function";
     if (callbacks) video.requestVideoFrameCallback(timestamp);
     const landmarker = await createLandmarker();
+    if (signal.aborted) landmarker.close();
+    signal.throwIfAborted();
     const capture = videoRaster();
     observations = makeObservations(
       loopback ? inferDepth : undefined,
@@ -3244,6 +3263,8 @@ function buildCameraPanel(
     render: (view) => {
       if (active !== view.visible) {
         active = view.visible;
+        if (active) container.prepend(picker.element);
+        else homeCameraSlot?.append(picker.element);
         worker?.terminate();
         worker = null;
         busy = far = false;
@@ -3354,6 +3375,7 @@ function buildFingerCheck(container: HTMLElement) {
       });
   });
   let session: AbortController | null = null;
+  let range: Parameters<FingerCheck["start"]>[0] | undefined;
   function reset(keepBaseline = false) {
     latest = null;
     cues.reset();
@@ -3394,18 +3416,31 @@ function buildFingerCheck(container: HTMLElement) {
     schedule: browserSchedule,
     render: panel.render,
   });
+  function start(next: Parameters<FingerCheck["start"]>[0]) {
+    range = next;
+    check.start(next);
+  }
+  function stop() {
+    range = undefined;
+    check.stop();
+    session?.abort();
+    session = null;
+    if (log.active()) publish({ kind: "reset", t: log.time() });
+    else resetDetection();
+    latest = null;
+    mapping = keyboardMap(null, null);
+  }
+  restartCamera = () => {
+    if (!range || synthetic) return;
+    const current = range;
+    stop();
+    start(current);
+  };
   return {
     ...check,
     reset,
-    stop: () => {
-      check.stop();
-      session?.abort();
-      session = null;
-      if (log.active()) publish({ kind: "reset", t: log.time() });
-      else resetDetection();
-      latest = null;
-      mapping = keyboardMap(null, null);
-    },
+    start,
+    stop,
     press: (...args: Parameters<FingerCheck["press"]>) => {
       if (panel.settingUp()) return;
       panel.note(args[0], check.closest?.(args[2]) ?? null);
@@ -3737,6 +3772,7 @@ function start(
   announceCamera = () => {
     app.setCameraAvailable(true);
   };
+  if (!offline && !synthetic) void picker.refresh();
   wireMonitorShortcut(app);
   const cameraCheck = offline
     ? Promise.resolve()
